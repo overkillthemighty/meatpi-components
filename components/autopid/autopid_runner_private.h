@@ -156,6 +156,13 @@ bool ap_flt_publish(const ap_filter_t *f, uint16_t i, const ap_param_t *prm,
 bool ap_flt_mux_fits(const char *mux_expr, float mux_val,
                      const uint8_t *data, size_t len, double volts);
 
+/** A frame a filter caught, to autopid_set_frame_tap()'s tap if one is
+ *  wired (autopid_events.c, 2026-11-26); and whether one is: a filter with
+ *  no parameters listens for the tap alone. */
+void ap_frame_tap(uint32_t frame_id, bool extended, const uint8_t *data,
+                  size_t len);
+bool ap_frame_tap_set(void);
+
 #ifdef __cplusplus
 }
 #endif

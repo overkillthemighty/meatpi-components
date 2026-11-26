@@ -179,6 +179,11 @@ static void hs_frame(const can_core_frame_t *fr, ap_param_t *scratch)
             return;
         }
 
+        if (from == 0)
+        {
+            ap_frame_tap(fr->id, fr->ext, fr->data, fr->dlc); /* 2026-11-26 */
+        }
+
         s_stats.fed++;
         from = f + 1;
 

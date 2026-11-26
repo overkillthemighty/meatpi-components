@@ -43,6 +43,7 @@
 
 #include "autopid.h"
 #include "autopid_private.h"
+#include "autopid_runner_private.h" /* ap_frame_tap */
 #include "autopid_send.h"
 
 /* per-slot emission memory (indexed like the value cache) */
@@ -62,6 +63,30 @@ static autopid_value_sink_t s_value_sink;
 void autopid_set_value_sink(autopid_value_sink_t sink)
 {
     s_value_sink = sink;
+}
+
+/* the ONE frame tap (autopid.h, 2026-11-26): main wires car_gps to it */
+static autopid_frame_tap_t s_frame_tap;
+
+void autopid_set_frame_tap(autopid_frame_tap_t tap)
+{
+    s_frame_tap = tap;
+}
+
+bool ap_frame_tap_set(void)
+{
+    return s_frame_tap != NULL;
+}
+
+void ap_frame_tap(uint32_t frame_id, bool extended, const uint8_t *data,
+                  size_t len)
+{
+    autopid_frame_tap_t tap = s_frame_tap;
+
+    if (tap != NULL)
+    {
+        tap(frame_id, extended, data, len);
+    }
 }
 
 void ap_events_reset(void)
