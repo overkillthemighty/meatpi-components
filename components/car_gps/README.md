@@ -73,15 +73,21 @@ None.
 
 ## Memory footprint
 
+Measured 2026-11-26 (`idf.py size-components`, ESP-IDF 6.1, the WiCAN
+Pro image):
+
 | What | Where | Size |
 |---|---|---|
-| fix state and counters | PSRAM `.bss` | 112 B (estimated) |
-| spinlock, flags, sink pointer | internal `.bss` | 16 B (estimated) |
+| fix state and counters | PSRAM `.bss` | 124 B (measured) |
+| spinlock, flags, sink pointer | internal `.data` + `.bss` | 6 + 8 B (measured) |
+| code and constants | flash | 1,941 B + 8 B (measured) |
 | task stacks | none | 0 |
 | heap | none | 0 |
 
-The decoder runs on AutoPID's poller task (largest frame a few dozen
-bytes). Flash: see the build measurement in the change that adds it.
+The decoder runs on AutoPID's poller task (its largest frame is a
+`car_gps_fix_t`, about 112 B). The whole feature (this component, AutoPID's
+frame tap, main's glue) measured +16 B internal RAM, +120 B PSRAM and
++2,804 B of image. No flash writes.
 
 ## Tests
 
