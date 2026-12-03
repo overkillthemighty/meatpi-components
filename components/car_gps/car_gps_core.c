@@ -22,178 +22,118 @@
 
 /**
  * @file car_gps_core.c
- * @brief PURE: the GMLAN GPS frames decoded, and the fix built from them
- *        (car_gps_private.h). Host-tested.
+ * @brief PURE: the GPS_* values assembled into a fix (car_gps_private.h).
+ *        Host-tested.
  */
 #include "car_gps_private.h"
 
 #include <string.h>
 
-#define MAS_PER_DEG 3600000.0 /* milliarcseconds in a degree */
-
-car_gps_kind_t car_gps_kind(uint32_t frame_id, bool extended)
+static const struct
 {
-    if (!extended)
-    {
-        return CAR_GPS_NONE; /* GMLAN's parameter ids are 29-bit only */
-    }
+    const char *name;
+    double      lo;
+    double      hi;
+    bool        hi_open; /* hi itself is out (a heading of 360) */
+} KINDS[CAR_GPS_KINDS] = {
+    [CAR_GPS_LAT]     = { "GPS_LAT", -90.0, 90.0, false },
+    [CAR_GPS_LON]     = { "GPS_LON", -180.0, 180.0, false },
+    [CAR_GPS_ALT]     = { "GPS_ALT", -1000.0, 20000.0, false },
+    [CAR_GPS_SPEED]   = { "GPS_SPEED", 0.0, 999.0, false },
+    [CAR_GPS_HEADING] = { "GPS_HEADING", 0.0, 360.0, true },
+    [CAR_GPS_HDOP]    = { "GPS_HDOP", 0.0, 100.0, false },
+};
 
-    switch ((frame_id >> 13) & 0x1FFFu)
-    {
-        case CAR_GPS_PARAM_TIME:     return CAR_GPS_TIME;
-        case CAR_GPS_PARAM_POSITION: return CAR_GPS_POSITION;
-        case CAR_GPS_PARAM_ELEV_HDG: return CAR_GPS_ELEV_HDG;
-        default:                     return CAR_GPS_NONE;
-    }
-}
-
-/* @p bits wide two's complement, in the low bits of @p raw */
-static int32_t sign_extend(uint32_t raw, unsigned bits)
+car_gps_kind_t car_gps_kind(const char *name)
 {
-    uint32_t sign = 1u << (bits - 1);
-
-    return (int32_t)((raw ^ sign) - sign);
-}
-
-bool car_gps_decode_position(const uint8_t *d, size_t len, double *lat,
-                             double *lon)
-{
-    if (d == NULL || len < 8 || (d[0] & 0x40) != 0 || (d[4] & 0x80) != 0)
+    if (name == NULL || strncmp(name, "GPS_", 4) != 0)
     {
-        return false;
+        return CAR_GPS_NONE; /* every other value: the cheap test first */
     }
 
-    uint32_t la = ((uint32_t)(d[0] & 0x3F) << 24) | ((uint32_t)d[1] << 16) |
-                  ((uint32_t)d[2] << 8) | d[3];
-    uint32_t lo = ((uint32_t)(d[4] & 0x7F) << 24) | ((uint32_t)d[5] << 16) |
-                  ((uint32_t)d[6] << 8) | d[7];
-    double a = sign_extend(la, 30) / MAS_PER_DEG;
-    double o = sign_extend(lo, 31) / MAS_PER_DEG;
-
-    /* 0/0 is what a module sends with nothing to say, not a place */
-    if (a < -90.0 || a > 90.0 || o < -180.0 || o > 180.0 ||
-        (la == 0 && lo == 0))
+    for (int k = 0; k < CAR_GPS_KINDS; k++)
     {
-        return false;
-    }
-
-    *lat = a;
-    *lon = o;
-    return true;
-}
-
-int64_t car_gps_days_from_civil(int year, unsigned month, unsigned day)
-{
-    /* Howard Hinnant's days_from_civil: March-based years, so the leap
-       day is the last day of the year */
-    int y = year - (month <= 2 ? 1 : 0);
-    int era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned mp = (month > 2) ? month - 3 : month + 9; /* March = 0 */
-    unsigned doy = (153 * mp + 2) / 5 + day - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-
-    return (int64_t)era * 146097 + (int64_t)doe - 719468;
-}
-
-bool car_gps_decode_time(const uint8_t *d, size_t len, int64_t *utc_s)
-{
-    if (d == NULL || len < 6 || (d[3] & 0x20) != 0 || (d[4] & 0x40) != 0 ||
-        (d[5] & 0x40) != 0)
-    {
-        return false;
-    }
-
-    unsigned month = d[1] & 0x0F, day = d[2] & 0x1F;
-    unsigned hour = d[3] & 0x1F, min = d[4] & 0x3F, sec = d[5] & 0x3F;
-
-    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 ||
-        min > 59 || sec > 59)
-    {
-        return false;
-    }
-
-    *utc_s = car_gps_days_from_civil(2000 + d[0], month, day) * 86400 +
-             (int64_t)hour * 3600 + min * 60 + sec;
-    return true;
-}
-
-bool car_gps_decode_elev_heading(const uint8_t *d, size_t len,
-                                 car_gps_eh_t *out)
-{
-    memset(out, 0, sizeof(*out));
-
-    if (d == NULL || len < 8)
-    {
-        return false;
-    }
-
-    uint32_t hdg = ((uint32_t)(d[0] & 0x0F) << 8) | d[1];
-    uint32_t dop = ((uint32_t)(d[2] & 0x03) << 8) | d[3];
-    uint32_t elv = ((uint32_t)(d[5] & 0x1F) << 16) | ((uint32_t)d[6] << 8) |
-                   d[7];
-
-    out->has_heading = (d[5] & 0x80) == 0 && hdg < 3600;
-    out->heading_deg = out->has_heading ? hdg * 0.1 : 0.0;
-    out->has_dop = (d[0] & 0x10) == 0;
-    out->dop = out->has_dop ? dop * 0.1 : 0.0;
-    out->has_speed = (d[5] & 0x40) == 0;
-    out->speed_kmph = out->has_speed ? (double)d[4] : 0.0;
-    out->has_altitude = (d[5] & 0x20) == 0;
-    out->altitude_m = out->has_altitude ? elv / 100.0 - 1000.0 : 0.0;
-    return true;
-}
-
-bool car_gps_core_feed(car_gps_state_t *st, car_gps_stats_t *stats,
-                       uint32_t frame_id, bool extended, const uint8_t *d,
-                       size_t len, int64_t now_ms)
-{
-    car_gps_kind_t kind = car_gps_kind(frame_id, extended);
-    bool ok = false;
-    bool fix = false;
-
-    if (kind == CAR_GPS_NONE)
-    {
-        return false;
-    }
-
-    stats->frames++;
-
-    if (kind == CAR_GPS_POSITION)
-    {
-        ok = car_gps_decode_position(d, len, &st->lat, &st->lon);
-
-        if (ok)
+        if (strcmp(name, KINDS[k].name) == 0)
         {
-            st->pos_ms = now_ms;
-            stats->positions++;
-            fix = true;
-        }
-    }
-    else if (kind == CAR_GPS_TIME)
-    {
-        ok = car_gps_decode_time(d, len, &st->utc_s);
-        st->time_ms = ok ? now_ms : st->time_ms;
-    }
-    else
-    {
-        car_gps_eh_t eh;
-
-        ok = car_gps_decode_elev_heading(d, len, &eh);
-
-        if (ok)
-        {
-            st->eh = eh;
-            st->eh_ms = now_ms;
+            return (car_gps_kind_t)k;
         }
     }
 
-    if (!ok)
+    return CAR_GPS_NONE;
+}
+
+bool car_gps_in_range(car_gps_kind_t kind, double v)
+{
+    if (kind < 0 || kind >= CAR_GPS_KINDS || !(v == v)) /* NaN */
+    {
+        return false;
+    }
+
+    return v >= KINDS[kind].lo &&
+           (KINDS[kind].hi_open ? v < KINDS[kind].hi : v <= KINDS[kind].hi);
+}
+
+bool car_gps_core_value(car_gps_state_t *st, car_gps_stats_t *stats,
+                        car_gps_kind_t kind, double v, int64_t now_ms)
+{
+    if (kind < 0 || kind >= CAR_GPS_KINDS)
+    {
+        return false;
+    }
+
+    stats->values++;
+
+    bool pos = (kind == CAR_GPS_LAT || kind == CAR_GPS_LON);
+    car_gps_kind_t other = (kind == CAR_GPS_LAT) ? CAR_GPS_LON : CAR_GPS_LAT;
+
+    if (!car_gps_in_range(kind, v))
     {
         stats->refused++;
+
+        if (pos)
+        {
+            /* the car flagged this frame: its partner makes no position
+               with a value of another frame */
+            st->at_ms[CAR_GPS_LAT] = 0;
+            st->at_ms[CAR_GPS_LON] = 0;
+        }
+
+        return false;
     }
 
-    return fix;
+    st->val[kind] = v;
+    st->at_ms[kind] = now_ms;
+
+    if (!pos)
+    {
+        return false;
+    }
+
+    int64_t then = st->at_ms[other];
+
+    if (then == 0 || now_ms - then > CAR_GPS_PAIR_MS)
+    {
+        return false; /* the partner is still to come */
+    }
+
+    double lat = st->val[CAR_GPS_LAT];
+    double lon = st->val[CAR_GPS_LON];
+
+    st->at_ms[CAR_GPS_LAT] = 0; /* each value makes one position */
+    st->at_ms[CAR_GPS_LON] = 0;
+
+    if (lat == 0.0 && lon == 0.0)
+    {
+        /* 0/0 is what a module sends with nothing to say, not a place */
+        stats->refused++;
+        return false;
+    }
+
+    st->lat = lat;
+    st->lon = lon;
+    st->pos_ms = now_ms;
+    stats->positions++;
+    return true;
 }
 
 static bool fresh(int64_t at_ms, int64_t now_ms)
@@ -216,21 +156,12 @@ void car_gps_core_fix(const car_gps_state_t *st, int64_t now_ms,
     out->longitude = st->lon;
     out->age_ms = (uint32_t)(now_ms - st->pos_ms);
 
-    if (fresh(st->eh_ms, now_ms))
-    {
-        out->has_altitude = st->eh.has_altitude;
-        out->altitude_m = st->eh.altitude_m;
-        out->has_speed = st->eh.has_speed;
-        out->speed_kmph = st->eh.speed_kmph;
-        out->has_heading = st->eh.has_heading;
-        out->heading_deg = st->eh.heading_deg;
-        out->has_dop = st->eh.has_dop;
-        out->dop = st->eh.dop;
-    }
-
-    if (fresh(st->time_ms, now_ms))
-    {
-        out->has_time = true;
-        out->utc_s = st->utc_s;
-    }
+    out->has_altitude = fresh(st->at_ms[CAR_GPS_ALT], now_ms);
+    out->altitude_m = out->has_altitude ? st->val[CAR_GPS_ALT] : 0.0;
+    out->has_speed = fresh(st->at_ms[CAR_GPS_SPEED], now_ms);
+    out->speed_kmph = out->has_speed ? st->val[CAR_GPS_SPEED] : 0.0;
+    out->has_heading = fresh(st->at_ms[CAR_GPS_HEADING], now_ms);
+    out->heading_deg = out->has_heading ? st->val[CAR_GPS_HEADING] : 0.0;
+    out->has_dop = fresh(st->at_ms[CAR_GPS_HDOP], now_ms);
+    out->dop = out->has_dop ? st->val[CAR_GPS_HDOP] : 0.0;
 }

@@ -22,9 +22,9 @@
 
 /**
  * @file car_gps.c
- * @brief The fix cache around car_gps_core.c: frames in from AutoPID's
- *        poller task (car_gps_feed), the fix out to any task
- *        (car_gps_get) and to one sink.
+ * @brief The fix cache around car_gps_core.c: values in from AutoPID's
+ *        tasks (car_gps_value), the fix out to any task (car_gps_get)
+ *        and to one sink.
  */
 #include "car_gps.h"
 
@@ -82,11 +82,15 @@ void car_gps_set_sink(car_gps_sink_t sink)
     s_sink = sink;
 }
 
-void car_gps_feed(uint32_t frame_id, bool extended, const uint8_t *data,
-                  size_t len)
+void car_gps_value(const char *name, const char *unit, double value,
+                   bool changed)
 {
-    /* every frame AutoPID catches comes here: the cheap test first */
-    if (!s_running || car_gps_kind(frame_id, extended) == CAR_GPS_NONE)
+    (void)unit;
+    (void)changed; /* a value repeated is a new reading all the same */
+
+    car_gps_kind_t kind = car_gps_kind(name); /* the cheap test first */
+
+    if (!s_running || kind == CAR_GPS_NONE)
     {
         return;
     }
@@ -95,8 +99,7 @@ void car_gps_feed(uint32_t frame_id, bool extended, const uint8_t *data,
     car_gps_fix_t fix;
 
     portENTER_CRITICAL(&s_mux);
-    bool is_fix = car_gps_core_feed(&s_st, &s_stats, frame_id, extended, data,
-                                    len, now);
+    bool is_fix = car_gps_core_value(&s_st, &s_stats, kind, value, now);
 
     if (is_fix)
     {
@@ -112,8 +115,7 @@ void car_gps_feed(uint32_t frame_id, bool extended, const uint8_t *data,
     if (!s_had_fix)
     {
         s_had_fix = true;
-        ESP_LOGI(TAG, "a fix from the car (frame %08lX)",
-                 (unsigned long)frame_id);
+        ESP_LOGI(TAG, "a fix from the car (GPS_LAT and GPS_LON)");
     }
 
     car_gps_sink_t sink = s_sink;

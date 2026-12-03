@@ -1,21 +1,36 @@
 /**
  * @file test_main.c
- * @brief Host tests for car_gps' pure core (2026-11-26): which frame an id
- *        is, the position / time / elevation-and-heading decoders, and the
- *        fix built from them. Positions are public landmarks, encoded by
- *        an independent script (not this decoder); the time frame is one
- *        read on a 2012 Volt (2026-11-25). Expected: 9 Tests 0 Failures.
+ * @brief Host tests for car_gps' pure core (2026-12-02): the GPS_* names
+ *        and their ranges, the position made from a GPS_LAT and GPS_LON
+ *        pair, the fix and its ages; and the GMLAN recipe (the expressions
+ *        a GM vehicle profile reads OnStar's frames with) evaluated by the
+ *        real expression parser against a reference decoder. Positions
+ *        are public landmarks, encoded by an independent script.
+ *        Expected: 9 Tests 0 Failures.
  */
+#include <math.h>
 #include <string.h>
 
 #include "unity.h"
 
+#include "expression_parser.h"
+
 #include "car_gps_private.h"
 
-#define ID_TIME 0x102A8097u /* OnStar (0x97) on a 2012 Volt's single-wire */
-#define ID_POS  0x102AA097u
-#define ID_EH   0x102AC097u
-#define MAS     (1.0 / 3600000.0) /* one milliarcsecond in degrees */
+#define MAS (1.0 / 3600000.0) /* one milliarcsecond in degrees */
+
+/* The GMLAN recipe (README.md "A GM car (GMLAN)"): the parameters of the
+   filters on 0x102AA097 (GPS_Geographical_Position_LS) and 0x102AC097
+   (GPS_Elevation_and_Heading_LS) on a GM car's single-wire bus. A flag
+   the car sets pushes its value out of range. Decimal literals only: the
+   grammar has no hex; no shift into bit 31 (signed overflow): a signed
+   span, a mask, and the sign bit taken off by subtraction. */
+#define EX_LAT "(([S0:S3] & 1073741823) - B0:5*1073741824)/3600000 + B0:6*1000"
+#define EX_LON "(([S4:S7] & 2147483647) - B4:6*2147483648)/3600000 + B4:7*1000"
+#define EX_HDG "((B0 & 15)*256 + B1)/10 + B5:7*1000"
+#define EX_DOP "((B2 & 3)*256 + B3)/10 + B0:4*1000"
+#define EX_SPD "B4 + B5:6*1000"
+#define EX_ALT "([B5:B7] & 2097151)/100 - 1000 + B5:5*100000"
 
 void setUp(void)
 {
@@ -25,188 +40,75 @@ void tearDown(void)
 {
 }
 
-static void test_kind_by_parameter_whoever_sends(void)
+static double eval(const char *ex, const uint8_t *d)
 {
-    TEST_ASSERT_EQUAL(CAR_GPS_TIME, car_gps_kind(ID_TIME, true));
-    TEST_ASSERT_EQUAL(CAR_GPS_POSITION, car_gps_kind(ID_POS, true));
-    TEST_ASSERT_EQUAL(CAR_GPS_ELEV_HDG, car_gps_kind(ID_EH, true));
+    double v = NAN;
 
-    /* another sender, another priority: the parameter decides */
-    TEST_ASSERT_EQUAL(CAR_GPS_POSITION, car_gps_kind(0x082AA011u, true));
-
-    /* neighbours, an 11-bit id, the lock-state frame */
-    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(0x102A6097u, true));
-    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(0x102AE097u, true));
-    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(0x2AAu, false));
-    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(0x10718040u, true));
+    TEST_ASSERT_EQUAL(ESP_OK, expression_parser_eval(ex, d, 8, 12.0, &v));
+    return v;
 }
 
-static void test_position_both_signs(void)
+/* the reference: the decoder car_gps had until 2026-12-02 (position
+   verified on a 2012 Volt on 2026-11-25), written with C's own integers */
+static int32_t sign_extend(uint32_t raw, unsigned bits)
 {
-    /* Statue of Liberty 40.689247, -74.044502 */
-    const uint8_t liberty[] = { 0x08, 0xBB, 0x20, 0x89, 0x70, 0x1C, 0x9D, 0x31 };
-    /* Sydney Opera House -33.856784, 151.215297 */
-    const uint8_t opera[] = { 0x38, 0xBC, 0x30, 0xFA, 0x20, 0x72, 0x81, 0x1D };
-    /* Greenwich 51.477928, -0.001545: a negative longitude near zero */
-    const uint8_t greenwich[] = { 0x0B, 0x0B, 0xC4, 0x5D, 0x7F, 0xFF, 0xEA, 0x46 };
-    double lat, lon;
+    uint32_t sign = 1u << (bits - 1);
 
-    TEST_ASSERT_TRUE(car_gps_decode_position(liberty, 8, &lat, &lon));
-    TEST_ASSERT_DOUBLE_WITHIN(MAS, 146481289 * MAS, lat);
-    TEST_ASSERT_DOUBLE_WITHIN(MAS, -266560207 * MAS, lon);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 40.689247, lat);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -74.044502, lon);
-
-    TEST_ASSERT_TRUE(car_gps_decode_position(opera, 8, &lat, &lon));
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -33.856784, lat);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 151.215297, lon);
-
-    TEST_ASSERT_TRUE(car_gps_decode_position(greenwich, 8, &lat, &lon));
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 51.477928, lat);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -0.001545, lon);
+    return (int32_t)((raw ^ sign) - sign);
 }
 
-static void test_position_refused(void)
+static bool ref_position(const uint8_t *d, double *lat, double *lon)
 {
-    const uint8_t ok[] = { 0x08, 0xBB, 0x20, 0x89, 0x70, 0x1C, 0x9D, 0x31 };
-    uint8_t d[8];
-    double lat = 1.5, lon = 2.5;
+    uint32_t la = ((uint32_t)(d[0] & 0x3F) << 24) | ((uint32_t)d[1] << 16) |
+                  ((uint32_t)d[2] << 8) | d[3];
+    uint32_t lo = ((uint32_t)(d[4] & 0x7F) << 24) | ((uint32_t)d[5] << 16) |
+                  ((uint32_t)d[6] << 8) | d[7];
 
-    /* each invalid flag alone */
-    memcpy(d, ok, 8);
-    d[0] |= 0x40;
-    TEST_ASSERT_FALSE(car_gps_decode_position(d, 8, &lat, &lon));
-    memcpy(d, ok, 8);
-    d[4] |= 0x80;
-    TEST_ASSERT_FALSE(car_gps_decode_position(d, 8, &lat, &lon));
-
-    /* short, nothing at all, and 0/0 */
-    TEST_ASSERT_FALSE(car_gps_decode_position(ok, 7, &lat, &lon));
-    TEST_ASSERT_FALSE(car_gps_decode_position(NULL, 8, &lat, &lon));
-    memset(d, 0, sizeof(d));
-    TEST_ASSERT_FALSE(car_gps_decode_position(d, 8, &lat, &lon));
-
-    /* beyond the poles: the 30-bit field holds up to 149 degrees */
-    const uint8_t north[] = { 0x1F, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x01 };
-
-    TEST_ASSERT_FALSE(car_gps_decode_position(north, 8, &lat, &lon));
-
-    /* a refused frame leaves the outputs alone */
-    TEST_ASSERT_EQUAL_DOUBLE(1.5, lat);
-    TEST_ASSERT_EQUAL_DOUBLE(2.5, lon);
+    *lat = sign_extend(la, 30) * MAS;
+    *lon = sign_extend(lo, 31) * MAS;
+    return (d[0] & 0x40) == 0 && (d[4] & 0x80) == 0 && *lat >= -90.0 &&
+           *lat <= 90.0 && *lon >= -180.0 && *lon <= 180.0;
 }
 
-static void test_time_from_the_car(void)
+static void test_names(void)
 {
-    /* read on a 2012 Volt: 2026-11-25 19:11:07 UTC */
-    const uint8_t car[] = { 0x1A, 0x0B, 0x19, 0x13, 0x0B, 0x07 };
-    int64_t t = 0;
+    TEST_ASSERT_EQUAL(CAR_GPS_LAT, car_gps_kind("GPS_LAT"));
+    TEST_ASSERT_EQUAL(CAR_GPS_LON, car_gps_kind("GPS_LON"));
+    TEST_ASSERT_EQUAL(CAR_GPS_ALT, car_gps_kind("GPS_ALT"));
+    TEST_ASSERT_EQUAL(CAR_GPS_SPEED, car_gps_kind("GPS_SPEED"));
+    TEST_ASSERT_EQUAL(CAR_GPS_HEADING, car_gps_kind("GPS_HEADING"));
+    TEST_ASSERT_EQUAL(CAR_GPS_HDOP, car_gps_kind("GPS_HDOP"));
 
-    TEST_ASSERT_TRUE(car_gps_decode_time(car, 6, &t));
-    TEST_ASSERT_EQUAL_INT64(1795633867LL, t);
-
-    /* bits above each field are not part of it */
-    const uint8_t high[] = { 0x1A, 0xFB, 0xF9, 0x93, 0x8B, 0x87 };
-
-    TEST_ASSERT_TRUE(car_gps_decode_time(high, 6, &t));
-    TEST_ASSERT_EQUAL_INT64(1795633867LL, t);
+    /* exact names only: case, prefixes, the published gps_* values */
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("gps_lat"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("gps_latitude"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("GPS_LATITUDE"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("GPS_LA"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("GPS_"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind("SOC"));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(""));
+    TEST_ASSERT_EQUAL(CAR_GPS_NONE, car_gps_kind(NULL));
 }
 
-static void test_time_refused(void)
+static void test_ranges(void)
 {
-    const uint8_t ok[] = { 0x1A, 0x0B, 0x19, 0x13, 0x0B, 0x07 };
-    uint8_t d[6];
-    int64_t t = 42;
-
-    memcpy(d, ok, 6);
-    d[3] |= 0x20;   /* hour invalid   */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    memcpy(d, ok, 6);
-    d[4] |= 0x40;   /* minute invalid */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    memcpy(d, ok, 6);
-    d[5] |= 0x40;   /* second invalid */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    memcpy(d, ok, 6);
-    d[1] = 0x00;    /* month 0        */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    memcpy(d, ok, 6);
-    d[2] = 0x00;    /* day 0          */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    memcpy(d, ok, 6);
-    d[3] = 0x18;    /* hour 24        */
-    TEST_ASSERT_FALSE(car_gps_decode_time(d, 6, &t));
-    TEST_ASSERT_FALSE(car_gps_decode_time(ok, 5, &t));
-    TEST_ASSERT_EQUAL_INT64(42, t);
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_LAT, -90.0));
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_LAT, 90.0));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LAT, 90.000001));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LON, -180.000001));
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_LON, 180.0));
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_ALT, -1000.0));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_ALT, 20000.5));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_SPEED, -1.0));
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_HEADING, 359.9));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_HEADING, 360.0));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_HDOP, 100.1));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LAT, NAN));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_NONE, 1.0));
 }
 
-static void test_days_from_civil(void)
+static void test_pair_makes_a_position(void)
 {
-    TEST_ASSERT_EQUAL_INT64(0, car_gps_days_from_civil(1970, 1, 1));
-    TEST_ASSERT_EQUAL_INT64(11017, car_gps_days_from_civil(2000, 3, 1));
-    TEST_ASSERT_EQUAL_INT64(19782, car_gps_days_from_civil(2024, 2, 29));
-    TEST_ASSERT_EQUAL_INT64(19783, car_gps_days_from_civil(2024, 3, 1));
-}
-
-static void test_elevation_heading(void)
-{
-    /* heading 271.3, DOP 1.2, 88 km/h, 1325.47 m */
-    const uint8_t a[] = { 0x0A, 0x99, 0x00, 0x0C, 0x58, 0x03, 0x8C, 0x63 };
-    /* heading 5.0, DOP 0.9, standing, -12.34 m (below sea level) */
-    const uint8_t b[] = { 0x00, 0x32, 0x00, 0x09, 0x00, 0x01, 0x81, 0xCE };
-    car_gps_eh_t eh;
-
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(a, 8, &eh));
-    TEST_ASSERT_TRUE(eh.has_heading && eh.has_dop && eh.has_speed &&
-                     eh.has_altitude);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 271.3, eh.heading_deg);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1.2, eh.dop);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 88.0, eh.speed_kmph);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1325.47, eh.altitude_m);
-
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(b, 8, &eh));
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 5.0, eh.heading_deg);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, eh.speed_kmph);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -12.34, eh.altitude_m);
-
-    /* each flag takes its own field only */
-    uint8_t d[8];
-
-    memcpy(d, a, 8);
-    d[5] |= 0x80;
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(d, 8, &eh));
-    TEST_ASSERT_FALSE(eh.has_heading);
-    TEST_ASSERT_TRUE(eh.has_speed && eh.has_altitude && eh.has_dop);
-    memcpy(d, a, 8);
-    d[5] |= 0x40;
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(d, 8, &eh));
-    TEST_ASSERT_FALSE(eh.has_speed);
-    TEST_ASSERT_TRUE(eh.has_heading);
-    memcpy(d, a, 8);
-    d[5] |= 0x20;
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(d, 8, &eh));
-    TEST_ASSERT_FALSE(eh.has_altitude);
-    memcpy(d, a, 8);
-    d[0] |= 0x10;
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(d, 8, &eh));
-    TEST_ASSERT_FALSE(eh.has_dop);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 271.3, eh.heading_deg);
-
-    /* a heading of 360.0 or more is no heading; short is nothing */
-    memcpy(d, a, 8);
-    d[0] = 0x0E;
-    d[1] = 0x10;    /* 3600 = 360.0 */
-    TEST_ASSERT_TRUE(car_gps_decode_elev_heading(d, 8, &eh));
-    TEST_ASSERT_FALSE(eh.has_heading);
-    TEST_ASSERT_FALSE(car_gps_decode_elev_heading(a, 7, &eh));
-    TEST_ASSERT_FALSE(eh.has_heading || eh.has_speed || eh.has_altitude);
-}
-
-static void test_fix_from_the_frames(void)
-{
-    const uint8_t pos[] = { 0x08, 0xBB, 0x20, 0x89, 0x70, 0x1C, 0x9D, 0x31 };
-    const uint8_t eh[] = { 0x0A, 0x99, 0x00, 0x0C, 0x58, 0x03, 0x8C, 0x63 };
-    const uint8_t tm[] = { 0x1A, 0x0B, 0x19, 0x13, 0x0B, 0x07 };
     car_gps_state_t st;
     car_gps_stats_t stats;
     car_gps_fix_t fix;
@@ -214,62 +116,115 @@ static void test_fix_from_the_frames(void)
     memset(&st, 0, sizeof(st));
     memset(&stats, 0, sizeof(stats));
 
-    /* nothing yet; time and heading alone make no fix */
+    /* one alone makes nothing; its partner, either order, makes one */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, 40.689247, 1000));
     car_gps_core_fix(&st, 1000, &fix);
     TEST_ASSERT_FALSE(fix.valid);
-    TEST_ASSERT_FALSE(car_gps_core_feed(&st, &stats, ID_TIME, true, tm, 6, 1000));
-    TEST_ASSERT_FALSE(car_gps_core_feed(&st, &stats, ID_EH, true, eh, 8, 1100));
-    car_gps_core_fix(&st, 1200, &fix);
-    TEST_ASSERT_FALSE(fix.valid);
-
-    /* the position makes it, with the rest attached */
-    TEST_ASSERT_TRUE(car_gps_core_feed(&st, &stats, ID_POS, true, pos, 8, 1200));
-    car_gps_core_fix(&st, 1500, &fix);
+    TEST_ASSERT_TRUE(car_gps_core_value(&st, &stats, CAR_GPS_LON, -74.044502, 1001));
+    car_gps_core_fix(&st, 1300, &fix);
     TEST_ASSERT_TRUE(fix.valid);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 40.689247, fix.latitude);
-    TEST_ASSERT_EQUAL_UINT32(300, fix.age_ms);
-    TEST_ASSERT_TRUE(fix.has_heading && fix.has_speed && fix.has_altitude);
-    TEST_ASSERT_TRUE(fix.has_time);
-    TEST_ASSERT_EQUAL_INT64(1795633867LL, fix.utc_s);
+    TEST_ASSERT_EQUAL_DOUBLE(40.689247, fix.latitude);
+    TEST_ASSERT_EQUAL_DOUBLE(-74.044502, fix.longitude);
+    TEST_ASSERT_EQUAL_UINT32(299, fix.age_ms);
 
-    /* a frame that is no GPS frame is not even counted */
-    TEST_ASSERT_FALSE(car_gps_core_feed(&st, &stats, 0x10718040u, true, pos, 8,
-                                        1600));
-    TEST_ASSERT_EQUAL_UINT32(3, stats.frames);
-    TEST_ASSERT_EQUAL_UINT32(1, stats.positions);
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LON, 151.215297, 2000));
+    TEST_ASSERT_TRUE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, -33.856784,
+                                        2000 + CAR_GPS_PAIR_MS));
+    car_gps_core_fix(&st, 2600, &fix);
+    TEST_ASSERT_EQUAL_DOUBLE(-33.856784, fix.latitude);
+    TEST_ASSERT_EQUAL_DOUBLE(151.215297, fix.longitude);
+
+    /* each value makes one position: a lone repeat waits for a partner */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, -33.9, 2700));
+    TEST_ASSERT_EQUAL_UINT32(2, stats.positions);
+
+    /* a partner later than the pairing time makes none: the old one
+       waited too long, the new one waits now */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LON, 151.3,
+                                         2700 + CAR_GPS_PAIR_MS + 1));
+    TEST_ASSERT_TRUE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, -33.95, 3300));
+    car_gps_core_fix(&st, 3300, &fix);
+    TEST_ASSERT_EQUAL_DOUBLE(-33.95, fix.latitude);
+    TEST_ASSERT_EQUAL_DOUBLE(151.3, fix.longitude);
+    TEST_ASSERT_EQUAL_UINT32(3, stats.positions);
     TEST_ASSERT_EQUAL_UINT32(0, stats.refused);
-
-    /* a refused position keeps the last good one and is counted */
-    uint8_t bad[8];
-
-    memcpy(bad, pos, 8);
-    bad[0] |= 0x40;
-    TEST_ASSERT_FALSE(car_gps_core_feed(&st, &stats, ID_POS, true, bad, 8, 1700));
-    TEST_ASSERT_EQUAL_UINT32(1, stats.refused);
-    car_gps_core_fix(&st, 1700, &fix);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -74.044502, fix.longitude);
-    TEST_ASSERT_EQUAL_UINT32(500, fix.age_ms);
+    TEST_ASSERT_EQUAL_UINT32(7, stats.values);
 }
 
-static void test_fix_ages_out(void)
+static void test_refused_values(void)
 {
-    const uint8_t pos[] = { 0x08, 0xBB, 0x20, 0x89, 0x70, 0x1C, 0x9D, 0x31 };
-    const uint8_t eh[] = { 0x0A, 0x99, 0x00, 0x0C, 0x58, 0x03, 0x8C, 0x63 };
     car_gps_state_t st;
     car_gps_stats_t stats;
     car_gps_fix_t fix;
 
     memset(&st, 0, sizeof(st));
     memset(&stats, 0, sizeof(stats));
-    (void)car_gps_core_feed(&st, &stats, ID_EH, true, eh, 8, 1000);
-    (void)car_gps_core_feed(&st, &stats, ID_POS, true, pos, 8, 50000);
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_LAT, 51.477928, 1000);
+    TEST_ASSERT_TRUE(car_gps_core_value(&st, &stats, CAR_GPS_LON, -0.001545, 1000));
 
-    /* the heading is older than the limit by then: the position stands
-       without it */
-    car_gps_core_fix(&st, 61000, &fix);
+    /* a flagged latitude (out of range) forgets the waiting longitude:
+       the last position stands, counted once */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LON, 2.0, 2000));
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, 1051.0, 2000));
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, 1.0, 2100));
+    car_gps_core_fix(&st, 2100, &fix);
+    TEST_ASSERT_EQUAL_DOUBLE(51.477928, fix.latitude);
+    TEST_ASSERT_EQUAL_UINT32(1100, fix.age_ms);
+    TEST_ASSERT_EQUAL_UINT32(1, stats.refused);
+
+    /* 0/0 is no place: refused, the pair used up */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LON, 0.0, 3000));
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, 0.0, 3000));
+    TEST_ASSERT_EQUAL_UINT32(2, stats.refused);
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_LON, 0.0, 3100));
+    TEST_ASSERT_EQUAL_UINT32(1, stats.positions);
+
+    /* 0 in one of them is a place (the equator, the prime meridian) */
+    TEST_ASSERT_TRUE(car_gps_core_value(&st, &stats, CAR_GPS_LAT, 51.48, 3200));
+    car_gps_core_fix(&st, 3200, &fix);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, fix.longitude);
+
+    /* an optional value out of range is refused and keeps nothing */
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_HEADING, 360.0, 3300));
+    car_gps_core_fix(&st, 3300, &fix);
+    TEST_ASSERT_FALSE(fix.has_heading);
+    TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_NONE, 1.0, 3300));
+    TEST_ASSERT_EQUAL_UINT32(3, stats.refused);
+}
+
+static void test_fix_and_its_ages(void)
+{
+    car_gps_state_t st;
+    car_gps_stats_t stats;
+    car_gps_fix_t fix;
+
+    memset(&st, 0, sizeof(st));
+    memset(&stats, 0, sizeof(stats));
+
+    /* the optional values come with the fix, each while it is live */
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_HEADING, 271.3, 1000);
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_SPEED, 88.0, 1000);
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_ALT, -12.34, 1000);
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_HDOP, 1.2, 1000);
+    car_gps_core_fix(&st, 1000, &fix);
+    TEST_ASSERT_FALSE(fix.valid); /* no position: nothing */
+    TEST_ASSERT_FALSE(fix.has_heading);
+
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_LAT, 40.689247, 50000);
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_LON, -74.044502, 50000);
+    car_gps_core_fix(&st, 50000, &fix);
+    TEST_ASSERT_TRUE(fix.valid && fix.has_heading && fix.has_speed &&
+                     fix.has_altitude && fix.has_dop);
+    TEST_ASSERT_EQUAL_DOUBLE(271.3, fix.heading_deg);
+    TEST_ASSERT_EQUAL_DOUBLE(88.0, fix.speed_kmph);
+    TEST_ASSERT_EQUAL_DOUBLE(-12.34, fix.altitude_m);
+    TEST_ASSERT_EQUAL_DOUBLE(1.2, fix.dop);
+
+    /* the heading and the rest age out on their own: the position stands */
+    car_gps_core_fix(&st, 1000 + CAR_GPS_LIVE_MS, &fix);
     TEST_ASSERT_TRUE(fix.valid);
-    TEST_ASSERT_FALSE(fix.has_heading || fix.has_speed || fix.has_altitude);
-    TEST_ASSERT_FALSE(fix.has_time);
+    TEST_ASSERT_FALSE(fix.has_heading || fix.has_speed || fix.has_altitude ||
+                      fix.has_dop);
 
     /* the position itself ages out at the limit */
     car_gps_core_fix(&st, 50000 + CAR_GPS_LIVE_MS - 1, &fix);
@@ -279,17 +234,167 @@ static void test_fix_ages_out(void)
     TEST_ASSERT_EQUAL_DOUBLE(0.0, fix.latitude);
 }
 
+static void test_gmlan_position_landmarks(void)
+{
+    /* Statue of Liberty, Sydney Opera House, Greenwich (lon just west) */
+    const uint8_t liberty[] = { 0x08, 0xBB, 0x20, 0x89, 0x70, 0x1C, 0x9D, 0x31 };
+    const uint8_t opera[] = { 0x38, 0xBC, 0x30, 0xFA, 0x20, 0x72, 0x81, 0x1D };
+    const uint8_t greenwich[] = { 0x0B, 0x0B, 0xC4, 0x5D, 0x7F, 0xFF, 0xEA, 0x46 };
+
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 146481289 * MAS, eval(EX_LAT, liberty));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -266560207 * MAS, eval(EX_LON, liberty));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 40.689247, eval(EX_LAT, liberty));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -74.044502, eval(EX_LON, liberty));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -33.856784, eval(EX_LAT, opera));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 151.215297, eval(EX_LON, opera));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 51.477928, eval(EX_LAT, greenwich));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -0.001545, eval(EX_LON, greenwich));
+
+    /* each invalid flag pushes its value out of range, the other stays */
+    uint8_t d[8];
+
+    memcpy(d, liberty, 8);
+    d[0] |= 0x40;
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LAT, eval(EX_LAT, d)));
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_LON, eval(EX_LON, d)));
+    memcpy(d, liberty, 8);
+    d[4] |= 0x80;
+    TEST_ASSERT_TRUE(car_gps_in_range(CAR_GPS_LAT, eval(EX_LAT, d)));
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LON, eval(EX_LON, d)));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -74.044502, eval(EX_LON, d) - 1000.0);
+
+    /* past the pole: out of range as the old decoder refused it */
+    const uint8_t north[] = { 0x1F, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x01 };
+
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_LAT, eval(EX_LAT, north)));
+}
+
+static void test_gmlan_position_matches_the_reference(void)
+{
+    /* every sign and flag corner of both fields, and a walk through the
+       raw values: the expressions read what the C decoder read */
+    static const uint32_t RAW[] = {
+        0x00000000u, 0x00000001u, 0x1FFFFFFFu, 0x20000000u, 0x3FFFFFFFu,
+        0x40000000u, 0x7FFFFFFFu, 0x80000000u, 0xBFFFFFFFu, 0xC0000001u,
+        0xFFFFFFFFu, 0x08BB2089u, 0x38BC30FAu, 0x701C9D31u, 0x7FFFEA46u,
+    };
+    unsigned n = sizeof(RAW) / sizeof(RAW[0]);
+    unsigned checked = 0;
+
+    for (unsigned i = 0; i < n; i++)
+    {
+        for (unsigned j = 0; j < n; j++)
+        {
+            uint8_t d[8] = {
+                (uint8_t)(RAW[i] >> 24), (uint8_t)(RAW[i] >> 16),
+                (uint8_t)(RAW[i] >> 8), (uint8_t)RAW[i],
+                (uint8_t)(RAW[j] >> 24), (uint8_t)(RAW[j] >> 16),
+                (uint8_t)(RAW[j] >> 8), (uint8_t)RAW[j],
+            };
+            double rlat, rlon;
+            bool ref_ok = ref_position(d, &rlat, &rlon);
+            double lat = eval(EX_LAT, d);
+            double lon = eval(EX_LON, d);
+            bool ok = car_gps_in_range(CAR_GPS_LAT, lat) &&
+                      car_gps_in_range(CAR_GPS_LON, lon);
+
+            TEST_ASSERT_EQUAL(ref_ok, ok);
+
+            if (ref_ok)
+            {
+                TEST_ASSERT_DOUBLE_WITHIN(1e-9, rlat, lat);
+                TEST_ASSERT_DOUBLE_WITHIN(1e-9, rlon, lon);
+                checked++;
+            }
+        }
+    }
+
+    TEST_ASSERT_TRUE(checked > 20);
+}
+
+static void test_gmlan_elevation_heading(void)
+{
+    /* heading 271.3, DOP 1.2, 88 km/h, 1325.47 m */
+    const uint8_t a[] = { 0x0A, 0x99, 0x00, 0x0C, 0x58, 0x03, 0x8C, 0x63 };
+    /* heading 5.0, DOP 0.9, standing, -12.34 m (below sea level) */
+    const uint8_t b[] = { 0x00, 0x32, 0x00, 0x09, 0x00, 0x01, 0x81, 0xCE };
+
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 271.3, eval(EX_HDG, a));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1.2, eval(EX_DOP, a));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 88.0, eval(EX_SPD, a));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 1325.47, eval(EX_ALT, a));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 5.0, eval(EX_HDG, b));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.9, eval(EX_DOP, b));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, eval(EX_SPD, b));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -12.34, eval(EX_ALT, b));
+
+    /* each flag takes its own field out of range, and only that one */
+    static const struct
+    {
+        int byte;
+        uint8_t bit;
+        car_gps_kind_t kind;
+    } FLAGS[] = {
+        { 5, 0x80, CAR_GPS_HEADING }, { 5, 0x40, CAR_GPS_SPEED },
+        { 5, 0x20, CAR_GPS_ALT },     { 0, 0x10, CAR_GPS_HDOP },
+    };
+    const char *ex[CAR_GPS_KINDS] = {
+        [CAR_GPS_HEADING] = EX_HDG, [CAR_GPS_SPEED] = EX_SPD,
+        [CAR_GPS_ALT] = EX_ALT, [CAR_GPS_HDOP] = EX_DOP,
+    };
+
+    for (unsigned f = 0; f < 4; f++)
+    {
+        uint8_t d[8];
+
+        memcpy(d, a, 8);
+        d[FLAGS[f].byte] |= FLAGS[f].bit;
+
+        for (unsigned k = 0; k < 4; k++)
+        {
+            car_gps_kind_t kind = FLAGS[k].kind;
+
+            TEST_ASSERT_EQUAL(k != f, car_gps_in_range(kind, eval(ex[kind], d)));
+        }
+    }
+
+    /* a heading of 360.0 or more is no heading */
+    uint8_t d[8];
+
+    memcpy(d, a, 8);
+    d[0] = 0x0E;
+    d[1] = 0x10; /* 3600 = 360.0 */
+    TEST_ASSERT_FALSE(car_gps_in_range(CAR_GPS_HEADING, eval(EX_HDG, d)));
+}
+
+static void test_gmlan_recipe_checks(void)
+{
+    /* the save-time check takes each expression and finds its last byte */
+    const char *ex[] = { EX_LAT, EX_LON, EX_HDG, EX_DOP, EX_SPD, EX_ALT };
+    const size_t last[] = { 3, 7, 5, 3, 5, 7 };
+
+    for (unsigned i = 0; i < 6; i++)
+    {
+        size_t max_byte = 0;
+        char err[96] = "";
+
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_OK,
+            expression_parser_check(ex[i], &max_byte, err, sizeof(err)), err);
+        TEST_ASSERT_EQUAL(last[i], max_byte);
+    }
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_kind_by_parameter_whoever_sends);
-    RUN_TEST(test_position_both_signs);
-    RUN_TEST(test_position_refused);
-    RUN_TEST(test_time_from_the_car);
-    RUN_TEST(test_time_refused);
-    RUN_TEST(test_days_from_civil);
-    RUN_TEST(test_elevation_heading);
-    RUN_TEST(test_fix_from_the_frames);
-    RUN_TEST(test_fix_ages_out);
+    RUN_TEST(test_names);
+    RUN_TEST(test_ranges);
+    RUN_TEST(test_pair_makes_a_position);
+    RUN_TEST(test_refused_values);
+    RUN_TEST(test_fix_and_its_ages);
+    RUN_TEST(test_gmlan_position_landmarks);
+    RUN_TEST(test_gmlan_position_matches_the_reference);
+    RUN_TEST(test_gmlan_elevation_heading);
+    RUN_TEST(test_gmlan_recipe_checks);
     UNITY_END();
 }
