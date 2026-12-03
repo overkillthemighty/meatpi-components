@@ -51,7 +51,10 @@ main publishes each fix as the AutoPID values `gps_latitude`,
 and `gps_heading`: the HA push, MQTT, the dashboard, the data_logger's
 GPX track, ABRP and event rules see them as they see a receiver's. It
 also serves the fix behind `GET /api/gps`, and so HA's `device_tracker`,
-when neither a USB receiver nor the dongle has a live one: theirs win.
+where `car` stands in `usb_acm_cli`'s `gps_sources` order (default
+`usb,link,car`: after a USB receiver and the dongle; first or never as
+the user sets it), and publishes the `gps_*` values only while it is the
+fix that route serves.
 A car that sends nothing while it is off leaves its last position in
 AutoPID's cache as the last known one.
 
