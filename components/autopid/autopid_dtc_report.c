@@ -33,6 +33,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
+
 #include "cJSON.h"
 
 #include "autopid.h"
@@ -257,11 +259,14 @@ static int copy_codes(const ap_dtc_report_t *r,
 static cJSON *report_json(bool with_desc)
 {
     cJSON *o = cJSON_CreateObject();
-    char dcodes[AP_DTC_DBF_QUERY_MAX][AP_DTC_CODE_LEN];
+    /* PSRAM, and only when the descriptions are asked for (2026-12-03) */
+    char (*dcodes)[AP_DTC_CODE_LEN] = with_desc ? heap_caps_malloc(
+        sizeof(*dcodes) * AP_DTC_DBF_QUERY_MAX, MALLOC_CAP_SPIRAM) : NULL;
     int dn = 0;
 
     if (o == NULL)
     {
+        heap_caps_free(dcodes);
         return NULL;
     }
 
@@ -298,7 +303,7 @@ static cJSON *report_json(bool with_desc)
        report code with a hit (arrays stay untouched, no breakage). The
        codes are copied here; the lookups read files (flash jobs) and run
        after the report lock is let go (2026-12-03) */
-    if (with_desc && r->valid)
+    if (dcodes != NULL && r->valid)
     {
         dn = copy_codes(r, dcodes);
     }
@@ -307,9 +312,10 @@ static cJSON *report_json(bool with_desc)
 
     if (dn > 0)
     {
-        ap_dtc_db_desc_map(o, "desc", (const char (*)[AP_DTC_CODE_LEN])dcodes,
-                           dn);
+        ap_dtc_db_desc_map(o, "desc", dcodes, dn);
     }
+
+    heap_caps_free(dcodes);
 
     return o;
 }

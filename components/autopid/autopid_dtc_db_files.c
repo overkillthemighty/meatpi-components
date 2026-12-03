@@ -138,16 +138,32 @@ static esp_err_t enum_cb(const char *name, bool is_dir, size_t size,
     return ESP_OK;
 }
 
-void ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match)
+esp_err_t ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match)
 {
     enum_ctx_t c = { set, false };
+    esp_err_t res = ESP_OK;
 
     ap_dtc_dbf_set_init(set, match);
-    (void)filesystem_list(DIR_FLASH, enum_cb, &c);
+
+    /* a missing folder is normal; any other failure (the worker was
+       refused) means the list is not the truth */
+    esp_err_t e = filesystem_list(DIR_FLASH, enum_cb, &c);
+
+    if (e != ESP_OK && e != ESP_ERR_NOT_FOUND)
+    {
+        res = ESP_ERR_TIMEOUT;
+    }
 
     c.sd = true;
-    set->sd_up = (filesystem_list(DIR_SD, enum_cb, &c) !=
-                  ESP_ERR_INVALID_STATE);
+    e = filesystem_list(DIR_SD, enum_cb, &c);
+    set->sd_up = (e != ESP_ERR_INVALID_STATE);
+
+    if (e != ESP_OK && e != ESP_ERR_NOT_FOUND && e != ESP_ERR_INVALID_STATE)
+    {
+        res = ESP_ERR_TIMEOUT;
+    }
+
+    return res;
 }
 
 /* ---- one file: a flash job for /data, in line for the card ------------------------------ */
@@ -232,12 +248,18 @@ esp_err_t ap_dtc_dbf_headers(ap_dbf_set_t *set)
     return res;
 }
 
-bool ap_dtc_dbf_check(const char *name, bool sd, int entries)
+esp_err_t ap_dtc_dbf_check(const char *name, bool sd, int entries)
 {
     ap_dbf_t e = { .sd = sd, .entries = -1 };
 
     snprintf(e.name, sizeof(e.name), "%s", name);
-    return run_file(&e, header_job, &e) == ESP_OK && e.entries == entries;
+
+    if (run_file(&e, header_job, &e) != ESP_OK)
+    {
+        return ESP_ERR_TIMEOUT;     /* not read: says nothing of the file */
+    }
+
+    return (e.entries == entries) ? ESP_OK : ESP_FAIL;
 }
 
 /* ---- lookup: a job a /data file, every code against it ---------------------------------- */
@@ -318,12 +340,15 @@ void ap_dtc_dbf_lookup(const char *const *codes, int n,
         j->hit_ctx = ctx;
 
         ap_dtc_dbf_lock();
-        ap_dtc_dbf_enum(set, NULL);
+        refused = (ap_dtc_dbf_enum(set, NULL) != ESP_OK);
 
-        for (int d = 0; d < set->n && j->left > 0; d++)
+        for (int d = 0; d < set->n && j->left > 0 && !refused; d++)
         {
             j->e = &set->f[d];
-            refused = (run_file(j->e, lookup_job, j) != ESP_OK) || refused;
+            if (run_file(j->e, lookup_job, j) != ESP_OK)
+            {
+                refused = true;
+            }
         }
 
         ap_dtc_dbf_unlock();
@@ -395,6 +420,7 @@ static esp_err_t search_job(void *arg)
     search_t *s = arg;
     FILE *f = open_db(s->e);
     size_t keep = 0;
+    bool dropping = false;
 
     if (f == NULL)
     {
@@ -413,7 +439,12 @@ static esp_err_t search_job(void *arg)
         }
 
         keep = ap_dtc_db_split(s->buf, keep + got, SEARCH_BUF, got == 0,
-                               search_line, s);
+                               search_line, s, &dropping);
+
+        if (dropping)
+        {
+            s->incomplete = true;   /* an overlong line was left out    */
+        }
 
         if (got == 0)
         {
@@ -446,7 +477,7 @@ esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
     else
     {
         ap_dtc_dbf_lock();
-        ap_dtc_dbf_enum(set, NULL);
+        res = ap_dtc_dbf_enum(set, NULL);
 
         for (int i = 0; i < set->n && res == ESP_OK; i++)
         {
@@ -500,8 +531,13 @@ esp_err_t ap_dtc_db_list_json(cJSON **out)
     if (set != NULL && arr != NULL)
     {
         ap_dtc_dbf_lock();
-        ap_dtc_dbf_enum(set, NULL);
-        res = ap_dtc_dbf_headers(set);
+        res = ap_dtc_dbf_enum(set, NULL);
+
+        if (res == ESP_OK)
+        {
+            res = ap_dtc_dbf_headers(set);
+        }
+
         ap_dtc_dbf_unlock();
     }
 
@@ -549,7 +585,7 @@ void ap_dtc_db_load_all(void)
     }
 
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set, NULL);
+    (void)ap_dtc_dbf_enum(set, NULL);
     (void)ap_dtc_dbf_headers(set);
     ap_dtc_dbf_unlock();
 

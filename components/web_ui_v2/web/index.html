@@ -6164,7 +6164,9 @@ PAGES.dtc=async(view,sub)=>{
       d.allow_clear?null:h("p",{class:"help"},"Clearing is locked: enable ",h("b",{},"Allow clearing codes")," on the Settings tab, then Submit (reboot to apply).")));
   }
   async function dbRefresh(){
-    const l=await tryGet("/api/autopid/dtc/db");const dbs=(l&&l.dbs)||[];
+    let l=null;
+    try{l=await api("/api/autopid/dtc/db");}catch(e){if(e.status===503)toast("Storage busy, try again","err");}
+    const dbs=(l&&l.dbs)||[];
     const upBtn=h("label",{class:"btn sm"},ic("up"),"Upload database",
       h("input",{type:"file",accept:".csv,.txt,.json,.tsv",style:"display:none",onchange:async e=>{
         const f=e.target.files[0];if(!f)return;
@@ -6186,11 +6188,13 @@ PAGES.dtc=async(view,sub)=>{
     let qt=null;
     q.oninput=()=>{clearTimeout(qt);qt=setTimeout(async()=>{
       if(!q.value){results.replaceChildren();return;}
-      const r=await tryGet("/api/autopid/dtc/db/search?q="+encodeURIComponent(q.value)+"&limit=20");
-      results.replaceChildren(r&&r.items&&r.items.length?dataTable([
+      let r=null,busy=false;
+      try{r=await api("/api/autopid/dtc/db/search?q="+encodeURIComponent(q.value)+"&limit=20");}catch(e){busy=e.status===503;}
+      results.replaceChildren(busy?h("div",{class:"empty"},"Storage busy, try again"):r&&r.items&&r.items.length?dataTable([
         {label:"Code",get:x=>h("a",{href:"#",class:"mono",onclick:e=>{e.preventDefault();addCode(x.code);}},x.code)},
         {label:"Description",key:"desc"},{label:"Database",get:x=>h("code",{},x.db)},
       ],r.items):h("div",{class:"empty"},"no matches"),
+        r&&r.incomplete?h("p",{class:"help"},"Some files could not be read; results may be incomplete"):null,
         r&&r.total>20?h("p",{class:"help"},r.total+" matches, narrow the search"):null);},300);};
     dbEl.replaceChildren(sectionTools("DTC databases",[upBtn],
       dbs.length?dataTable([
@@ -6202,6 +6206,7 @@ PAGES.dtc=async(view,sub)=>{
           h("button",{class:"btn sm gh danger",onclick:async()=>{if(!await confirmModal("Delete database \""+d.name+"\"?"))return;
             try{await api("/api/autopid/dtc/db?name="+encodeURIComponent(d.name),{method:"DELETE"});toast("Deleted","ok");dbRefresh();refresh();}catch(e){toast(e.message,"err");}}},ic("trash")))},
       ],dbs):h("div",{class:"empty"},"No databases: upload a code→description file (CSV, TSV, JSON, or plain text; up to "+(l?l.max:8)+" files"+(l&&l.sd?", in the flash or on the SD card":"")+"). Lower names win lookups (name an override \"0_mycar\")."),
+      l&&l.hidden>0?h("p",{class:"help"},l.hidden+" more databases not shown (limit "+l.max+")"):null,
       h("div",{style:"margin-top:12px"},q),results));
   }
   await refresh();await dbRefresh();

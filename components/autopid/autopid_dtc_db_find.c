@@ -388,11 +388,28 @@ void ap_dtc_dbf_set_add(ap_dbf_set_t *set, const char *name, bool sd,
 }
 
 size_t ap_dtc_db_split(char *buf, size_t end, size_t cap, bool final,
-                       ap_dtc_db_line_fn fn, void *ctx)
+                       ap_dtc_db_line_fn fn, void *ctx, bool *dropping)
 {
     size_t pos = 0;
 
-    for (size_t i = 0; i < end; i++)
+    if (*dropping)
+    {
+        /* the tail of an overlong line: up to and with its newline */
+        while (pos < end && buf[pos] != '\n')
+        {
+            pos++;
+        }
+
+        if (pos >= end)
+        {
+            return 0;               /* all of it belongs to that line   */
+        }
+
+        pos++;
+        *dropping = false;
+    }
+
+    for (size_t i = pos; i < end; i++)
     {
         if (buf[i] == '\n')
         {
@@ -409,6 +426,12 @@ size_t ap_dtc_db_split(char *buf, size_t end, size_t cap, bool final,
 
     size_t keep = end - pos;
 
+    if (keep >= cap)
+    {
+        *dropping = true;           /* no valid line is that long       */
+        return 0;
+    }
+
     memmove(buf, buf + pos, keep);
-    return (keep >= cap) ? 0 : keep;
+    return keep;
 }

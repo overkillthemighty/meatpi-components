@@ -41,6 +41,8 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "cJSON.h"
 #include "filesystem.h"
@@ -51,6 +53,41 @@
 #define WRITE_CHUNK 4096
 
 /* ---- store / delete (HTTP context) --------------------------------------------------- */
+
+/** A failed stream call as the store's result and sentence: the worker
+ *  refused (ESP_ERR_NO_MEM) is "busy" (503), the rest a storage failure. */
+static esp_err_t stream_error(esp_err_t cause, char *err, size_t err_len)
+{
+    if (cause == ESP_ERR_NO_MEM)
+    {
+        snprintf(err, err_len, "storage busy, try again");
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (cause == ESP_ERR_INVALID_STATE)
+    {
+        snprintf(err, err_len, "store failed (file system busy or no card)");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    snprintf(err, err_len, "store failed");
+    return ESP_FAIL;
+}
+
+/** Make sure the file system's ONE write stream is free again after a
+ *  failed chunk or commit. A commit that ran frees it itself; an abort or
+ *  a call the flash worker refused may leave it in use, so the abort is
+ *  repeated for a second (it does nothing on a free stream). */
+static void stream_release(filesystem_wstream_t *ws, esp_err_t cause)
+{
+    filesystem_write_abort(ws);
+
+    for (int i = 0; cause == ESP_ERR_NO_MEM && i < 5; i++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(200));
+        filesystem_write_abort(ws);
+    }
+}
 
 /** Stream the canonical form to @p path (atomic: temp file + rename).
  *  The rename waits for the lock, so no reader has the old file open. */
@@ -75,8 +112,7 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
     if (e != ESP_OK)
     {
-        snprintf(err, err_len, "store failed (file system busy or no card)");
-        e = (e == ESP_ERR_INVALID_STATE) ? e : ESP_FAIL;
+        e = stream_error(e, err, err_len);   /* no stream after a failed open */
         goto done;
     }
 
@@ -90,9 +126,8 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
         if (e != ESP_OK)
         {
-            filesystem_write_abort(ws);
-            snprintf(err, err_len, "store failed");
-            e = ESP_FAIL;
+            stream_release(ws, e);
+            e = stream_error(e, err, err_len);
             goto done;
         }
     }
@@ -103,8 +138,8 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
     if (e != ESP_OK)
     {
-        snprintf(err, err_len, "store failed");
-        e = ESP_FAIL;
+        stream_release(ws, e);
+        e = stream_error(e, err, err_len);
     }
 
 done:
@@ -132,14 +167,19 @@ static esp_err_t place_check(const char *name, bool to_sd, bool *other,
     /* the match sees EVERY .db file of both folders, so a 9th file that
        the list hides can still be replaced */
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set, name);
+    esp_err_t le = ap_dtc_dbf_enum(set, name);
     ap_dtc_dbf_unlock();
 
     bool replacing = set->has[0] || set->has[1];
 
     *other = set->has[to_sd ? 0 : 1];
 
-    if (to_sd && !set->sd_up)
+    if (le != ESP_OK)
+    {
+        snprintf(err, err_len, "storage busy, try again");
+        e = ESP_ERR_TIMEOUT;        /* the folders were not read: write nothing */
+    }
+    else if (to_sd && !set->sd_up)
     {
         snprintf(err, err_len, "no SD card mounted");
         e = ESP_ERR_INVALID_STATE;
@@ -221,7 +261,20 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
        other place is kept then */
     ap_dtc_dbf_lock();
 
-    if (!ap_dtc_dbf_check(name, to_sd, n))
+    esp_err_t chk = ap_dtc_dbf_check(name, to_sd, n);
+
+    if (chk == ESP_ERR_TIMEOUT)
+    {
+        /* not read: the file may be fine, so it stays, as does the copy
+           in the other place */
+        ap_dtc_dbf_unlock();
+        snprintf(err, err_len, "storage busy: the database was stored but "
+                 "not checked; reload the list");
+        result = ESP_ERR_TIMEOUT;
+        goto done;
+    }
+
+    if (chk != ESP_OK)
     {
         (void)filesystem_delete(path);
         ap_dtc_dbf_unlock();
@@ -270,9 +323,10 @@ esp_err_t ap_dtc_db_delete(const char *name)
 
     /* the match sees every .db file, also one the list hides (a 9th) */
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set, name);
+    esp_err_t bad = (ap_dtc_dbf_enum(set, name) == ESP_OK)
+                        ? ESP_OK : ESP_ERR_TIMEOUT;
 
-    for (int w = 0; w < 2; w++)
+    for (int w = 0; w < 2 && bad == ESP_OK; w++)
     {
         char path[64];
 
@@ -283,10 +337,22 @@ esp_err_t ap_dtc_db_delete(const char *name)
 
         ap_dtc_dbf_path(path, sizeof(path), name, w == 1);
 
-        if (filesystem_delete(path) == ESP_OK)
+        esp_err_t d = filesystem_delete(path);
+
+        if (d == ESP_OK)
         {
             result = ESP_OK;
         }
+        else if (d != ESP_ERR_NOT_FOUND)
+        {
+            /* a refused worker is "busy", anything else a failure */
+            bad = (d == ESP_ERR_NO_MEM) ? ESP_ERR_TIMEOUT : ESP_FAIL;
+        }
+    }
+
+    if (bad != ESP_OK)
+    {
+        result = bad;
     }
 
     ap_dtc_dbf_unlock();
@@ -325,11 +391,12 @@ bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap)
     return o.found;
 }
 
-
+/** Everything a desc_map call needs, in ONE PSRAM block (no stack). */
 typedef struct
 {
-    char (*desc)[AP_DTC_DESC_MAX + 1];  /* a hit's text, by query index  */
-    bool  *found;
+    const char *list[AP_DTC_DBF_QUERY_MAX];
+    bool        found[AP_DTC_DBF_QUERY_MAX];
+    char        desc[AP_DTC_DBF_QUERY_MAX][AP_DTC_DESC_MAX + 1];
 } map_t;
 
 static void map_hit(void *ctx, int idx, const char *desc)
@@ -346,13 +413,10 @@ static void map_hit(void *ctx, int idx, const char *desc)
 void ap_dtc_db_desc_map(cJSON *parent, const char *key,
                         const char (*codes)[AP_DTC_CODE_LEN], int n)
 {
-    const char *list[AP_DTC_DBF_QUERY_MAX];
-    bool found[AP_DTC_DBF_QUERY_MAX] = { false };
-    char (*desc)[AP_DTC_DESC_MAX + 1] = heap_caps_malloc(
-        sizeof(*desc) * AP_DTC_DBF_QUERY_MAX, MALLOC_CAP_SPIRAM);
+    map_t *m = heap_caps_calloc(1, sizeof(*m), MALLOC_CAP_SPIRAM);
     cJSON *map = NULL;
 
-    if (desc == NULL)
+    if (m == NULL)
     {
         return;
     }
@@ -364,18 +428,16 @@ void ap_dtc_db_desc_map(cJSON *parent, const char *key,
 
     for (int i = 0; i < n; i++)
     {
-        list[i] = codes[i];
+        m->list[i] = codes[i];
     }
-
-    map_t m = { desc, found };
 
     /* a database keys on the 5-character code: "P2463-1F" (a failure
        type from a UDS source) is described by "P2463" (the lookup cuts) */
-    ap_dtc_dbf_lookup(list, n, map_hit, &m);
+    ap_dtc_dbf_lookup(m->list, n, map_hit, m);
 
     for (int i = 0; i < n; i++)
     {
-        if (!found[i])
+        if (!m->found[i])
         {
             continue;
         }
@@ -388,13 +450,12 @@ void ap_dtc_db_desc_map(cJSON *parent, const char *key,
         if (map != NULL &&
             cJSON_GetObjectItemCaseSensitive(map, codes[i]) == NULL)
         {
-            cJSON_AddStringToObject(map, codes[i], desc[i]);
+            cJSON_AddStringToObject(map, codes[i], m->desc[i]);
         }
     }
 
-    heap_caps_free(desc);
+    heap_caps_free(m);
 }
-
 
 /* ---- public wrapper (Berry binding surface) -------------------------------------------- */
 

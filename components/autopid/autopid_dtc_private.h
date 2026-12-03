@@ -241,10 +241,12 @@ void ap_dtc_dbf_set_add(ap_dbf_set_t *set, const char *name, bool sd,
 typedef void (*ap_dtc_db_line_fn)(void *ctx, const char *line, size_t len);
 /** Split @p buf[0..end) at newlines into lines for @p fn (no newline in
  *  them), then move the rest to the front. @p final: the rest is a last
- *  line without its newline (handed out too). @return the bytes kept;
- *  a rest that fills @p cap (no valid line is that long) is dropped. */
+ *  line without its newline (handed out too). @return the bytes kept.
+ *  A rest that fills @p cap (no valid line is that long) is dropped and
+ *  *@p dropping set: the next call also drops everything up to and
+ *  including the next newline (the tail of that overlong line). */
 size_t ap_dtc_db_split(char *buf, size_t end, size_t cap, bool final,
-                       ap_dtc_db_line_fn fn, void *ctx);
+                       ap_dtc_db_line_fn fn, void *ctx, bool *dropping);
 
 /* Who reported what. The category arrays of the report are the merged
  * view (one code once, whoever reported it): events, rules, scripts and
@@ -403,7 +405,8 @@ void ap_dtc_db_load_all(void);               /* only logs what is stored */
  *  same-name database in the other place goes once the new one is in.
  *  The result says the HTTP status: ESP_ERR_INVALID_ARG / _SIZE (the
  *  input) 400; ESP_ERR_INVALID_STATE (no card, no free place, the file
- *  system busy) 409; ESP_ERR_NO_MEM and ESP_FAIL (the storage) 500. */
+ *  system busy) 409; ESP_ERR_TIMEOUT (a listing, a write or the read-back
+ *  refused by the flash worker) 503; ESP_ERR_NO_MEM and ESP_FAIL 500. */
 esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
                           size_t raw_len, int *entries_out,
                           char fmt_out[12], char *err, size_t err_len);
@@ -432,14 +435,18 @@ void ap_dtc_dbf_lock(void);                  /* around a replace/delete  */
 void ap_dtc_dbf_unlock(void);
 bool ap_dtc_dbf_name_ok(const char *name);
 void ap_dtc_dbf_path(char *buf, size_t cap, const char *name, bool sd);
-/** List both folders (the card's only when mounted), at most
- *  AP_DTC_DB_MAX, by name. Hold the lock when a file is read next. */
-void ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match);
+/** List both folders (the card's only when mounted), at most AP_DTC_DB_MAX by
+ *  name; hold the lock when a file is read next. ESP_ERR_TIMEOUT when a
+ *  listing failed (the worker was
+ *  refused); a missing folder and no card are normal. */
+esp_err_t ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match);
 /** Read each listed file's header into `entries` (a flash job a /data
  *  file, a card file in line). ESP_ERR_TIMEOUT when a worker was refused. */
 esp_err_t ap_dtc_dbf_headers(ap_dbf_set_t *set);
-/** True when the stored file's header says @p entries. */
-bool ap_dtc_dbf_check(const char *name, bool sd, int entries);
+
+/** ESP_OK, ESP_FAIL (the header is wrong) or ESP_ERR_TIMEOUT (not read:
+ *  the worker was refused). */
+esp_err_t ap_dtc_dbf_check(const char *name, bool sd, int entries);
 /** Look @p n codes up (5 characters, or 5 and "-xx"): each file opened
  *  once in name order (a flash job a /data file, a card file in line), the
  *  first hit of a code wins. */

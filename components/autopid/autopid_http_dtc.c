@@ -185,6 +185,10 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
         {
             status = "409 Conflict";
         }
+        else if (err == ESP_ERR_TIMEOUT)
+        {
+            status = "503 Service Unavailable";
+        }
 
         return ap_http_send_error(req, status,
                           err_text[0] ? err_text : "import failed");
@@ -211,9 +215,28 @@ esp_err_t dtc_db_delete_handler(httpd_req_t *req)
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
     }
 
-    if (ap_dtc_db_delete(name) != ESP_OK)
+    esp_err_t err = ap_dtc_db_delete(name);
+
+    if (err == ESP_ERR_INVALID_ARG)
+    {
+        return ap_http_send_error(req, "400 Bad Request", "bad name");
+    }
+
+    if (err == ESP_ERR_NOT_FOUND)
     {
         return ap_http_send_error(req, "404 Not Found", "no such database");
+    }
+
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
+    {
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  "delete failed");
     }
 
     cJSON *o = cJSON_CreateObject();
