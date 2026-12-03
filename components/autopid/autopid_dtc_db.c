@@ -120,7 +120,6 @@ static esp_err_t place_check(const char *name, bool to_sd, bool *other,
     ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
                                          MALLOC_CAP_SPIRAM);
     esp_err_t e = ESP_OK;
-    bool replacing = false;
 
     *other = false;
 
@@ -130,29 +129,26 @@ static esp_err_t place_check(const char *name, bool to_sd, bool *other,
         return ESP_ERR_NO_MEM;
     }
 
+    /* the match sees EVERY .db file of both folders, so a 9th file that
+       the list hides can still be replaced */
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set);
+    ap_dtc_dbf_enum(set, name);
     ap_dtc_dbf_unlock();
 
-    for (int i = 0; i < set->n; i++)
-    {
-        if (strcmp(set->f[i].name, name) == 0)
-        {
-            replacing = true;
-            *other = *other || (set->f[i].sd != to_sd);
-        }
-    }
+    bool replacing = set->has[0] || set->has[1];
+
+    *other = set->has[to_sd ? 0 : 1];
 
     if (to_sd && !set->sd_up)
     {
         snprintf(err, err_len, "no SD card mounted");
         e = ESP_ERR_INVALID_STATE;
     }
-    else if (!replacing && set->n >= AP_DTC_DB_MAX)
+    else if (!replacing && set->total >= AP_DTC_DB_MAX)
     {
         snprintf(err, err_len, "all %d database slots in use",
                  AP_DTC_DB_MAX);
-        e = ESP_ERR_NO_MEM;
+        e = ESP_ERR_INVALID_STATE;
     }
 
     heap_caps_free(set);
@@ -221,8 +217,14 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
         goto done;
     }
 
+    /* read the header back; a bad copy never stays, and the copy in the
+       other place is kept then */
+    ap_dtc_dbf_lock();
+
     if (!ap_dtc_dbf_check(name, to_sd, n))
     {
+        (void)filesystem_delete(path);
+        ap_dtc_dbf_unlock();
         snprintf(err, err_len, "stored file failed its check");
         result = ESP_FAIL;
         goto done;
@@ -231,11 +233,13 @@ esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
     if (other)
     {
         /* the copy in the other place goes: the new one replaces it */
-        ap_dtc_dbf_path(path, sizeof(path), name, !to_sd);
-        ap_dtc_dbf_lock();
-        (void)filesystem_delete(path);
-        ap_dtc_dbf_unlock();
+        char other_path[64];
+
+        ap_dtc_dbf_path(other_path, sizeof(other_path), name, !to_sd);
+        (void)filesystem_delete(other_path);
     }
+
+    ap_dtc_dbf_unlock();
 
     if (entries_out != NULL)
     {
@@ -264,19 +268,20 @@ esp_err_t ap_dtc_db_delete(const char *name)
         return ESP_ERR_NO_MEM;
     }
 
+    /* the match sees every .db file, also one the list hides (a 9th) */
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set);
+    ap_dtc_dbf_enum(set, name);
 
-    for (int i = 0; i < set->n; i++)
+    for (int w = 0; w < 2; w++)
     {
         char path[64];
 
-        if (strcmp(set->f[i].name, name) != 0)
+        if (!set->has[w])
         {
             continue;
         }
 
-        ap_dtc_dbf_path(path, sizeof(path), name, set->f[i].sd);
+        ap_dtc_dbf_path(path, sizeof(path), name, w == 1);
 
         if (filesystem_delete(path) == ESP_OK)
         {
@@ -320,58 +325,76 @@ bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap)
     return o.found;
 }
 
+
 typedef struct
 {
-    cJSON       *parent;
-    const char  *key;
-    cJSON       *map;
-    const char **codes;
+    char (*desc)[AP_DTC_DESC_MAX + 1];  /* a hit's text, by query index  */
+    bool  *found;
 } map_t;
 
 static void map_hit(void *ctx, int idx, const char *desc)
 {
     map_t *m = ctx;
 
-    if (m->map == NULL)
-    {
-        m->map = cJSON_AddObjectToObject(m->parent, m->key);
-    }
-
-    if (m->map != NULL &&
-        cJSON_GetObjectItemCaseSensitive(m->map, m->codes[idx]) == NULL)
-    {
-        cJSON_AddStringToObject(m->map, m->codes[idx], desc);
-    }
+    snprintf(m->desc[idx], sizeof(m->desc[idx]), "%s", desc);
+    m->found[idx] = true;
 }
 
-/** Add a {"CODE":"desc"} map for every report code with a db hit: all the
- *  codes in ONE flash job (the caller holds the report lock). */
+/** Add a {"CODE":"desc"} map for every report code with a db hit. The
+ *  hits arrive file by file; the map is built in the codes' order, so the
+ *  answer reads as it did when the databases were cached. */
 void ap_dtc_db_desc_map(cJSON *parent, const char *key,
-                        const ap_dtc_report_t *r)
+                        const char (*codes)[AP_DTC_CODE_LEN], int n)
 {
-    const char *codes[AP_DTC_DBF_QUERY_MAX];
-    const char (*sets[3])[AP_DTC_CODE_LEN] =
-    {
-        r->stored, r->pending, r->permanent,
-    };
-    const uint8_t counts[3] = { r->n_stored, r->n_pending,
-                                r->n_permanent };
-    int n = 0;
+    const char *list[AP_DTC_DBF_QUERY_MAX];
+    bool found[AP_DTC_DBF_QUERY_MAX] = { false };
+    char (*desc)[AP_DTC_DESC_MAX + 1] = heap_caps_malloc(
+        sizeof(*desc) * AP_DTC_DBF_QUERY_MAX, MALLOC_CAP_SPIRAM);
+    cJSON *map = NULL;
 
-    for (int s = 0; s < 3; s++)
+    if (desc == NULL)
     {
-        for (uint8_t i = 0; i < counts[s] && n < AP_DTC_DBF_QUERY_MAX; i++)
-        {
-            codes[n++] = sets[s][i];
-        }
+        return;
     }
 
-    map_t m = { parent, key, NULL, codes };
+    if (n > AP_DTC_DBF_QUERY_MAX)
+    {
+        n = AP_DTC_DBF_QUERY_MAX;
+    }
+
+    for (int i = 0; i < n; i++)
+    {
+        list[i] = codes[i];
+    }
+
+    map_t m = { desc, found };
 
     /* a database keys on the 5-character code: "P2463-1F" (a failure
        type from a UDS source) is described by "P2463" (the lookup cuts) */
-    ap_dtc_dbf_lookup(codes, n, map_hit, &m);
+    ap_dtc_dbf_lookup(list, n, map_hit, &m);
+
+    for (int i = 0; i < n; i++)
+    {
+        if (!found[i])
+        {
+            continue;
+        }
+
+        if (map == NULL)
+        {
+            map = cJSON_AddObjectToObject(parent, key);
+        }
+
+        if (map != NULL &&
+            cJSON_GetObjectItemCaseSensitive(map, codes[i]) == NULL)
+        {
+            cJSON_AddStringToObject(map, codes[i], desc[i]);
+        }
+    }
+
+    heap_caps_free(desc);
 }
+
 
 /* ---- public wrapper (Berry binding surface) -------------------------------------------- */
 

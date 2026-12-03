@@ -90,9 +90,16 @@ bool ap_http_query_param(httpd_req_t *req, const char *key, char *out,
 
 esp_err_t dtc_db_get_handler(httpd_req_t *req)
 {
-    cJSON *o = ap_dtc_db_list_json();
+    cJSON *o = NULL;
+    esp_err_t err = ap_dtc_db_list_json(&o);
 
-    if (o == NULL)
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
     {
         return ap_http_send_error(req, "500 Internal Server Error", "oom");
     }
@@ -163,16 +170,23 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
 
     heap_caps_free(raw);
 
-    /* slots full (409), no card or the file system busy (409) */
-    if ((err == ESP_ERR_NO_MEM && err_text[0] == 'a') ||
-        err == ESP_ERR_INVALID_STATE)
-    {
-        return ap_http_send_error(req, "409 Conflict", err_text);
-    }
-
+    /* the status comes from the result, not from its text (2026-12-03):
+       the input is a 400, no card / no free place / busy a 409, the
+       storage and the memory a 500 */
     if (err != ESP_OK)
     {
-        return ap_http_send_error(req, "400 Bad Request",
+        const char *status = "500 Internal Server Error";
+
+        if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_SIZE)
+        {
+            status = "400 Bad Request";
+        }
+        else if (err == ESP_ERR_INVALID_STATE)
+        {
+            status = "409 Conflict";
+        }
+
+        return ap_http_send_error(req, status,
                           err_text[0] ? err_text : "import failed");
     }
 
@@ -232,9 +246,16 @@ esp_err_t dtc_db_search_handler(httpd_req_t *req)
                           "offset>=0, 1<=limit<=100");
     }
 
-    cJSON *o = ap_dtc_db_search_json(q, db, offset, limit);
+    cJSON *o = NULL;
+    esp_err_t err = ap_dtc_db_search_json(q, db, offset, limit, &o);
 
-    if (o == NULL)
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        return ap_http_send_error(req, "503 Service Unavailable",
+                                  "storage busy, try again");
+    }
+
+    if (err != ESP_OK)
     {
         return ap_http_send_error(req, "500 Internal Server Error", "oom");
     }

@@ -457,6 +457,183 @@ void test_dtcfind_entries_bound_generated_and_capped(void)
     free(in);
 }
 
+/* ---- descriptions of the longest size ------------------------------------------------------- */
+
+void test_dtcfind_descriptions_of_exactly_the_longest_size(void)
+{
+    size_t cap = 3000 * 120;
+    char *buf = malloc(cap);
+    mem_t m;
+    char d[AP_DTC_DESC_MAX + 1], want[AP_DTC_DESC_MAX + 1], code[6];
+    size_t w;
+
+    TEST_ASSERT_NOT_NULL(buf);
+    memset(want, 'd', AP_DTC_DESC_MAX);
+    want[AP_DTC_DESC_MAX] = '\0';
+    w = (size_t)snprintf(buf, cap, "#dtcdb1 3000\n");
+
+    /* every line 102 bytes: the longest a stored file holds */
+    for (int i = 0; i < 3000; i++)
+    {
+        w += (size_t)snprintf(buf + w, cap - w, "P%04X\t%s\n", i, want);
+    }
+
+    for (int i = 0; i < 3000; i += 7)
+    {
+        snprintf(code, sizeof(code), "P%04X", i);
+        TEST_ASSERT_TRUE(find_in(buf, w, code, d, sizeof(d), &m));
+        TEST_ASSERT_EQUAL_STRING(want, d);
+        TEST_ASSERT_EQUAL(0, m.bad);
+    }
+
+    TEST_ASSERT_TRUE(find_in(buf, w, "P0000", d, sizeof(d), &m));
+    TEST_ASSERT_TRUE(find_in(buf, w, "P0BB7", d, sizeof(d), &m));
+    TEST_ASSERT_FALSE(find_in(buf, w, "P0BB8", d, sizeof(d), &m));
+
+    /* the same at the end of a file with no final newline */
+    TEST_ASSERT_TRUE(find_in(buf, w - 1, "P0BB7", d, sizeof(d), &m));
+    TEST_ASSERT_EQUAL_STRING(want, d);
+
+    /* one character more is a line no stored file holds */
+    const char *over =
+        "#dtcdb1 2\nP0001\tx\nP0002\t"
+        "0123456789012345678901234567890123456789012345678901234567890123"
+        "456789012345678901234567890123456789\n";
+
+    TEST_ASSERT_FALSE(find_in(over, strlen(over), "P0002", d, sizeof(d),
+                              &m));
+    TEST_ASSERT_EQUAL(0, m.bad);
+    free(buf);
+}
+
+/* ---- the search's line splitter ------------------------------------------------------------- */
+
+typedef struct
+{
+    char   text[16][128];
+    size_t len[16];
+    int    n;
+} lines_t;
+
+static void collect(void *ctx, const char *line, size_t len)
+{
+    lines_t *l = ctx;
+
+    if (l->n < 16 && len < 128)
+    {
+        memcpy(l->text[l->n], line, len);
+        l->text[l->n][len] = '\0';
+        l->len[l->n++] = len;
+    }
+}
+
+void test_dtcfind_split_across_reads_and_no_final_newline(void)
+{
+    const char *file = "#dtcdb1 3\nP0001\tone\nP0002\ttwo\nP0003\tthree";
+    size_t flen = strlen(file);
+
+    /* the file handed over in reads of every size, a 20-byte buffer */
+    for (size_t step = 1; step <= flen; step++)
+    {
+        char buf[20];
+        lines_t l = { .n = 0 };
+        size_t keep = 0, at = 0;
+
+        while (true)
+        {
+            size_t want = sizeof(buf) - keep;
+            size_t got = (flen - at < step) ? flen - at : step;
+
+            if (got > want)
+            {
+                got = want;
+            }
+
+            memcpy(buf + keep, file + at, got);
+            at += got;
+            keep = ap_dtc_db_split(buf, keep + got, sizeof(buf), got == 0,
+                                   collect, &l);
+
+            if (got == 0)
+            {
+                break;
+            }
+        }
+
+        TEST_ASSERT_EQUAL(4, l.n);
+        TEST_ASSERT_EQUAL_STRING("#dtcdb1 3", l.text[0]);
+        TEST_ASSERT_EQUAL_STRING("P0002\ttwo", l.text[2]);
+        TEST_ASSERT_EQUAL_STRING("P0003\tthree", l.text[3]);     /* last */
+    }
+
+    /* a final newline makes no empty extra line out of the rest */
+    char b2[] = "a\nb\n";
+    lines_t l2 = { .n = 0 };
+
+    TEST_ASSERT_EQUAL(0, ap_dtc_db_split(b2, 4, sizeof(b2), false, collect,
+                                         &l2));
+    TEST_ASSERT_EQUAL(2, l2.n);
+    TEST_ASSERT_EQUAL(0, ap_dtc_db_split(b2, 0, sizeof(b2), true, collect,
+                                         &l2));
+    TEST_ASSERT_EQUAL(0, l2.len[2]);        /* the empty rest, length 0 */
+
+    /* a rest that fills the buffer (no newline in it) is dropped */
+    char b3[8];
+    lines_t l3 = { .n = 0 };
+
+    memset(b3, 'x', sizeof(b3));
+    TEST_ASSERT_EQUAL(0, ap_dtc_db_split(b3, sizeof(b3), sizeof(b3), false,
+                                         collect, &l3));
+    TEST_ASSERT_EQUAL(0, l3.n);
+}
+
+/* ---- the files found: name order, flash before the card, the cap ------------------------- */
+
+void test_dtcfind_file_set_order_and_cap(void)
+{
+    ap_dbf_set_t set;
+
+    ap_dtc_dbf_set_init(&set, "b");
+    ap_dtc_dbf_set_add(&set, "c", false, 30);
+    ap_dtc_dbf_set_add(&set, "a", true, 10);
+    ap_dtc_dbf_set_add(&set, "b", true, 21);
+    ap_dtc_dbf_set_add(&set, "b", false, 20);
+    TEST_ASSERT_EQUAL(4, set.n);
+    TEST_ASSERT_EQUAL(4, set.total);
+    TEST_ASSERT_EQUAL_STRING("a", set.f[0].name);
+    TEST_ASSERT_TRUE(set.f[0].sd);
+    TEST_ASSERT_EQUAL_STRING("b", set.f[1].name);
+    TEST_ASSERT_FALSE(set.f[1].sd);                 /* flash first   */
+    TEST_ASSERT_EQUAL(20, set.f[1].size);
+    TEST_ASSERT_EQUAL_STRING("b", set.f[2].name);
+    TEST_ASSERT_TRUE(set.f[2].sd);
+    TEST_ASSERT_EQUAL_STRING("c", set.f[3].name);
+    TEST_ASSERT_TRUE(set.has[0] && set.has[1]);
+
+    /* ten names in a bad order: the first eight by name kept, all
+       counted, and a name that falls off is still found by `match` */
+    const char *names[] = { "n5", "n9", "n1", "n7", "n3", "n0", "n8", "n2",
+                            "n6", "n4" };
+
+    ap_dtc_dbf_set_init(&set, "n9");
+
+    for (int i = 0; i < 10; i++)
+    {
+        ap_dtc_dbf_set_add(&set, names[i], i % 2 == 1, 100 + (size_t)i);
+    }
+
+    TEST_ASSERT_EQUAL(AP_DTC_DB_MAX, set.n);
+    TEST_ASSERT_EQUAL(10, set.total);
+    TEST_ASSERT_EQUAL_STRING("n0", set.f[0].name);
+    TEST_ASSERT_EQUAL_STRING("n7", set.f[7].name);
+    TEST_ASSERT_TRUE(set.has[1] && !set.has[0]);    /* n9 on the card */
+
+    for (int i = 1; i < set.n; i++)
+    {
+        TEST_ASSERT_TRUE(strcmp(set.f[i - 1].name, set.f[i].name) < 0);
+    }
+}
+
 void run_dtc_db_find_tests(void)
 {
     RUN_TEST(test_dtcfind_every_entry_and_the_misses);
@@ -466,4 +643,7 @@ void run_dtc_db_find_tests(void)
     RUN_TEST(test_dtcfind_chunked_serializer_matches_serialize);
     RUN_TEST(test_dtcfind_entries_bound_covers_every_format);
     RUN_TEST(test_dtcfind_entries_bound_generated_and_capped);
+    RUN_TEST(test_dtcfind_descriptions_of_exactly_the_longest_size);
+    RUN_TEST(test_dtcfind_split_across_reads_and_no_final_newline);
+    RUN_TEST(test_dtcfind_file_set_order_and_cap);
 }

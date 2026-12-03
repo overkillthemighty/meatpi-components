@@ -328,3 +328,87 @@ size_t ap_dtc_db_entries_bound(const char *in, size_t in_len)
 
     return (bound > AP_DTC_DB_ENTRIES_MAX) ? AP_DTC_DB_ENTRIES_MAX : bound;
 }
+
+/* ---- the files found, and the search's line splitter (2026-12-03) --------------- */
+
+void ap_dtc_dbf_set_init(ap_dbf_set_t *set, const char *match)
+{
+    memset(set, 0, sizeof(*set));
+    set->match = match;
+}
+
+void ap_dtc_dbf_set_add(ap_dbf_set_t *set, const char *name, bool sd,
+                        size_t size)
+{
+    int pos = 0;
+
+    set->total++;
+
+    if (set->match != NULL && strcmp(set->match, name) == 0)
+    {
+        set->has[sd ? 1 : 0] = true;
+    }
+
+    /* by name, the flash copy first when both places hold one */
+    while (pos < set->n)
+    {
+        int c = strcmp(set->f[pos].name, name);
+
+        if (c > 0 || (c == 0 && set->f[pos].sd && !sd))
+        {
+            break;
+        }
+
+        pos++;
+    }
+
+    if (pos >= AP_DTC_DB_MAX)
+    {
+        return;                     /* the highest names fall off       */
+    }
+
+    int last = (set->n < AP_DTC_DB_MAX) ? set->n : AP_DTC_DB_MAX - 1;
+
+    for (int i = last; i > pos; i--)
+    {
+        set->f[i] = set->f[i - 1];
+    }
+
+    ap_dbf_t *e = &set->f[pos];
+
+    snprintf(e->name, sizeof(e->name), "%s", name);
+    e->sd = sd;
+    e->size = size;
+    e->entries = -1;
+
+    if (set->n < AP_DTC_DB_MAX)
+    {
+        set->n++;
+    }
+}
+
+size_t ap_dtc_db_split(char *buf, size_t end, size_t cap, bool final,
+                       ap_dtc_db_line_fn fn, void *ctx)
+{
+    size_t pos = 0;
+
+    for (size_t i = 0; i < end; i++)
+    {
+        if (buf[i] == '\n')
+        {
+            fn(ctx, buf + pos, i - pos);
+            pos = i + 1;
+        }
+    }
+
+    if (final)
+    {
+        fn(ctx, buf + pos, end - pos);
+        return 0;
+    }
+
+    size_t keep = end - pos;
+
+    memmove(buf, buf + pos, keep);
+    return (keep >= cap) ? 0 : keep;
+}

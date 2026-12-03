@@ -26,9 +26,11 @@
  *        a database stays in RAM. Every call lists the two folders
  *        (/data/autopid/dtc_db in flash, /sd/autopid/dtc_db on the card
  *        when one is mounted) and reads the files it needs, in name
- *        order. The file reads run in a flash job (flash_jobs_run): the
- *        caller may be a task on a PSRAM stack (HTTP server, script
- *        engine), which must not touch the flash. One mutex keeps a
+ *        order. A /data file is read in a flash job (flash_jobs_run), one
+ *        job a file: the caller may be a task on a PSRAM stack (HTTP
+ *        server, script engine), which must not touch the flash. A card
+ *        file is read in line on the caller's task (no internal stack
+ *        needed), which keeps FATFS off the worker. One mutex keeps a
  *        store or a delete from replacing a file while a call reads it
  *        (FAT refuses to replace an open file).
  */
@@ -104,50 +106,8 @@ void ap_dtc_dbf_path(char *buf, size_t cap, const char *name, bool sd)
     snprintf(buf, cap, "%s/%s.db", sd ? DIR_SD : DIR_FLASH, name);
 }
 
+
 /* ---- the folders ------------------------------------------------------------------ */
-
-static void set_add(ap_dbf_set_t *set, const char *base, bool sd,
-                    size_t size)
-{
-    int pos = 0;
-
-    /* by name, the flash copy first when both places hold one */
-    while (pos < set->n)
-    {
-        int c = strcmp(set->f[pos].name, base);
-
-        if (c > 0 || (c == 0 && set->f[pos].sd && !sd))
-        {
-            break;
-        }
-
-        pos++;
-    }
-
-    if (pos >= AP_DTC_DB_MAX)
-    {
-        return;                     /* the highest names fall off       */
-    }
-
-    int last = (set->n < AP_DTC_DB_MAX) ? set->n : AP_DTC_DB_MAX - 1;
-
-    for (int i = last; i > pos; i--)
-    {
-        set->f[i] = set->f[i - 1];
-    }
-
-    ap_dbf_t *e = &set->f[pos];
-
-    snprintf(e->name, sizeof(e->name), "%s", base);
-    e->sd = sd;
-    e->size = size;
-    e->entries = -1;
-
-    if (set->n < AP_DTC_DB_MAX)
-    {
-        set->n++;
-    }
-}
 
 typedef struct
 {
@@ -171,18 +131,18 @@ static esp_err_t enum_cb(const char *name, bool is_dir, size_t size,
 
         if (ap_dtc_dbf_name_ok(base))
         {
-            set_add(c->set, base, c->sd, size);
+            ap_dtc_dbf_set_add(c->set, base, c->sd, size);
         }
     }
 
     return ESP_OK;
 }
 
-void ap_dtc_dbf_enum(ap_dbf_set_t *set)
+void ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match)
 {
     enum_ctx_t c = { set, false };
 
-    set->n = 0;
+    ap_dtc_dbf_set_init(set, match);
     (void)filesystem_list(DIR_FLASH, enum_cb, &c);
 
     c.sd = true;
@@ -190,7 +150,15 @@ void ap_dtc_dbf_enum(ap_dbf_set_t *set)
                   ESP_ERR_INVALID_STATE);
 }
 
-/* ---- reading one file (in a job: internal stack) --------------------------------------- */
+/* ---- one file: a flash job for /data, in line for the card ------------------------------ */
+
+/** The card needs no internal stack (the file system runs its streams in
+ *  line), so a card file is read on the caller's own task; a /data file in
+ *  a flash job. @return the job's result, ESP_ERR_NO_MEM when refused. */
+static esp_err_t run_file(const ap_dbf_t *e, flash_job_fn_t fn, void *arg)
+{
+    return e->sd ? fn(arg) : flash_jobs_run(fn, arg);
+}
 
 static int read_at(void *ctx, uint32_t off, char *buf, size_t len)
 {
@@ -235,60 +203,55 @@ static int header_entries(FILE *f)
     return atoi(b + 8);
 }
 
-static esp_err_t headers_job(void *arg)
+static esp_err_t header_job(void *arg)
 {
-    ap_dbf_set_t *set = arg;
+    ap_dbf_t *e = arg;
+    FILE *f = open_db(e);
 
-    for (int i = 0; i < set->n; i++)
+    if (f != NULL)
     {
-        FILE *f = open_db(&set->f[i]);
-
-        if (f != NULL)
-        {
-            set->f[i].entries = header_entries(f);
-            (void)filesystem_fclose(f);
-        }
+        e->entries = header_entries(f);
+        (void)filesystem_fclose(f);
     }
 
     return ESP_OK;
 }
 
-void ap_dtc_dbf_headers(ap_dbf_set_t *set)
+esp_err_t ap_dtc_dbf_headers(ap_dbf_set_t *set)
 {
-    (void)flash_jobs_run(headers_job, set);
+    esp_err_t res = ESP_OK;
+
+    for (int i = 0; i < set->n; i++)
+    {
+        if (run_file(&set->f[i], header_job, &set->f[i]) != ESP_OK)
+        {
+            res = ESP_ERR_TIMEOUT;
+        }
+    }
+
+    return res;
 }
 
 bool ap_dtc_dbf_check(const char *name, bool sd, int entries)
 {
-    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
-                                         MALLOC_CAP_SPIRAM);
-    bool ok = false;
+    ap_dbf_t e = { .sd = sd, .entries = -1 };
 
-    if (set != NULL)
-    {
-        set->n = 1;
-        snprintf(set->f[0].name, sizeof(set->f[0].name), "%s", name);
-        set->f[0].sd = sd;
-        set->f[0].entries = -1;
-        ap_dtc_dbf_headers(set);
-        ok = (set->f[0].entries == entries);
-        heap_caps_free(set);
-    }
-
-    return ok;
+    snprintf(e.name, sizeof(e.name), "%s", name);
+    return run_file(&e, header_job, &e) == ESP_OK && e.entries == entries;
 }
 
-/* ---- lookup: one job, every file once ---------------------------------------------------- */
+/* ---- lookup: a job a /data file, every code against it ---------------------------------- */
 
 typedef struct
 {
-    ap_dbf_set_t     set;
-    const char *const *codes;
-    int              n;
-    ap_dtc_dbf_hit_t hit;
-    void            *hit_ctx;
-    bool             done[AP_DTC_DBF_QUERY_MAX];
-} lookup_job_t;
+    const ap_dbf_t     *e;
+    const char *const  *codes;
+    int                 n;
+    int                 left;
+    ap_dtc_dbf_hit_t    hit;
+    void               *hit_ctx;
+    bool                done[AP_DTC_DBF_QUERY_MAX];
+} lookup_t;
 
 static bool base_code(const char *code, char base[6])
 {
@@ -307,37 +270,29 @@ static bool base_code(const char *code, char base[6])
 
 static esp_err_t lookup_job(void *arg)
 {
-    lookup_job_t *j = arg;
-    int left = j->n;
+    lookup_t *j = arg;
     char desc[AP_DTC_DESC_MAX + 1];
     char base[6];
+    FILE *f = open_db(j->e);
 
-    ap_dtc_dbf_enum(&j->set);
-
-    for (int d = 0; d < j->set.n && left > 0; d++)
+    if (f == NULL)
     {
-        FILE *f = open_db(&j->set.f[d]);
-
-        if (f == NULL)
-        {
-            continue;
-        }
-
-        for (int i = 0; i < j->n; i++)
-        {
-            if (!j->done[i] && base_code(j->codes[i], base) &&
-                ap_dtc_db_find(read_at, f, j->set.f[d].size, base, desc,
-                               sizeof(desc)))
-            {
-                j->done[i] = true;
-                left--;
-                j->hit(j->hit_ctx, i, desc);
-            }
-        }
-
-        (void)filesystem_fclose(f);
+        return ESP_OK;
     }
 
+    for (int i = 0; i < j->n; i++)
+    {
+        if (!j->done[i] && base_code(j->codes[i], base) &&
+            ap_dtc_db_find(read_at, f, j->e->size, base, desc,
+                           sizeof(desc)))
+        {
+            j->done[i] = true;
+            j->left--;
+            j->hit(j->hit_ctx, i, desc);
+        }
+    }
+
+    (void)filesystem_fclose(f);
     return ESP_OK;
 }
 
@@ -349,25 +304,41 @@ void ap_dtc_dbf_lookup(const char *const *codes, int n,
         return;
     }
 
-    lookup_job_t *j = heap_caps_calloc(1, sizeof(*j), MALLOC_CAP_SPIRAM);
+    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
+                                         MALLOC_CAP_SPIRAM);
+    lookup_t *j = heap_caps_calloc(1, sizeof(*j), MALLOC_CAP_SPIRAM);
+    bool refused = false;
 
-    if (j == NULL)
+    if (set != NULL && j != NULL)
     {
-        return;
+        j->codes = codes;
+        j->n = (n > AP_DTC_DBF_QUERY_MAX) ? AP_DTC_DBF_QUERY_MAX : n;
+        j->left = j->n;
+        j->hit = hit;
+        j->hit_ctx = ctx;
+
+        ap_dtc_dbf_lock();
+        ap_dtc_dbf_enum(set, NULL);
+
+        for (int d = 0; d < set->n && j->left > 0; d++)
+        {
+            j->e = &set->f[d];
+            refused = (run_file(j->e, lookup_job, j) != ESP_OK) || refused;
+        }
+
+        ap_dtc_dbf_unlock();
     }
 
-    j->codes = codes;
-    j->n = (n > AP_DTC_DBF_QUERY_MAX) ? AP_DTC_DBF_QUERY_MAX : n;
-    j->hit = hit;
-    j->hit_ctx = ctx;
+    if (refused)
+    {
+        ESP_LOGW(TAG, "dtc db lookup: the flash worker was refused");
+    }
 
-    ap_dtc_dbf_lock();
-    (void)flash_jobs_run(lookup_job, j);
-    ap_dtc_dbf_unlock();
+    heap_caps_free(set);
     heap_caps_free(j);
 }
 
-/* ---- search: one job a file, streamed ------------------------------------------------------ */
+/* ---- search: a file at a time, streamed ----------------------------------------------------- */
 
 typedef struct
 {
@@ -377,12 +348,15 @@ typedef struct
     int             limit;
     int             total;
     int             emitted;
+    bool            incomplete;     /* a read failed: some of it unseen */
     cJSON          *arr;
     char           *buf;
-} search_job_t;
+} search_t;
 
-static void search_line(search_job_t *s, const char *line, size_t len)
+static void search_line(void *ctx, const char *line, size_t len)
 {
+    search_t *s = ctx;
+
     if (len < 6 || line[5] != '\t' || len > 5 + 1 + AP_DTC_DESC_MAX)
     {
         return;                     /* the header, or not a line        */
@@ -418,42 +392,32 @@ static void search_line(search_job_t *s, const char *line, size_t len)
 
 static esp_err_t search_job(void *arg)
 {
-    search_job_t *s = arg;
+    search_t *s = arg;
     FILE *f = open_db(s->e);
     size_t keep = 0;
 
     if (f == NULL)
     {
+        s->incomplete = true;
         return ESP_OK;
     }
 
     while (true)
     {
         size_t got = fread(s->buf + keep, 1, SEARCH_BUF - keep, f);
-        size_t end = keep + got;
-        size_t pos = 0;
 
-        for (size_t i = 0; i < end; i++)
+        if (ferror(f) || (got == 0 && !feof(f)))
         {
-            if (s->buf[i] == '\n')
-            {
-                search_line(s, s->buf + pos, i - pos);
-                pos = i + 1;
-            }
-        }
-
-        if (got == 0)
-        {
-            search_line(s, s->buf + pos, end - pos);   /* no last \n */
+            s->incomplete = true;   /* a torn buffer is not searched    */
             break;
         }
 
-        keep = end - pos;
-        memmove(s->buf, s->buf + pos, keep);
+        keep = ap_dtc_db_split(s->buf, keep + got, SEARCH_BUF, got == 0,
+                               search_line, s);
 
-        if (keep == SEARCH_BUF)
+        if (got == 0)
         {
-            keep = 0;               /* a line no valid file holds       */
+            break;
         }
     }
 
@@ -461,8 +425,8 @@ static esp_err_t search_job(void *arg)
     return ESP_OK;
 }
 
-cJSON *ap_dtc_db_search_json(const char *q, const char *db_name,
-                             int offset, int limit)
+esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
+                                int offset, int limit, cJSON **out)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON *arr = cJSON_AddArrayToObject(o, "items");
@@ -471,17 +435,20 @@ cJSON *ap_dtc_db_search_json(const char *q, const char *db_name,
     /* PSRAM: the flash driver copies through its own internal bounce
      * buffer, and internal RAM is the scarce heap on this unit */
     char *buf = heap_caps_malloc(SEARCH_BUF, MALLOC_CAP_SPIRAM);
-    search_job_t s = { .q = q, .offset = offset, .limit = limit,
-                       .arr = arr };
+    search_t s = { .q = q, .offset = offset, .limit = limit, .arr = arr,
+                   .buf = buf };
+    esp_err_t res = ESP_OK;
 
-    s.buf = buf;
-
-    if (set != NULL && buf != NULL && arr != NULL)
+    if (set == NULL || buf == NULL || arr == NULL)
+    {
+        res = ESP_ERR_NO_MEM;
+    }
+    else
     {
         ap_dtc_dbf_lock();
-        ap_dtc_dbf_enum(set);
+        ap_dtc_dbf_enum(set, NULL);
 
-        for (int i = 0; i < set->n; i++)
+        for (int i = 0; i < set->n && res == ESP_OK; i++)
         {
             if (db_name != NULL && db_name[0] != '\0' &&
                 strcmp(set->f[i].name, db_name) != 0)
@@ -490,7 +457,11 @@ cJSON *ap_dtc_db_search_json(const char *q, const char *db_name,
             }
 
             s.e = &set->f[i];
-            (void)flash_jobs_run(search_job, &s);
+
+            if (run_file(s.e, search_job, &s) != ESP_OK)
+            {
+                res = ESP_ERR_TIMEOUT;      /* the worker was refused */
+            }
         }
 
         ap_dtc_dbf_unlock();
@@ -498,46 +469,71 @@ cJSON *ap_dtc_db_search_json(const char *q, const char *db_name,
 
     heap_caps_free(set);
     heap_caps_free(buf);
+
+    if (res != ESP_OK)
+    {
+        cJSON_Delete(o);
+        return res;
+    }
+
     cJSON_AddNumberToObject(o, "total", s.total);
-    return o;
+
+    if (s.incomplete)
+    {
+        cJSON_AddBoolToObject(o, "incomplete", true);
+    }
+
+    *out = o;
+    return ESP_OK;
 }
 
 /* ---- list + boot ------------------------------------------------------------ */
 
-cJSON *ap_dtc_db_list_json(void)
+esp_err_t ap_dtc_db_list_json(cJSON **out)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON *arr = cJSON_AddArrayToObject(o, "dbs");
     ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
                                          MALLOC_CAP_SPIRAM);
-    bool sd = false;
+    esp_err_t res = ESP_ERR_NO_MEM;
 
-    if (set != NULL)
+    if (set != NULL && arr != NULL)
     {
         ap_dtc_dbf_lock();
-        ap_dtc_dbf_enum(set);
-        ap_dtc_dbf_headers(set);
+        ap_dtc_dbf_enum(set, NULL);
+        res = ap_dtc_dbf_headers(set);
         ap_dtc_dbf_unlock();
-        sd = set->sd_up;
+    }
 
-        for (int i = 0; i < set->n && arr != NULL; i++)
-        {
-            cJSON *e = cJSON_CreateObject();
-
-            cJSON_AddStringToObject(e, "name", set->f[i].name);
-            cJSON_AddNumberToObject(e, "entries", set->f[i].entries);
-            cJSON_AddNumberToObject(e, "bytes", (double)set->f[i].size);
-            cJSON_AddStringToObject(e, "where",
-                                    set->f[i].sd ? "sd" : "flash");
-            cJSON_AddItemToArray(arr, e);
-        }
-
+    if (res != ESP_OK)
+    {
+        cJSON_Delete(o);
         heap_caps_free(set);
+        return res;
+    }
+
+    for (int i = 0; i < set->n; i++)
+    {
+        cJSON *e = cJSON_CreateObject();
+
+        cJSON_AddStringToObject(e, "name", set->f[i].name);
+        cJSON_AddNumberToObject(e, "entries", set->f[i].entries);
+        cJSON_AddNumberToObject(e, "bytes", (double)set->f[i].size);
+        cJSON_AddStringToObject(e, "where", set->f[i].sd ? "sd" : "flash");
+        cJSON_AddItemToArray(arr, e);
     }
 
     cJSON_AddNumberToObject(o, "max", AP_DTC_DB_MAX);
-    cJSON_AddBoolToObject(o, "sd", sd);
-    return o;
+    cJSON_AddBoolToObject(o, "sd", set->sd_up);
+
+    if (set->total > set->n)
+    {
+        cJSON_AddNumberToObject(o, "hidden", set->total - set->n);
+    }
+
+    heap_caps_free(set);
+    *out = o;
+    return ESP_OK;
 }
 
 void ap_dtc_db_load_all(void)
@@ -553,8 +549,8 @@ void ap_dtc_db_load_all(void)
     }
 
     ap_dtc_dbf_lock();
-    ap_dtc_dbf_enum(set);
-    ap_dtc_dbf_headers(set);
+    ap_dtc_dbf_enum(set, NULL);
+    (void)ap_dtc_dbf_headers(set);
     ap_dtc_dbf_unlock();
 
     for (int i = 0; i < set->n; i++)
