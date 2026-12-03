@@ -1437,7 +1437,7 @@ whole sequence, the chip printed `NO DATA` after every frame.
 With `listen_ms`, the job keeps the chip after the last frame: the chip
 monitors the bus of the request in one `ATMA` for that long, as the park
 does (where the first enabled filter of that bus listens: its rate and id
-width), every line feeds the filters of that bus and the frame tap, and
+width), every line feeds the filters of that bus, and
 then the monitor stops and the chip goes home as after any send. The
 answer carries what was heard:
 
@@ -2349,24 +2349,6 @@ eviction, the daily touch); a steady-state boot with the same car writes
 nothing. Measure with `idf.py size-components` and the `stack_hw` log lines
 (`std scan stack_hw`, `vehicle writer stack_hw`) before release.
 
-## The frame tap (2026-11-26)
-
-`autopid_set_frame_tap(tap)` hands every CAN frame a filter catches, whole
-(its data bytes, B0 first), to one tap before the filter's parameters read
-it: the first frame of a filter window (`flt_window()`), each monitor line
-of the chip parked on a second bus that matches a filter
-(`park_line()`), each matching frame from the CAN controller
-(`hs_frame()`). The tap runs in the poller task and must not block, log
-per frame or touch storage. main wires `car_gps_feed()` to it: the car's
-own GPS frames (`car_gps`).
-
-A filter with **no parameters** catches its frame for the tap alone: one
-frame ends its window, and the window counts as answered when it came
-(`polls_ok`). Without a tap wired such a filter listens to nothing, as
-before. So the car's GPS is three filters, one per frame, with no
-parameters: on a 2012 Volt `0x102A8097`, `0x102AA097` and `0x102AC097`,
-`"bus": "sw"`.
-
 ## External values (GPS, and future non-PID samples)
 
 `autopid_publish_external(name, unit, value)` injects a named sample
@@ -2385,11 +2367,14 @@ Today's producer: the ESPNetLink dongle's GPS, published by **main** from
 only a live fix; last-known persists. autopid itself stays
 USB/GPS-agnostic (the glue lives in main, like the data_logger sink).
 
-Since 2026-11-26 the car's own GPS (`car_gps`, fed by the frame tap
-above) is a third producer of the same names: main publishes its fix
-when no USB receiver or dongle has a live one, and only the fields the
-car sent (no `gps_satellites`; no altitude, speed or heading it did not
-send).
+Since 2026-11-26 the car's own GPS (`car_gps`) is a third producer of
+the same names: main publishes its fix when no USB receiver or dongle
+has a live one, and only the fields the car sent (no `gps_satellites`;
+no altitude, speed or heading it did not send). Since 2026-12-02 that
+fix comes from the tables' own parameters named `GPS_LAT` and `GPS_LON`
+(and `GPS_ALT`, `GPS_SPEED`, `GPS_HEADING`, `GPS_HDOP`), handed to
+`car_gps` through the value sink: any car whose profile decodes its
+position, from a broadcast frame or a PID (`car_gps` README).
 
 `autopid_snapshot()` / `GET /api/autopid/data` is a flat `{name: value}`
 object, the GPS keys sit right alongside the polled PIDs:

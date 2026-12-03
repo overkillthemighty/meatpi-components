@@ -255,16 +255,6 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
         }
     }
 
-    /* a filter with no parameters listens for the frame tap alone
-       (2026-11-26: the car's GPS frames): one frame ends its window */
-    bool tap_only = (n == 0 && ap_frame_tap_set());
-    bool tapped = false;
-
-    if (tap_only)
-    {
-        pending = 1;
-    }
-
     if (s_q == NULL)
     {
         s_q = xQueueCreateStatic(AP_FLT_Q_LEN, sizeof(obd_chunk_t),
@@ -397,19 +387,11 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
 
                     got = true;
 
-                    if (!tapped)
-                    {
-                        /* the window's first frame, whole, to the tap */
-                        ap_frame_tap(frame_id, extended, payload,
-                                     payload_len);
-                        tapped = true;
-                    }
-
                     /* the frame to every still-waiting parameter */
                     uint16_t took = flt_take(want, n, payload, payload_len,
                                              (double)volts);
 
-                    pending = tap_only ? 0 : (uint16_t)(pending - took);
+                    pending -= took;
 
                     if (took > 0 && tr != NULL)
                     {
@@ -467,11 +449,9 @@ bool ap_runner_run_filter(const ap_filter_t *f, const ap_param_t *params)
         return false;
     }
 
-    /* the frame was the tap's alone (no parameters): it came */
-    bool any = (n_prm == 0);
-
     /* evaluate every parameter that saw its frame */
     int64_t now = esp_timer_get_time();
+    bool any = false;
     float volts = 0;
 
     (void)battery_monitor_voltage(&volts);

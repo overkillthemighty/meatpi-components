@@ -384,8 +384,6 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch,
 
         int f = ap_park_match(cfg, ap_core_sched(), s_key, line, len, from,
                               payload, sizeof(payload), &plen);
-        uint32_t fid = (f >= 0) ? cfg->filters[f].frame_id : 0;
-        bool fext = (f >= 0) && cfg->filters[f].is_extended;
         bool due = (f >= 0) &&
                    ap_park_due(&s_seen[f], payload, plen,
                                cfg->filters[f].period_ms,
@@ -403,13 +401,6 @@ static void park_line(const char *line, size_t len, ap_param_t *scratch,
         if (f < 0)
         {
             return;
-        }
-
-        if (from == 0)
-        {
-            /* the line's frame, whole, to the tap: every line, ahead of
-               the filters' period (2026-11-26) */
-            ap_frame_tap(fid, fext, payload, plen);
         }
 
         s_stats.fed++;

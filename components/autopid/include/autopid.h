@@ -133,20 +133,6 @@ typedef void (*autopid_value_sink_t)(const char *name, const char *unit,
                                      double value, bool changed);
 void autopid_set_value_sink(autopid_value_sink_t sink);
 
-/**
- * Frame tap (2026-11-26): every CAN frame a filter caught, whole (its data
- * bytes, B0 first), before the filter's parameters read it: once per
- * filter window, once per monitor line of the chip parked on a second bus,
- * once per frame from the CAN controller. A filter with no parameters
- * still catches its frame for the tap, and counts as answered when one
- * came. Poller task context: the tap MUST NOT block, log per frame or
- * touch storage. ONE tap; main wires it (car_gps_feed: the car's GPS
- * frames). NULL unregisters.
- */
-typedef void (*autopid_frame_tap_t)(uint32_t frame_id, bool extended,
-                                    const uint8_t *data, size_t len);
-void autopid_set_frame_tap(autopid_frame_tap_t tap);
-
 typedef struct
 {
     uint32_t polls_ok;       /* chip requests answered                 */
