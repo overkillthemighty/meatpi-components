@@ -184,7 +184,11 @@ static void test_refused_values(void)
     car_gps_core_fix(&st, 3200, &fix);
     TEST_ASSERT_EQUAL_DOUBLE(0.0, fix.longitude);
 
-    /* an optional value out of range is refused and keeps nothing */
+    /* an optional value out of range is refused, and drops the one before
+       it: the car says it has none now */
+    (void)car_gps_core_value(&st, &stats, CAR_GPS_HEADING, 90.0, 3250);
+    car_gps_core_fix(&st, 3250, &fix);
+    TEST_ASSERT_TRUE(fix.has_heading);
     TEST_ASSERT_FALSE(car_gps_core_value(&st, &stats, CAR_GPS_HEADING, 360.0, 3300));
     car_gps_core_fix(&st, 3300, &fix);
     TEST_ASSERT_FALSE(fix.has_heading);

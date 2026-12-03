@@ -97,6 +97,10 @@ bool car_gps_core_value(car_gps_state_t *st, car_gps_stats_t *stats,
             st->at_ms[CAR_GPS_LAT] = 0;
             st->at_ms[CAR_GPS_LON] = 0;
         }
+        else
+        {
+            st->at_ms[kind] = 0; /* the car says it has none now */
+        }
 
         return false;
     }
