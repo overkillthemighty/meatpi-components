@@ -138,33 +138,63 @@ static esp_err_t enum_cb(const char *name, bool is_dir, size_t size,
     return ESP_OK;
 }
 
+/** The card could not be read: take what a half-done listing added of it
+ *  out of the set again, so the call sees the flash alone. */
+static void drop_card_files(ap_dbf_set_t *set)
+{
+    int w = 0;
+
+    for (int i = 0; i < set->n; i++)
+    {
+        if (!set->f[i].sd)
+        {
+            set->f[w++] = set->f[i];
+        }
+    }
+
+    set->total -= set->sd_total;    /* also the ones past the cap */
+    set->sd_total = 0;
+    set->n = w;
+    set->has[1] = false;
+}
+
 esp_err_t ap_dtc_dbf_enum(ap_dbf_set_t *set, const char *match)
 {
     enum_ctx_t c = { set, false };
-    esp_err_t res = ESP_OK;
 
     ap_dtc_dbf_set_init(set, match);
 
-    /* a missing folder is normal; any other failure (the worker was
-       refused) means the list is not the truth */
+    /* a missing folder is normal; a refused worker (ESP_ERR_NO_MEM) is
+       "busy", any other failure a read error: the list is not the truth */
     esp_err_t e = filesystem_list(DIR_FLASH, enum_cb, &c);
+
+    if (e == ESP_ERR_NO_MEM)
+    {
+        return ESP_ERR_TIMEOUT;
+    }
 
     if (e != ESP_OK && e != ESP_ERR_NOT_FOUND)
     {
-        res = ESP_ERR_TIMEOUT;
+        return ESP_FAIL;
     }
 
+    /* the card: no card or no folder is normal; any other failure does
+       not hide the flash databases, the card is unreadable for this call */
     c.sd = true;
     e = filesystem_list(DIR_SD, enum_cb, &c);
     set->sd_up = (e != ESP_ERR_INVALID_STATE);
 
     if (e != ESP_OK && e != ESP_ERR_NOT_FOUND && e != ESP_ERR_INVALID_STATE)
     {
-        res = ESP_ERR_TIMEOUT;
+        ESP_LOGW(TAG, "dtc db: the card could not be listed (%d)", (int)e);
+        set->sd_up = false;
+        set->sd_error = true;
+        drop_card_files(set);
     }
 
-    return res;
+    return ESP_OK;
 }
+
 
 /* ---- one file: a flash job for /data, in line for the card ------------------------------ */
 
@@ -561,6 +591,11 @@ esp_err_t ap_dtc_db_list_json(cJSON **out)
 
     cJSON_AddNumberToObject(o, "max", AP_DTC_DB_MAX);
     cJSON_AddBoolToObject(o, "sd", set->sd_up);
+
+    if (set->sd_error)
+    {
+        cJSON_AddBoolToObject(o, "sd_error", true);   /* card unreadable */
+    }
 
     if (set->total > set->n)
     {

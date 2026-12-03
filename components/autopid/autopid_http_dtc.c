@@ -101,7 +101,9 @@ esp_err_t dtc_db_get_handler(httpd_req_t *req)
 
     if (err != ESP_OK)
     {
-        return ap_http_send_error(req, "500 Internal Server Error", "oom");
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  err == ESP_FAIL ? "storage read error"
+                                                  : "oom");
     }
 
     return ap_http_send_json(req, o);
@@ -215,7 +217,8 @@ esp_err_t dtc_db_delete_handler(httpd_req_t *req)
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
     }
 
-    esp_err_t err = ap_dtc_db_delete(name);
+    char err_text[48] = "";
+    esp_err_t err = ap_dtc_db_delete(name, err_text, sizeof(err_text));
 
     if (err == ESP_ERR_INVALID_ARG)
     {
@@ -236,7 +239,7 @@ esp_err_t dtc_db_delete_handler(httpd_req_t *req)
     if (err != ESP_OK)
     {
         return ap_http_send_error(req, "500 Internal Server Error",
-                                  "delete failed");
+                                  err_text[0] ? err_text : "delete failed");
     }
 
     cJSON *o = cJSON_CreateObject();
@@ -280,7 +283,9 @@ esp_err_t dtc_db_search_handler(httpd_req_t *req)
 
     if (err != ESP_OK)
     {
-        return ap_http_send_error(req, "500 Internal Server Error", "oom");
+        return ap_http_send_error(req, "500 Internal Server Error",
+                                  err == ESP_FAIL ? "storage read error"
+                                                  : "oom");
     }
 
     return ap_http_send_json(req, o);

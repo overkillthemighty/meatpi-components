@@ -343,6 +343,7 @@ void ap_dtc_dbf_set_add(ap_dbf_set_t *set, const char *name, bool sd,
     int pos = 0;
 
     set->total++;
+    set->sd_total += sd ? 1 : 0;
 
     if (set->match != NULL && strcmp(set->match, name) == 0)
     {

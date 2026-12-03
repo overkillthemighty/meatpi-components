@@ -227,7 +227,9 @@ typedef struct
                                        the flash copy before the card's  */
     int      n;                     /* kept in f[]                       */
     int      total;                 /* every .db file seen (n + hidden)  */
+    int      sd_total;              /* ... of them on the card           */
     bool     sd_up;                 /* a card is mounted                 */
+    bool     sd_error;              /* the card could not be listed      */
     const char *match;              /* a name to look for in EVERY file  */
     bool     has[2];                /* match: [0] in flash, [1] on card  */
 } ap_dbf_set_t;
@@ -405,16 +407,18 @@ void ap_dtc_db_load_all(void);               /* only logs what is stored */
  *  same-name database in the other place goes once the new one is in.
  *  The result says the HTTP status: ESP_ERR_INVALID_ARG / _SIZE (the
  *  input) 400; ESP_ERR_INVALID_STATE (no card, no free place, the file
- *  system busy) 409; ESP_ERR_TIMEOUT (a listing, a write or the read-back
- *  refused by the flash worker) 503; ESP_ERR_NO_MEM and ESP_FAIL 500. */
+ *  system busy) 409; ESP_ERR_TIMEOUT (a listing or the read-back refused by
+ *  the flash worker) 503; ESP_ERR_NO_MEM and ESP_FAIL (a write that failed:
+ *  a full disk or a refused worker, the two are not told apart) 500. */
 esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
                           size_t raw_len, int *entries_out,
                           char fmt_out[12], char *err, size_t err_len);
 /** Remove @p name from wherever it is stored. */
-esp_err_t ap_dtc_db_delete(const char *name);
+esp_err_t ap_dtc_db_delete(const char *name, char *err, size_t err_len);
 bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap);
 /** The list / search answers: ESP_OK with *out set, ESP_ERR_TIMEOUT when
- *  the flash worker was refused (HTTP 503 "storage busy"), ESP_ERR_NO_MEM. */
+ *  the flash worker was refused (HTTP 503 "storage busy"), ESP_FAIL when
+ *  the flash folder could not be read (500), ESP_ERR_NO_MEM. */
 esp_err_t ap_dtc_db_list_json(cJSON **out);
 esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
                                 int offset, int limit, cJSON **out);

@@ -41,8 +41,6 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 #include "cJSON.h"
 #include "filesystem.h"
@@ -54,14 +52,15 @@
 
 /* ---- store / delete (HTTP context) --------------------------------------------------- */
 
-/** A failed stream call as the store's result and sentence: the worker
- *  refused (ESP_ERR_NO_MEM) is "busy" (503), the rest a storage failure. */
+/** A failed stream call as the store's result and sentence. ESP_ERR_NO_MEM
+ *  from a chunk or a commit is a full disk (ENOSPC maps to it) or a refused
+ *  worker: the two cannot be told apart, so it is a 500, not a "try again". */
 static esp_err_t stream_error(esp_err_t cause, char *err, size_t err_len)
 {
     if (cause == ESP_ERR_NO_MEM)
     {
-        snprintf(err, err_len, "storage busy, try again");
-        return ESP_ERR_TIMEOUT;
+        snprintf(err, err_len, "store failed: storage full or busy");
+        return ESP_FAIL;
     }
 
     if (cause == ESP_ERR_INVALID_STATE)
@@ -74,19 +73,13 @@ static esp_err_t stream_error(esp_err_t cause, char *err, size_t err_len)
     return ESP_FAIL;
 }
 
-/** Make sure the file system's ONE write stream is free again after a
- *  failed chunk or commit. A commit that ran frees it itself; an abort or
- *  a call the flash worker refused may leave it in use, so the abort is
- *  repeated for a second (it does nothing on a free stream). */
-static void stream_release(filesystem_wstream_t *ws, esp_err_t cause)
+/** Free the file system's ONE write stream after a failed chunk or commit:
+ *  one abort, once. A commit that ran has freed it already, and the stream
+ *  may by then be another task's (a download), so it is never aborted a
+ *  second time. The abort returns nothing: whether it ran cannot be told. */
+static void stream_release(filesystem_wstream_t *ws)
 {
     filesystem_write_abort(ws);
-
-    for (int i = 0; cause == ESP_ERR_NO_MEM && i < 5; i++)
-    {
-        vTaskDelay(pdMS_TO_TICKS(200));
-        filesystem_write_abort(ws);
-    }
 }
 
 /** Stream the canonical form to @p path (atomic: temp file + rename).
@@ -126,7 +119,7 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
         if (e != ESP_OK)
         {
-            stream_release(ws, e);
+            stream_release(ws);
             e = stream_error(e, err, err_len);
             goto done;
         }
@@ -138,7 +131,7 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
     if (e != ESP_OK)
     {
-        stream_release(ws, e);
+        stream_release(ws);
         e = stream_error(e, err, err_len);
     }
 
@@ -176,8 +169,15 @@ static esp_err_t place_check(const char *name, bool to_sd, bool *other,
 
     if (le != ESP_OK)
     {
-        snprintf(err, err_len, "storage busy, try again");
-        e = ESP_ERR_TIMEOUT;        /* the folders were not read: write nothing */
+        /* the folders were not read: write nothing */
+        snprintf(err, err_len, le == ESP_ERR_TIMEOUT ? "storage busy, try again"
+                                                     : "storage read error");
+        e = le;
+    }
+    else if (set->sd_error)
+    {
+        snprintf(err, err_len, "SD card read error");   /* a card copy is unknown */
+        e = ESP_FAIL;
     }
     else if (to_sd && !set->sd_up)
     {
@@ -305,7 +305,7 @@ done:
     return result;
 }
 
-esp_err_t ap_dtc_db_delete(const char *name)
+esp_err_t ap_dtc_db_delete(const char *name, char *err, size_t err_len)
 {
     if (!ap_dtc_dbf_name_ok(name))
     {
@@ -323,8 +323,21 @@ esp_err_t ap_dtc_db_delete(const char *name)
 
     /* the match sees every .db file, also one the list hides (a 9th) */
     ap_dtc_dbf_lock();
-    esp_err_t bad = (ap_dtc_dbf_enum(set, name) == ESP_OK)
-                        ? ESP_OK : ESP_ERR_TIMEOUT;
+    esp_err_t bad = ap_dtc_dbf_enum(set, name);
+
+    if (bad == ESP_OK && set->sd_error)
+    {
+        bad = ESP_FAIL;             /* a card copy is unknown: delete nothing */
+        snprintf(err, err_len, "SD card read error");
+    }
+    else if (bad == ESP_ERR_TIMEOUT)
+    {
+        snprintf(err, err_len, "storage busy, try again");
+    }
+    else if (bad != ESP_OK)
+    {
+        snprintf(err, err_len, "storage read error");
+    }
 
     for (int w = 0; w < 2 && bad == ESP_OK; w++)
     {

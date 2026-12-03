@@ -312,7 +312,8 @@ static cJSON *report_json(bool with_desc)
 
     if (dn > 0)
     {
-        ap_dtc_db_desc_map(o, "desc", dcodes, dn);
+        ap_dtc_db_desc_map(o, "desc", (const char (*)[AP_DTC_CODE_LEN])dcodes,
+                           dn);
     }
 
     heap_caps_free(dcodes);
