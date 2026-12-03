@@ -131,7 +131,13 @@ static esp_err_t write_db(const char *path, const char *scratch,
 
     if (e != ESP_OK)
     {
-        stream_release(ws);
+        /* a commit that ran (ESP_OK or ESP_FAIL) has freed the stream; only
+         * a refused one (NO_MEM) leaves it ours to abort */
+        if (e == ESP_ERR_NO_MEM)
+        {
+            stream_release(ws);
+        }
+
         e = stream_error(e, err, err_len);
     }
 

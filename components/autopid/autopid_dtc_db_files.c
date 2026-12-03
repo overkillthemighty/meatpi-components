@@ -525,6 +525,11 @@ esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
             }
         }
 
+        if (set->sd_error)
+        {
+            s.incomplete = true;            /* card databases left out */
+        }
+
         ap_dtc_dbf_unlock();
     }
 
