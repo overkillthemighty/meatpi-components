@@ -6170,7 +6170,12 @@ PAGES.dtc=async(view,sub)=>{
         const f=e.target.files[0];if(!f)return;
         let name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9_-]/g,"_").slice(0,24);
         name=await promptModal("Database name",name);if(!name)return;
-        try{const res=await fetch(API+"/api/autopid/dtc/db?name="+encodeURIComponent(name),{method:"POST",body:await f.arrayBuffer()});
+        /* with a card in the slot the file may go there (2026-12-03): nothing of a database stays in RAM either way */
+        const to=l&&l.sd?await new Promise(res=>modal({title:"Where to store \""+name+"\"?",
+          body:"Flash keeps it inside WiCAN. The SD card spares the flash, and a big database fits there more easily.",
+          actions:[{label:"Cancel",fn:()=>res(null)},{label:"SD card",fn:()=>res("sd")},{label:"Flash",kind:"pri",fn:()=>res("flash")}]})):"flash";
+        if(!to){e.target.value="";return;}
+        try{const res=await fetch(API+"/api/autopid/dtc/db?name="+encodeURIComponent(name)+"&to="+to,{method:"POST",body:await f.arrayBuffer()});
           const j=await res.json().catch(()=>null);
           if(!res.ok)throw new Error((j&&j.error)||("HTTP "+res.status));
           toast(`"${name}": ${j.entries} codes imported (${j.format})`,"ok");dbRefresh();}
@@ -6192,10 +6197,11 @@ PAGES.dtc=async(view,sub)=>{
         {label:"Name",get:d=>h("code",{},d.name)},
         {label:"Codes",align:"right",get:d=>fmt.num(d.entries)},
         {label:"Size",align:"right",get:d=>fmt.bytes(d.bytes)},
+        {label:"Stored",get:d=>d.where==="sd"?"SD card":"Flash"},
         {label:"",get:d=>h("div",{class:"rowflex",style:"justify-content:flex-end"},
           h("button",{class:"btn sm gh danger",onclick:async()=>{if(!await confirmModal("Delete database \""+d.name+"\"?"))return;
             try{await api("/api/autopid/dtc/db?name="+encodeURIComponent(d.name),{method:"DELETE"});toast("Deleted","ok");dbRefresh();refresh();}catch(e){toast(e.message,"err");}}},ic("trash")))},
-      ],dbs):h("div",{class:"empty"},"No databases: upload a code→description file (CSV, TSV, JSON, or plain text; up to "+(l?l.max:8)+" files). Lower names win lookups (name an override \"0_mycar\")."),
+      ],dbs):h("div",{class:"empty"},"No databases: upload a code→description file (CSV, TSV, JSON, or plain text; up to "+(l?l.max:8)+" files"+(l&&l.sd?", in the flash or on the SD card":"")+"). Lower names win lookups (name an override \"0_mycar\")."),
       h("div",{style:"margin-top:12px"},q),results));
   }
   await refresh();await dbRefresh();

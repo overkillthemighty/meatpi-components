@@ -22,24 +22,25 @@
 
 /**
  * @file autopid_dtc_db.c
- * @brief DTC-database store + PSRAM cache (TASK_dtc_db.md §3): uploads
- *        are normalized by the pure importer and stored at
- *        /data/autopid/dtc_db/<name>.db; every db is fully cached in
- *        PSRAM with a sorted index, so lookups (report enrichment,
- *        search, Berry) never touch flash.
+ * @brief DTC-database store (TASK_dtc_db.md §3): uploads are normalized by
+ *        the pure importer and stored as /data/autopid/dtc_db/<name>.db
+ *        (flash) or /sd/autopid/dtc_db/<name>.db (the card). Since
+ *        2026-12-03 NOTHING of a database stays in RAM: a lookup, a search
+ *        or a listing reads the stored files where it needs them
+ *        (autopid_dtc_db_files.c). An upload is written in chunks through
+ *        the file system's atomic stream, so its peak RAM is the raw file,
+ *        the parse scratch and the index, with no output copy.
  *
- * File I/O happens only in internal-stack contexts (autopid_start =
- * main task; store/delete = httpd task): the §2-corollary rule.
+ * The file system takes care of the task stack: filesystem_write_chunk()
+ * runs a /data chunk on the flash worker when the caller's stack is in
+ * PSRAM (the HTTP server task), and the reads go through flash jobs.
  */
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 
 #include "cJSON.h"
 #include "filesystem.h"
@@ -47,200 +48,122 @@
 #include "autopid.h"
 #include "autopid_private.h"
 
-static const char *TAG = "autopid";
+#define WRITE_CHUNK 4096
 
-#define DB_DIR "/data/autopid/dtc_db"
+/* ---- store / delete (HTTP context) --------------------------------------------------- */
 
-typedef struct
+/** Stream the canonical form to @p path (atomic: temp file + rename).
+ *  The rename waits for the lock, so no reader has the old file open. */
+static esp_err_t write_db(const char *path, const char *scratch,
+                          const ap_dtc_db_item_t *items, int n, char *err,
+                          size_t err_len)
 {
-    bool     used;
-    char     name[AP_DTC_DB_NAME_LEN];
-    char    *buf;                   /* canonical content (PSRAM heap)   */
-    size_t   len;
-    ap_dtc_db_item_t *items;        /* sorted index (PSRAM heap)        */
-    int      n;
-} dtc_db_t;
+    filesystem_wstream_t *ws = NULL;
+    ap_dtc_db_ser_t *ser = heap_caps_malloc(sizeof(*ser),
+                                            MALLOC_CAP_SPIRAM);
+    char *chunk = heap_caps_malloc(WRITE_CHUNK, MALLOC_CAP_SPIRAM);
+    esp_err_t e = ESP_FAIL;
 
-static dtc_db_t s_dbs[AP_DTC_DB_MAX];
-static SemaphoreHandle_t s_lock;
-static StaticSemaphore_t s_lock_buf;   /* internal: FreeRTOS object */
-
-void ap_dtc_db_init(void)
-{
-    if (s_lock == NULL)
+    if (ser == NULL || chunk == NULL)
     {
-        s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
-    }
-}
-
-static bool name_ok(const char *name)
-{
-    size_t n = (name != NULL) ? strlen(name) : 0;
-
-    if (n == 0 || n >= AP_DTC_DB_NAME_LEN)
-    {
-        return false;
+        snprintf(err, err_len, "out of memory");
+        e = ESP_ERR_NO_MEM;
+        goto done;
     }
 
-    for (size_t i = 0; i < n; i++)
-    {
-        char c = name[i];
+    e = filesystem_write_open(path, &ws);
 
-        if (!isalnum((unsigned char)c) && c != '_' && c != '-')
+    if (e != ESP_OK)
+    {
+        snprintf(err, err_len, "store failed (file system busy or no card)");
+        e = (e == ESP_ERR_INVALID_STATE) ? e : ESP_FAIL;
+        goto done;
+    }
+
+    ap_dtc_db_ser_begin(ser, scratch, items, n);
+
+    size_t got;
+
+    while ((got = ap_dtc_db_ser_next(ser, chunk, WRITE_CHUNK)) > 0)
+    {
+        e = filesystem_write_chunk(ws, chunk, got);
+
+        if (e != ESP_OK)
         {
-            return false;
+            filesystem_write_abort(ws);
+            snprintf(err, err_len, "store failed");
+            e = ESP_FAIL;
+            goto done;
         }
     }
 
-    return true;
+    ap_dtc_dbf_lock();
+    e = filesystem_write_commit(ws);
+    ap_dtc_dbf_unlock();
+
+    if (e != ESP_OK)
+    {
+        snprintf(err, err_len, "store failed");
+        e = ESP_FAIL;
+    }
+
+done:
+    heap_caps_free(ser);
+    heap_caps_free(chunk);
+    return e;
 }
 
-static void slot_free(dtc_db_t *db)
+/** What the folders hold of @p name, and whether a new name still fits. */
+static esp_err_t place_check(const char *name, bool to_sd, bool *other,
+                             char *err, size_t err_len)
 {
-    heap_caps_free(db->buf);
-    heap_caps_free(db->items);
-    memset(db, 0, sizeof(*db));
-}
+    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
+                                         MALLOC_CAP_SPIRAM);
+    esp_err_t e = ESP_OK;
+    bool replacing = false;
 
-static dtc_db_t *slot_find(const char *name)
-{
-    for (int i = 0; i < AP_DTC_DB_MAX; i++)
+    *other = false;
+
+    if (set == NULL)
     {
-        if (s_dbs[i].used && strcmp(s_dbs[i].name, name) == 0)
-        {
-            return &s_dbs[i];
-        }
-    }
-
-    return NULL;
-}
-
-/** Load one canonical .db file into a slot (replacing any same-name
- *  cache). Caller context must allow flash reads (internal stack). */
-static esp_err_t slot_load(const char *name)
-{
-    char path[64];
-    size_t size = 0;
-
-    snprintf(path, sizeof(path), DB_DIR "/%s.db", name);
-
-    if (filesystem_size(path, &size) != ESP_OK || size == 0 ||
-        size > AP_DTC_DB_FILE_MAX + (AP_DTC_DB_ENTRIES_MAX * 8))
-    {
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    char *buf = heap_caps_malloc(size + 1, MALLOC_CAP_SPIRAM);
-    ap_dtc_db_item_t *items = heap_caps_malloc(
-        sizeof(ap_dtc_db_item_t) * AP_DTC_DB_ENTRIES_MAX,
-        MALLOC_CAP_SPIRAM);
-    size_t got = 0;
-    int n = -1;
-
-    if (buf != NULL && items != NULL &&
-        filesystem_read(path, buf, size, &got) == ESP_OK && got == size)
-    {
-        buf[size] = '\0';
-        n = ap_dtc_db_index(buf, size, items, AP_DTC_DB_ENTRIES_MAX);
-    }
-
-    if (n < 0)
-    {
-        heap_caps_free(buf);
-        heap_caps_free(items);
-        ESP_LOGW(TAG, "dtc db '%s': unreadable/corrupt", name);
-        return ESP_FAIL;
-    }
-
-    /* shrink the index to what's used */
-    ap_dtc_db_item_t *tight = heap_caps_malloc(
-        sizeof(ap_dtc_db_item_t) * (size_t)n, MALLOC_CAP_SPIRAM);
-
-    if (tight != NULL)
-    {
-        memcpy(tight, items, sizeof(ap_dtc_db_item_t) * (size_t)n);
-        heap_caps_free(items);
-        items = tight;
-    }
-
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    dtc_db_t *db = slot_find(name);
-
-    if (db == NULL)
-    {
-        for (int i = 0; i < AP_DTC_DB_MAX; i++)
-        {
-            if (!s_dbs[i].used)
-            {
-                db = &s_dbs[i];
-                break;
-            }
-        }
-    }
-
-    if (db == NULL)
-    {
-        xSemaphoreGive(s_lock);
-        heap_caps_free(buf);
-        heap_caps_free(items);
+        snprintf(err, err_len, "out of memory");
         return ESP_ERR_NO_MEM;
     }
 
-    if (db->used)
+    ap_dtc_dbf_lock();
+    ap_dtc_dbf_enum(set);
+    ap_dtc_dbf_unlock();
+
+    for (int i = 0; i < set->n; i++)
     {
-        slot_free(db);
-    }
-
-    db->used = true;
-    snprintf(db->name, sizeof(db->name), "%s", name);
-    db->buf = buf;
-    db->len = size;
-    db->items = items;
-    db->n = n;
-    xSemaphoreGive(s_lock);
-    ESP_LOGI(TAG, "dtc db '%s': %d entries cached", name, n);
-    return ESP_OK;
-}
-
-static esp_err_t list_cb(const char *name, bool is_dir, size_t size,
-                         void *arg)
-{
-    (void)size;
-    (void)arg;
-
-    size_t n = strlen(name);
-
-    if (!is_dir && n > 3 && strcmp(name + n - 3, ".db") == 0 &&
-        n - 3 < AP_DTC_DB_NAME_LEN)
-    {
-        char base[AP_DTC_DB_NAME_LEN];
-
-        memcpy(base, name, n - 3);
-        base[n - 3] = '\0';
-
-        if (name_ok(base))
+        if (strcmp(set->f[i].name, name) == 0)
         {
-            (void)slot_load(base);
+            replacing = true;
+            *other = *other || (set->f[i].sd != to_sd);
         }
     }
 
-    return ESP_OK;
+    if (to_sd && !set->sd_up)
+    {
+        snprintf(err, err_len, "no SD card mounted");
+        e = ESP_ERR_INVALID_STATE;
+    }
+    else if (!replacing && set->n >= AP_DTC_DB_MAX)
+    {
+        snprintf(err, err_len, "all %d database slots in use",
+                 AP_DTC_DB_MAX);
+        e = ESP_ERR_NO_MEM;
+    }
+
+    heap_caps_free(set);
+    return e;
 }
 
-void ap_dtc_db_load_all(void)
-{
-    ap_dtc_db_init();
-    (void)filesystem_list(DB_DIR, list_cb, NULL);
-}
-
-/* ---- store / delete (httpd context: internal stack) ---------------------------- */
-
-esp_err_t ap_dtc_db_store(const char *name, const char *raw,
+esp_err_t ap_dtc_db_store(const char *name, bool to_sd, const char *raw,
                           size_t raw_len, int *entries_out,
                           char fmt_out[12], char *err, size_t err_len)
 {
-    if (!name_ok(name))
+    if (!ap_dtc_dbf_name_ok(name))
     {
         snprintf(err, err_len, "bad name (A-Za-z0-9_-, max %d)",
                  AP_DTC_DB_NAME_LEN - 1);
@@ -253,48 +176,34 @@ esp_err_t ap_dtc_db_store(const char *name, const char *raw,
         return ESP_ERR_INVALID_SIZE;
     }
 
-    /* slot availability (replace keeps its slot) */
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool other = false;
+    esp_err_t result = place_check(name, to_sd, &other, err, err_len);
 
-    bool replacing = (slot_find(name) != NULL);
-    int used = 0;
-
-    for (int i = 0; i < AP_DTC_DB_MAX; i++)
+    if (result != ESP_OK)
     {
-        used += s_dbs[i].used ? 1 : 0;
+        return result;
     }
 
-    xSemaphoreGive(s_lock);
-
-    if (!replacing && used >= AP_DTC_DB_MAX)
-    {
-        snprintf(err, err_len, "all %d database slots in use",
-                 AP_DTC_DB_MAX);
-        return ESP_ERR_NO_MEM;
-    }
-
-    size_t out_cap = raw_len + 32 +
-                     (size_t)AP_DTC_DB_ENTRIES_MAX * 8;
     /* the emitter checks used + AP_DTC_DESC_MAX headroom BEFORE every
      * entry: cap must cover worst-case content (<= raw_len) PLUS that
      * final-entry headroom, or small files reject their tail */
     size_t scratch_cap = raw_len + AP_DTC_DESC_MAX + 16;
+    size_t items_cap = ap_dtc_db_entries_bound(raw, raw_len);
     char *scratch = heap_caps_malloc(scratch_cap, MALLOC_CAP_SPIRAM);
-    char *out = heap_caps_malloc(out_cap, MALLOC_CAP_SPIRAM);
     ap_dtc_db_item_t *items = heap_caps_malloc(
-        sizeof(ap_dtc_db_item_t) * AP_DTC_DB_ENTRIES_MAX,
-        MALLOC_CAP_SPIRAM);
-    esp_err_t result = ESP_FAIL;
+        sizeof(ap_dtc_db_item_t) * items_cap, MALLOC_CAP_SPIRAM);
 
-    if (scratch == NULL || out == NULL || items == NULL)
+    result = ESP_FAIL;
+
+    if (scratch == NULL || items == NULL)
     {
         snprintf(err, err_len, "out of memory");
+        result = ESP_ERR_NO_MEM;
         goto done;
     }
 
     int n = ap_dtc_db_import(raw, raw_len, scratch, scratch_cap, items,
-                             AP_DTC_DB_ENTRIES_MAX, fmt_out, err,
-                             err_len);
+                             items_cap, fmt_out, err, err_len);
 
     if (n < 0)
     {
@@ -302,277 +211,169 @@ esp_err_t ap_dtc_db_store(const char *name, const char *raw,
         goto done;
     }
 
-    size_t w = ap_dtc_db_serialize(scratch, items, n, out, out_cap);
-
-    if (w == 0)
-    {
-        snprintf(err, err_len, "serialize overflow");
-        goto done;
-    }
-
     char path[64];
 
-    snprintf(path, sizeof(path), DB_DIR "/%s.db", name);
-    (void)filesystem_mkdirs(DB_DIR);
-
-    if (filesystem_write(path, out, w) != ESP_OK)
-    {
-        snprintf(err, err_len, "store failed");
-        goto done;
-    }
-
-    result = slot_load(name);
+    ap_dtc_dbf_path(path, sizeof(path), name, to_sd);
+    result = write_db(path, scratch, items, n, err, err_len);
 
     if (result != ESP_OK)
     {
-        snprintf(err, err_len, "cache reload failed");
+        goto done;
     }
-    else if (entries_out != NULL)
+
+    if (!ap_dtc_dbf_check(name, to_sd, n))
+    {
+        snprintf(err, err_len, "stored file failed its check");
+        result = ESP_FAIL;
+        goto done;
+    }
+
+    if (other)
+    {
+        /* the copy in the other place goes: the new one replaces it */
+        ap_dtc_dbf_path(path, sizeof(path), name, !to_sd);
+        ap_dtc_dbf_lock();
+        (void)filesystem_delete(path);
+        ap_dtc_dbf_unlock();
+    }
+
+    if (entries_out != NULL)
     {
         *entries_out = n;
     }
 
 done:
     heap_caps_free(scratch);
-    heap_caps_free(out);
     heap_caps_free(items);
     return result;
 }
 
 esp_err_t ap_dtc_db_delete(const char *name)
 {
-    char path[64];
-
-    if (!name_ok(name))
+    if (!ap_dtc_dbf_name_ok(name))
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    ap_dbf_set_t *set = heap_caps_calloc(1, sizeof(*set),
+                                         MALLOC_CAP_SPIRAM);
+    esp_err_t result = ESP_ERR_NOT_FOUND;
 
-    dtc_db_t *db = slot_find(name);
-
-    if (db != NULL)
+    if (set == NULL)
     {
-        slot_free(db);
+        return ESP_ERR_NO_MEM;
     }
 
-    xSemaphoreGive(s_lock);
-    snprintf(path, sizeof(path), DB_DIR "/%s.db", name);
-    return (filesystem_delete(path) == ESP_OK || db != NULL)
-               ? ESP_OK : ESP_ERR_NOT_FOUND;
-}
+    ap_dtc_dbf_lock();
+    ap_dtc_dbf_enum(set);
 
-/* ---- lookup / search / list (no flash: PSRAM cache only) ----------------------- */
-
-/** Iterate used slots in NAME order (deterministic priority). */
-static dtc_db_t *next_db_by_name(const char *after)
-{
-    dtc_db_t *best = NULL;
-
-    for (int i = 0; i < AP_DTC_DB_MAX; i++)
+    for (int i = 0; i < set->n; i++)
     {
-        if (!s_dbs[i].used)
+        char path[64];
+
+        if (strcmp(set->f[i].name, name) != 0)
         {
             continue;
         }
 
-        if (after != NULL && strcmp(s_dbs[i].name, after) <= 0)
-        {
-            continue;
-        }
+        ap_dtc_dbf_path(path, sizeof(path), name, set->f[i].sd);
 
-        if (best == NULL || strcmp(s_dbs[i].name, best->name) < 0)
+        if (filesystem_delete(path) == ESP_OK)
         {
-            best = &s_dbs[i];
+            result = ESP_OK;
         }
     }
 
-    return best;
+    ap_dtc_dbf_unlock();
+    heap_caps_free(set);
+    return result;
 }
 
-static const ap_dtc_db_item_t *db_bsearch(const dtc_db_t *db,
-                                          const char *code)
+/* ---- lookup (the files are read on demand) ---------------------------------------------- */
+
+typedef struct
 {
-    int lo = 0, hi = db->n - 1;
+    char  *out;
+    size_t cap;
+    bool   found;
+} one_t;
 
-    while (lo <= hi)
-    {
-        int mid = (lo + hi) / 2;
-        int c = memcmp(code, db->items[mid].code, 5);
+static void one_hit(void *ctx, int idx, const char *desc)
+{
+    one_t *o = ctx;
 
-        if (c == 0)
-        {
-            return &db->items[mid];
-        }
-
-        if (c < 0)
-        {
-            hi = mid - 1;
-        }
-        else
-        {
-            lo = mid + 1;
-        }
-    }
-
-    return NULL;
+    (void)idx;
+    snprintf(o->out, o->cap, "%s", desc);
+    o->found = true;
 }
 
 bool ap_dtc_db_lookup(const char *code, char *out, size_t out_cap)
 {
-    bool found = false;
+    one_t o = { out, out_cap, false };
 
-    if (s_lock == NULL || code == NULL || strlen(code) != 5)
+    if (code == NULL || strlen(code) != 5 || out == NULL || out_cap == 0)
     {
         return false;
     }
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    for (dtc_db_t *db = next_db_by_name(NULL); db != NULL && !found;
-         db = next_db_by_name(db->name))
-    {
-        const ap_dtc_db_item_t *it = db_bsearch(db, code);
-
-        if (it != NULL)
-        {
-            size_t n = (it->len < out_cap - 1) ? it->len : out_cap - 1;
-
-            memcpy(out, db->buf + it->off, n);
-            out[n] = '\0';
-            found = true;
-        }
-    }
-
-    xSemaphoreGive(s_lock);
-    return found;
+    ap_dtc_dbf_lookup(&code, 1, one_hit, &o);
+    return o.found;
 }
 
-cJSON *ap_dtc_db_list_json(void)
+typedef struct
 {
-    cJSON *o = cJSON_CreateObject();
-    cJSON *arr = cJSON_AddArrayToObject(o, "dbs");
+    cJSON       *parent;
+    const char  *key;
+    cJSON       *map;
+    const char **codes;
+} map_t;
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    for (dtc_db_t *db = next_db_by_name(NULL); db != NULL && arr != NULL;
-         db = next_db_by_name(db->name))
-    {
-        cJSON *e = cJSON_CreateObject();
-
-        cJSON_AddStringToObject(e, "name", db->name);
-        cJSON_AddNumberToObject(e, "entries", db->n);
-        cJSON_AddNumberToObject(e, "bytes", (double)db->len);
-        cJSON_AddItemToArray(arr, e);
-    }
-
-    xSemaphoreGive(s_lock);
-    cJSON_AddNumberToObject(o, "max", AP_DTC_DB_MAX);
-    return o;
-}
-
-cJSON *ap_dtc_db_search_json(const char *q, const char *db_name,
-                             int offset, int limit)
+static void map_hit(void *ctx, int idx, const char *desc)
 {
-    cJSON *o = cJSON_CreateObject();
-    cJSON *arr = cJSON_AddArrayToObject(o, "items");
-    int total = 0, emitted = 0;
+    map_t *m = ctx;
 
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    for (dtc_db_t *db = next_db_by_name(NULL); db != NULL && arr != NULL;
-         db = next_db_by_name(db->name))
+    if (m->map == NULL)
     {
-        if (db_name != NULL && db_name[0] != '\0' &&
-            strcmp(db->name, db_name) != 0)
-        {
-            continue;
-        }
-
-        for (int i = 0; i < db->n; i++)
-        {
-            const ap_dtc_db_item_t *it = &db->items[i];
-
-            if (!ap_dtc_db_match(it->code, db->buf + it->off, it->len,
-                                 q))
-            {
-                continue;
-            }
-
-            if (total >= offset && emitted < limit)
-            {
-                cJSON *e = cJSON_CreateObject();
-                char desc[AP_DTC_DESC_MAX + 1];
-                size_t n = it->len;
-
-                memcpy(desc, db->buf + it->off, n);
-                desc[n] = '\0';
-                cJSON_AddStringToObject(e, "code", it->code);
-                cJSON_AddStringToObject(e, "desc", desc);
-                cJSON_AddStringToObject(e, "db", db->name);
-                cJSON_AddItemToArray(arr, e);
-                emitted++;
-            }
-
-            total++;
-        }
+        m->map = cJSON_AddObjectToObject(m->parent, m->key);
     }
 
-    xSemaphoreGive(s_lock);
-    cJSON_AddNumberToObject(o, "total", total);
-    return o;
+    if (m->map != NULL &&
+        cJSON_GetObjectItemCaseSensitive(m->map, m->codes[idx]) == NULL)
+    {
+        cJSON_AddStringToObject(m->map, m->codes[idx], desc);
+    }
 }
 
-/** Add a {"CODE":"desc"} map for every report code with a db hit. */
+/** Add a {"CODE":"desc"} map for every report code with a db hit: all the
+ *  codes in ONE flash job (the caller holds the report lock). */
 void ap_dtc_db_desc_map(cJSON *parent, const char *key,
                         const ap_dtc_report_t *r)
 {
-    cJSON *map = NULL;
-    char desc[AP_DTC_DESC_MAX + 1];
+    const char *codes[AP_DTC_DBF_QUERY_MAX];
     const char (*sets[3])[AP_DTC_CODE_LEN] =
     {
         r->stored, r->pending, r->permanent,
     };
     const uint8_t counts[3] = { r->n_stored, r->n_pending,
                                 r->n_permanent };
+    int n = 0;
 
     for (int s = 0; s < 3; s++)
     {
-        for (uint8_t i = 0; i < counts[s]; i++)
+        for (uint8_t i = 0; i < counts[s] && n < AP_DTC_DBF_QUERY_MAX; i++)
         {
-            /* a database keys on the 5-character code: "P2463-1F" (a
-               failure type from a UDS source) is described by "P2463" */
-            char base[6];
-            const char *code = sets[s][i];
-
-            if (strlen(code) > 5 && code[5] == '-')
-            {
-                memcpy(base, code, 5);
-                base[5] = '\0';
-                code = base;
-            }
-
-            if (!ap_dtc_db_lookup(code, desc, sizeof(desc)))
-            {
-                continue;
-            }
-
-            if (map == NULL)
-            {
-                map = cJSON_AddObjectToObject(parent, key);
-            }
-
-            if (map != NULL &&
-                cJSON_GetObjectItemCaseSensitive(map, sets[s][i]) == NULL)
-            {
-                cJSON_AddStringToObject(map, sets[s][i], desc);
-            }
+            codes[n++] = sets[s][i];
         }
     }
+
+    map_t m = { parent, key, NULL, codes };
+
+    /* a database keys on the 5-character code: "P2463-1F" (a failure
+       type from a UDS source) is described by "P2463" (the lookup cuts) */
+    ap_dtc_dbf_lookup(codes, n, map_hit, &m);
 }
 
-/* ---- public wrapper (Berry binding surface) -------------------------------------- */
+/* ---- public wrapper (Berry binding surface) -------------------------------------------- */
 
 esp_err_t autopid_dtc_desc(const char *code, char *out, size_t out_cap)
 {

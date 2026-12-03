@@ -109,6 +109,22 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
         return ap_http_send_error(req, "400 Bad Request", "?name=<db> required");
     }
 
+    /* where it is stored (2026-12-03): the flash (default) or the card */
+    char to[8];
+    bool to_sd = false;
+
+    if (ap_http_query_param(req, "to", to, sizeof(to)) &&
+        strcmp(to, "flash") != 0)
+    {
+        if (strcmp(to, "sd") != 0)
+        {
+            return ap_http_send_error(req, "400 Bad Request",
+                                      "to=sd|flash");
+        }
+
+        to_sd = true;
+    }
+
     size_t len = req->content_len;
 
     if (len == 0 || len > AP_DTC_DB_FILE_MAX)
@@ -142,12 +158,14 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
     int entries = 0;
     char fmt[12] = "";
     char err_text[96] = "";
-    esp_err_t err = ap_dtc_db_store(name, raw, len, &entries, fmt,
+    esp_err_t err = ap_dtc_db_store(name, to_sd, raw, len, &entries, fmt,
                                     err_text, sizeof(err_text));
 
     heap_caps_free(raw);
 
-    if (err == ESP_ERR_NO_MEM && err_text[0] == 'a')  /* slots full */
+    /* slots full (409), no card or the file system busy (409) */
+    if ((err == ESP_ERR_NO_MEM && err_text[0] == 'a') ||
+        err == ESP_ERR_INVALID_STATE)
     {
         return ap_http_send_error(req, "409 Conflict", err_text);
     }
@@ -164,8 +182,9 @@ esp_err_t dtc_db_post_handler(httpd_req_t *req)
     cJSON_AddStringToObject(o, "name", name);
     cJSON_AddNumberToObject(o, "entries", entries);
     cJSON_AddStringToObject(o, "format", fmt);
-    ESP_LOGI(TAG, "dtc db '%s' uploaded: %d entries (%s)", name, entries,
-             fmt);
+    cJSON_AddStringToObject(o, "where", to_sd ? "sd" : "flash");
+    ESP_LOGI(TAG, "dtc db '%s' uploaded: %d entries (%s), %s", name,
+             entries, fmt, to_sd ? "sd" : "flash");
     return ap_http_send_json(req, o);
 }
 
