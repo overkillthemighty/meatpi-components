@@ -1,12 +1,11 @@
 # car_gps host test
 
-Unity tests on the pure core (`car_gps_core.c`): which GPS frame a CAN id
-is (by its GMLAN parameter, whoever sends it), the position decoder in
-both hemispheres and with a negative longitude near 0, every invalid flag
-and the frames refused (short, 0/0, past the pole), the time frame read on
-a 2012 Volt and the bits above each field, the civil-date arithmetic, the
-elevation and heading frame with each flag taking its own field, and the
-fix built from the three frames with its 60 s limit.
+Unity tests on the pure core (`car_gps_core.c`): the `GPS_*` names and
+their ranges, the position a `GPS_LAT` and `GPS_LON` pair makes, the
+refusals (out of range, 0/0) and the fix with its ages; and the GMLAN
+recipe (the expressions a GM vehicle profile reads OnStar's frames with)
+evaluated by the real expression parser (`../expression_parser`, pure as
+well) against landmarks and against the former C decoder.
 
 Run on the bench Pi with the IDF linux target:
 
@@ -25,15 +24,15 @@ idf.py build
 Expected output (the tail):
 
 ```
-test_main.c:...:test_kind_by_parameter_whoever_sends:PASS
-test_main.c:...:test_position_both_signs:PASS
-test_main.c:...:test_position_refused:PASS
-test_main.c:...:test_time_from_the_car:PASS
-test_main.c:...:test_time_refused:PASS
-test_main.c:...:test_days_from_civil:PASS
-test_main.c:...:test_elevation_heading:PASS
-test_main.c:...:test_fix_from_the_frames:PASS
-test_main.c:...:test_fix_ages_out:PASS
+test_main.c:...:test_names:PASS
+test_main.c:...:test_ranges:PASS
+test_main.c:...:test_pair_makes_a_position:PASS
+test_main.c:...:test_refused_values:PASS
+test_main.c:...:test_fix_and_its_ages:PASS
+test_main.c:...:test_gmlan_position_landmarks:PASS
+test_main.c:...:test_gmlan_position_matches_the_reference:PASS
+test_main.c:...:test_gmlan_elevation_heading:PASS
+test_main.c:...:test_gmlan_recipe_checks:PASS
 
 -----------------------
 9 Tests 0 Failures 0 Ignored
