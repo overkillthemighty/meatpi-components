@@ -187,7 +187,7 @@ typedef int (*ap_dtc_db_read_at_t)(void *ctx, uint32_t off, char *buf,
 bool ap_dtc_db_find(ap_dtc_db_read_at_t read_at, void *ctx, size_t file_len,
                     const char *code, char *out, size_t out_cap);
 
-/** A search that is a code prefix (case-insensitive ^[PBCU][0-9A-F]{1,4}$)
+/** A search that is a code prefix (case-insensitive ^[PBCU][0-3][0-9A-F]{0,3}$)
  *  looks at the codes only. @p out gets it upper-case, @p plen its length. */
 bool ap_dtc_db_code_prefix(const char *q, char out[6], size_t *plen);
 

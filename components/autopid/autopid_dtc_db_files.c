@@ -542,7 +542,7 @@ esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
                    .buf = buf };
     esp_err_t res = ESP_OK;
 
-    /* ^[PBCU][0-9A-F]{1,4}$ is a code prefix: bisect, read the run */
+    /* ^[PBCU][0-3][0-9A-F]{0,3}$ is a code prefix: bisect, read the run */
     s.by_prefix = ap_dtc_db_code_prefix(q, s.prefix, &s.plen);
 
     if (set == NULL || buf == NULL || arr == NULL)
