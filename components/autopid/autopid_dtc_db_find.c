@@ -436,3 +436,135 @@ size_t ap_dtc_db_split(char *buf, size_t end, size_t cap, bool final,
     memmove(buf, buf + pos, keep);
     return keep;
 }
+
+/* ---- a code prefix: the fast search (2026-12-03) ---------------------------------- */
+
+bool ap_dtc_db_code_prefix(const char *q, char out[6], size_t *plen)
+{
+    size_t n = (q != NULL) ? strlen(q) : 0;
+
+    if (n < 2 || n > 5)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < n; i++)
+    {
+        char c = q[i];
+
+        if (c >= 'a' && c <= 'z')
+        {
+            c = (char)(c - 'a' + 'A');
+        }
+
+        /* a code's second character is 0..3 (SAE J2012), so a word such
+         * as "cab" or "bad" stays a text search */
+        bool ok = (i == 0) ? (c == 'P' || c == 'B' || c == 'C' || c == 'U')
+                  : (i == 1) ? (c >= '0' && c <= '3')
+                             : ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'));
+
+        if (!ok)
+        {
+            return false;
+        }
+
+        out[i] = c;
+    }
+
+    out[n] = '\0';
+    *plen = n;
+    return true;
+}
+
+size_t ap_dtc_db_lower_bound(ap_dtc_db_read_at_t rd, void *ctx,
+                             size_t file_len, const char *prefix,
+                             size_t plen)
+{
+    char buf[LINE_BUF];
+
+    if (rd == NULL || prefix == NULL || plen == 0 || plen > 5 ||
+        file_len < 9 || file_len > UINT32_MAX)
+    {
+        return SIZE_MAX;
+    }
+
+    /* header "#dtcdb1 <n>\n": the data starts behind its newline */
+    size_t head = (file_len < 32) ? file_len : 32;
+    int got = rd(ctx, 0, buf, head);
+
+    if (got < 9 || (size_t)got > head || memcmp(buf, "#dtcdb1 ", 8) != 0)
+    {
+        return SIZE_MAX;
+    }
+
+    size_t lo = 0;
+
+    while (lo < (size_t)got && buf[lo] != '\n')
+    {
+        lo++;
+    }
+
+    if (lo == (size_t)got)
+    {
+        return SIZE_MAX;
+    }
+
+    lo++;
+
+    /* ans: the first line known to be at or after the prefix (file_len =
+       none yet); the line starts left to look at are in [lo, hi) */
+    size_t ans = file_len;
+    size_t hi = file_len;
+
+    while (hi > lo)
+    {
+        size_t s;
+
+        if (hi - lo >= 2)
+        {
+            size_t mid = lo + (hi - lo) / 2;
+
+            s = line_start_from(rd, ctx, file_len, mid);
+
+            if (s != SIZE_MAX && s >= hi)
+            {
+                hi = mid;           /* no line starts in [mid, hi)      */
+                continue;
+            }
+        }
+        else
+        {
+            /* one position left: the first line start at or after lo */
+            s = (lo >= file_len) ? file_len
+                                 : line_start_from(rd, ctx, file_len, lo);
+
+            if (s != SIZE_MAX && s >= hi)
+            {
+                break;
+            }
+        }
+
+        if (s == SIZE_MAX || read_line(rd, ctx, file_len, s, buf) == 0)
+        {
+            return SIZE_MAX;        /* torn */
+        }
+
+        if (memcmp(buf, prefix, plen) >= 0)
+        {
+            ans = s;                /* a line at or after the prefix    */
+
+            if (hi - lo < 2)
+            {
+                break;
+            }
+
+            hi = (s > lo) ? s : lo; /* look further left of it          */
+        }
+        else
+        {
+            lo = s + 1;
+        }
+    }
+
+    return ans;
+}

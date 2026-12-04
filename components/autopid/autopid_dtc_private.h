@@ -187,6 +187,19 @@ typedef int (*ap_dtc_db_read_at_t)(void *ctx, uint32_t off, char *buf,
 bool ap_dtc_db_find(ap_dtc_db_read_at_t read_at, void *ctx, size_t file_len,
                     const char *code, char *out, size_t out_cap);
 
+/** A search that is a code prefix (case-insensitive ^[PBCU][0-9A-F]{1,4}$)
+ *  looks at the codes only. @p out gets it upper-case, @p plen its length. */
+bool ap_dtc_db_code_prefix(const char *q, char out[6], size_t *plen);
+
+/** The byte offset of the first line whose code starts at or after
+ *  @p prefix (@p plen characters, upper-case), by bisecting like
+ *  ap_dtc_db_find; @p file_len when there is none; SIZE_MAX when the file
+ *  is torn or the header is wrong. The lines from there on that still
+ *  start with the prefix are the matches. */
+size_t ap_dtc_db_lower_bound(ap_dtc_db_read_at_t read_at, void *ctx,
+                             size_t file_len, const char *prefix,
+                             size_t plen);
+
 /** The canonical form in chunks of any size (1 byte included): the bytes
  *  of ap_dtc_db_serialize(), without the whole output in RAM. */
 typedef struct

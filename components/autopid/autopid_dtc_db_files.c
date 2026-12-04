@@ -55,7 +55,7 @@ static const char *TAG = "autopid";
 
 #define DIR_FLASH "/data/autopid/dtc_db"
 #define DIR_SD    "/sd/autopid/dtc_db"
-#define SEARCH_BUF 4096
+#define SEARCH_BUF 16384            /* PSRAM; a read of the card per call */
 
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;   /* internal: FreeRTOS object */
@@ -404,6 +404,10 @@ typedef struct
     int             total;
     int             emitted;
     bool            incomplete;     /* a read failed: some of it unseen */
+    bool            by_prefix;      /* a code prefix: the codes only    */
+    bool            stop;           /* ... past the matching run        */
+    char            prefix[6];
+    size_t          plen;
     cJSON          *arr;
     char           *buf;
 } search_t;
@@ -426,7 +430,23 @@ static void search_line(void *ctx, const char *line, size_t len)
     memcpy(desc, line + 6, dl);
     desc[dl] = '\0';
 
-    if (!ap_dtc_db_match(code, desc, dl, s->q))
+    if (s->by_prefix)
+    {
+        /* the codes are sorted: the matches are one run, and the first
+           line past it ends the file's search */
+        int c = s->stop ? 1 : memcmp(code, s->prefix, s->plen);
+
+        if (c > 0)
+        {
+            s->stop = true;
+        }
+
+        if (c != 0)
+        {
+            return;
+        }
+    }
+    else if (!ap_dtc_db_match(code, desc, dl, s->q))
     {
         return;
     }
@@ -458,7 +478,29 @@ static esp_err_t search_job(void *arg)
         return ESP_OK;
     }
 
-    while (true)
+    s->stop = false;
+
+    if (s->by_prefix)
+    {
+        /* bisect to the first code at or after the prefix, then read the
+           run of matches only (2026-12-03) */
+        size_t lb = ap_dtc_db_lower_bound(read_at, f, s->e->size,
+                                          s->prefix, s->plen);
+
+        if (lb == SIZE_MAX || fseek(f, (long)lb, SEEK_SET) != 0)
+        {
+            s->incomplete = true;
+            lb = s->e->size;
+        }
+
+        if (lb >= s->e->size)
+        {
+            (void)filesystem_fclose(f);
+            return ESP_OK;
+        }
+    }
+
+    while (!s->stop)
     {
         size_t got = fread(s->buf + keep, 1, SEARCH_BUF - keep, f);
 
@@ -499,6 +541,9 @@ esp_err_t ap_dtc_db_search_json(const char *q, const char *db_name,
     search_t s = { .q = q, .offset = offset, .limit = limit, .arr = arr,
                    .buf = buf };
     esp_err_t res = ESP_OK;
+
+    /* ^[PBCU][0-9A-F]{1,4}$ is a code prefix: bisect, read the run */
+    s.by_prefix = ap_dtc_db_code_prefix(q, s.prefix, &s.plen);
 
     if (set == NULL || buf == NULL || arr == NULL)
     {

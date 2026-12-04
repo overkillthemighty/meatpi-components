@@ -6186,17 +6186,30 @@ PAGES.dtc=async(view,sub)=>{
         e.target.value="";}}));
     const q=h("input",{placeholder:"search code prefix or description…"});
     const results=h("div",{});
-    let qt=null;
-    q.oninput=()=>{clearTimeout(qt);qt=setTimeout(async()=>{
-      if(!q.value){results.replaceChildren();return;}
-      let r=null,serr=null;
-      try{r=await api("/api/autopid/dtc/db/search?q="+encodeURIComponent(q.value)+"&limit=20");}catch(e){serr=e.status===503?"Storage busy, try again":e.message;}
-      results.replaceChildren(serr?h("div",{class:"empty"},serr):r&&r.items&&r.items.length?dataTable([
+    /* One search in flight at a time (2026-12-03): each fire is numbered,
+       an answer that is not the latest is dropped, and what was typed in
+       the meantime is sent alone when the running one is back. */
+    let qt=null,seq=0,want="",busy=false;
+    const show=(r,serr)=>results.replaceChildren(serr?h("div",{class:"empty"},serr):r&&r.items&&r.items.length?dataTable([
         {label:"Code",get:x=>h("a",{href:"#",class:"mono",onclick:e=>{e.preventDefault();addCode(x.code);}},x.code)},
         {label:"Description",key:"desc"},{label:"Database",get:x=>h("code",{},x.db)},
       ],r.items):h("div",{class:"empty"},"no matches"),
         r&&r.incomplete?h("p",{class:"help"},"Some files could not be read; results may be incomplete"):null,
-        r&&r.total>20?h("p",{class:"help"},r.total+" matches, narrow the search"):null);},300);};
+        r&&r.total>20?h("p",{class:"help"},r.total+" matches, narrow the search"):null);
+    const runSearch=async()=>{
+      busy=true;try{
+      while(true){
+        const id=seq,text=want;
+        if(!text){results.replaceChildren();break;}
+        results.replaceChildren(h("div",{class:"empty"},"searching…"));
+        let r=null,serr=null;
+        try{r=await api("/api/autopid/dtc/db/search?q="+encodeURIComponent(text)+"&limit=20");}catch(e){serr=e.status===503?"Storage busy, try again":e.message;}
+        if(id!==seq)continue;
+        show(r,serr);break;
+      }
+      }finally{busy=false;}
+    };
+    q.oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{seq++;want=q.value;if(!busy)runSearch();},300);};
     dbEl.replaceChildren(sectionTools("DTC databases",[upBtn],
       dbs.length?dataTable([
         {label:"Name",get:d=>h("code",{},d.name)},
