@@ -299,6 +299,17 @@ void can_manager_set_tx_gate(bool (*gate)(void))
     can_core_set_tx_gate(gate);
 }
 
+void can_manager_set_tx_hook(void (*hook)(uint32_t id, bool ext, bool rtr,
+                                          uint8_t dlc, const uint8_t *data))
+{
+    can_core_set_tx_hook(hook);
+}
+
+void can_manager_set_note_hook(void (*hook)(const char *text))
+{
+    can_core_set_note_hook(hook);
+}
+
 esp_err_t can_manager_send(uint32_t id, bool ext, bool rtr,
                            const uint8_t *data, uint8_t dlc)
 {

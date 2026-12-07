@@ -193,6 +193,9 @@ static elm327_err_t link_apply(can_core_handle_t *handle, uint32_t baud_kbps,
         link_tx_open(handle);
     }
 
+    can_core_note(listen_only ? "can node listen-only %lukbps"
+                              : "can node normal %lukbps (tx open)",
+                  (unsigned long)baud_kbps);
     return ELM327_OK;
 }
 

@@ -207,6 +207,17 @@ J2534, GVRET, RealDash, MQTT and every other binding are refused until the
 flash ends or is released. The OBD chip is a second node on the same bus;
 obd_gate's bus lock covers it (AutoPID, the bridged apps). NULL removes it; one gate.
 
+## Observer hooks for the transmit log (2026-12-07, private build)
+
+`can_manager_set_tx_hook()` is called from `can_core_transmit()` for every
+frame the driver accepted (the sender's task context; the driver's own
+retries in the TX-done ISR are not reported, the `tx_retries` counter covers
+them). `can_manager_set_note_hook()` gets a short text from `link_apply`
+(`can node normal 500kbps (tx open)`, `can node listen-only 500kbps`) and
+from `can_core_init` (`can init`). Both live in `can_core_hooks.c`, are
+unset by default (one pointer read), and must copy and return fast. The
+consumer is `components/tx_log`; no host test (ESP-only paths).
+
 ## Receive-error storms and the interrupt watchdog (`rx_storms`, 2026-10-03)
 
 A controller listening at a bitrate CLOSE to the bus's (83.3 against 95.2

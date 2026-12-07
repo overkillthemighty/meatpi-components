@@ -658,6 +658,11 @@ typedef struct
 esp_err_t obd_chip_get_stats(obd_chip_stats_t *out);
 size_t    obd_chip_get_subscribers(obd_chip_sub_stats_t *out, size_t max);
 
+/** 2026-12-07: observe every byte written to the chip (transmit log). Called
+ *  under the UART write lock, task context, after the bytes were queued; the
+ *  hook must copy and return fast. NULL removes it. */
+void obd_uart_set_tx_hook(void (*hook)(const uint8_t *data, size_t len));
+
 /** GET /api/obd_chip (own-routes pattern; HTTP compositions only). */
 esp_err_t obd_chip_register_http(void);
 

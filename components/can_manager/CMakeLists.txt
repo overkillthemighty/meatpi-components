@@ -6,6 +6,7 @@ idf_component_register(
          "can_manager_cli.c"
          "can_isotp.c"
          "can_core.c"
+         "can_core_hooks.c"
          "can_core_clients.c"
          "can_core_driver.c"
          "can_tx_slots.c"
