@@ -443,6 +443,25 @@ void can_core_set_rx_queue_monitor_all(can_core_handle_t *handle,
 void can_core_set_tx_gate(bool (*gate)(void));
 
 /**
+ * @brief 2026-12-07 (transmit log): called from can_core_transmit() for every
+ *        frame the driver accepted, in the sender's task context (never from
+ *        an ISR; the driver's own retries are not reported). Must copy and
+ *        return fast. NULL removes it.
+ */
+void can_core_set_tx_hook(void (*hook)(uint32_t id, bool ext, bool rtr,
+                                       uint8_t dlc, const uint8_t *data));
+
+/**
+ * @brief 2026-12-07 (transmit log): a short text each time the node starts
+ *        (init, listen-only <-> normal, bitrate change). Task context. NULL
+ *        removes it.
+ */
+void can_core_set_note_hook(void (*hook)(const char *text));
+
+/** Report a node event to the note hook; no-op when none is set. */
+void can_core_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/**
  * @brief Transmit a single CAN frame from any caller task.
  *
  * @param handle   CAN handle.

@@ -208,6 +208,14 @@ zero-copy only with numbers.
 | `obd_chip_bringup_wire(out, max)` | (2026-10-28) what the last bring-up received at each baud it tried and got no prompt from (bytes + the first of them in hex): the banner of the page and `obd_chip` on a chip that is down. `obd_chip_fw_status_t.chip` = the chip's VTVERS as last read, for the same page. |
 | `obd_chip_claim/release`, `obd_chip_txn_begin/end` | The claim model, in `obd_chip_claim.c` since 2026-10-28 (the 700-line rule; `obd_core_claim_state()` names the claim for the stats). |
 
+## Write hook for the transmit log (2026-12-07, private build)
+
+`obd_uart_set_tx_hook(hook)` (public, `obd_chip.h`) observes every byte
+written to the chip: `obd_uart_write()` calls it under the UART write lock
+with the bytes as queued. NULL (the default) costs one pointer read. The
+consumer is `components/tx_log`, which puts the pieces back into one line per
+command. No host test (the host suites stub `obd_uart_write`).
+
 ## Async bring-up (2026-07-26: Ali's boot-time ruling)
 
 `obd_chip_start()` no longer blocks boot: the wake → conditional reset →

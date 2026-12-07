@@ -242,6 +242,15 @@ int obd_uart_get_baud(void)
     return s_baud;
 }
 
+/* 2026-12-07 (private build): the transmit log's hook. Read under s_tx_lock
+ * only; NULL = off, no cost. */
+static void (*s_tx_hook)(const uint8_t *data, size_t len);
+
+void obd_uart_set_tx_hook(void (*hook)(const uint8_t *data, size_t len))
+{
+    s_tx_hook = hook;
+}
+
 esp_err_t obd_uart_write(const uint8_t *data, size_t len)
 {
     if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(2000)) != pdTRUE)
@@ -255,6 +264,11 @@ esp_err_t obd_uart_write(const uint8_t *data, size_t len)
     if (written > 0)
     {
         s_tx_bytes += (uint32_t)written;
+
+        if (s_tx_hook != NULL)
+        {
+            s_tx_hook(data, (size_t)written); /* the bytes as written */
+        }
     }
 
     if (err == ESP_OK)

@@ -285,6 +285,7 @@ elm327_err_t can_core_init(can_core_handle_t *handle,
 #ifdef ESP_PLATFORM
     can_drv_rx_reset();
     can_core_reset_stats(handle); /* stats count from this init */
+    can_core_note("can init");
 
     /* the node starts listen-only and without its TX pin, whatever the
      * settings ask for: can_core_link.c promotes it when it may talk */
@@ -479,6 +480,7 @@ elm327_err_t can_core_transmit(can_core_handle_t *handle,
     }
 
     handle->stats.tx_count++;
+    can_core_tx_note(frame);
 #else
     /* Host stub: pretend TX succeeded */
     (void)timeout_ms;

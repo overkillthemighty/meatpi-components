@@ -68,6 +68,9 @@ void can_link_tx_exit(can_core_handle_t *handle);
 /** Close the gate and wait until no transmit is inside the driver. */
 void can_link_tx_close(can_core_handle_t *handle);
 
+/** Report an accepted frame to the tx hook (can_core_hooks.c). */
+void can_core_tx_note(const can_core_frame_t *frame);
+
 #endif /* ESP_PLATFORM */
 
 #ifdef __cplusplus

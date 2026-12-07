@@ -122,6 +122,12 @@ bool can_manager_tx_room(void);
  *  admitting only its own runner. NULL removes it. */
 void can_manager_set_tx_gate(bool (*gate)(void));
 
+/** 2026-12-07 (transmit log): see can_core_set_tx_hook / can_core_set_note_hook.
+ *  Task context only; the hooks must copy and return fast. NULL removes. */
+void can_manager_set_tx_hook(void (*hook)(uint32_t id, bool ext, bool rtr,
+                                          uint8_t dlc, const uint8_t *data));
+void can_manager_set_note_hook(void (*hook)(const char *text));
+
 /**
  * @brief A tester states the bus bitrate (a J2534 CONNECT's baud, an slcan
  *        client's `S` command).
