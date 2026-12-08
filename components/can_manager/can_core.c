@@ -424,7 +424,6 @@ void can_core_quiesce(can_core_handle_t *handle)
         handle->tx_open = false; /* no wait: the restart path never blocks */
     }
 
-    can_core_note("can tx closed (quiesce)");
     can_drv_quiesce();
 #else
     (void)handle;

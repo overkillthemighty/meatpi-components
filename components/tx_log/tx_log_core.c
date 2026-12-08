@@ -469,12 +469,17 @@ uint32_t txl_choose_id(uint32_t counter, uint32_t max_id)
 {
     uint32_t id = max_id + 1u;
 
+    if (counter >= TXL_ID_LIMIT)
+    {
+        counter = 0; /* out of range: as if missing */
+    }
+
     if (counter > id)
     {
         id = counter;
     }
 
-    return (id == 0) ? 1u : id;
+    return (id == 0 || id >= TXL_ID_LIMIT) ? 1u : id;
 }
 
 int txl_prune_select(uint32_t *keys, int n, int keep, uint32_t cur_id)

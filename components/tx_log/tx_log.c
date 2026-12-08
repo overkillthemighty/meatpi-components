@@ -89,7 +89,13 @@ static void put_line(uint32_t up, const char *task, const char *kind,
     {
         s_lines++;
 
-        if (txl_ring_pending(&s_ring, s_ring.watch) >= TXL_HIWATER)
+        /* only on CROSSING the mark, and only when the writer can act on
+         * it (card in, not suspended, not backing off): a stuck cursor
+         * would otherwise wake it on every line */
+        uint64_t pending = txl_ring_pending(&s_ring, s_ring.watch);
+
+        if (pending >= TXL_HIWATER && pending - n < TXL_HIWATER &&
+            txl_file_armed())
         {
             txl_file_kick(); /* a busy bus must not outrun the card */
         }

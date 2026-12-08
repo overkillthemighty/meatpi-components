@@ -79,7 +79,8 @@ static const char *TAG = "tx_log";
 static TaskHandle_t s_task;
 static SemaphoreHandle_t s_sd;       /* held by the writer around the card */
 static StaticSemaphore_t s_sd_buf;   /* internal: FreeRTOS object */
-static volatile bool s_suspended;    /* under s_sd */
+static uint32_t s_suspended;         /* atomic; set under s_sd, or by force */
+static uint32_t s_armed;             /* atomic: the writer can act on a kick */
 static uint32_t s_req_seq;           /* atomic: flushes asked for */
 static uint32_t s_done_seq;          /* atomic: flushes the writer finished */
 static uint8_t *s_drain;      /* TXL_CHUNK, internal DMA-capable heap */
@@ -172,9 +173,9 @@ static void acquire_id(void)
     {
         unsigned v = 0;
 
-        if (fscanf(f, "%u", &v) == 1)
+        if (fscanf(f, "%u", &v) == 1 && v < TXL_ID_LIMIT)
         {
-            counter = v;
+            counter = v; /* out of range = as if missing */
         }
 
         fclose(f);
@@ -265,6 +266,11 @@ static bool flush_ring(void)
 
     for (;;)
     {
+        if (__atomic_load_n(&s_suspended, __ATOMIC_ACQUIRE))
+        {
+            break; /* the sleep path wants the card: stop between chunks */
+        }
+
         uint32_t lost = txl_priv_take_lost();
 
         s_lost_pending += lost;
@@ -347,7 +353,7 @@ static bool write_pass(void)
 
     xSemaphoreTake(s_sd, portMAX_DELAY);
 
-    if (s_suspended)
+    if (__atomic_load_n(&s_suspended, __ATOMIC_ACQUIRE))
     {
         /* the sleep path owns the card now */
     }
@@ -393,9 +399,16 @@ static void writer_task(void *arg)
         txl_priv_housekeeping(req);
 
         TickType_t now = xTaskGetTickCount();
+        bool backing = backoff && (now - failed_at) <
+                                      pdMS_TO_TICKS(TXL_BACKOFF_MS);
+
+        __atomic_store_n(&s_armed,
+                         (!backing && external_storage_is_mounted() &&
+                          !__atomic_load_n(&s_suspended, __ATOMIC_RELAXED))
+                             ? 1u : 0u, __ATOMIC_RELAXED);
         bool due = req || due_now(txl_priv_pending(s_cursor), now, last);
 
-        if (backoff && !req && (now - failed_at) < pdMS_TO_TICKS(TXL_BACKOFF_MS))
+        if (backing && !req)
         {
             due = false; /* a card that failed: not every second */
         }
@@ -434,6 +447,11 @@ esp_err_t txl_file_start(void)
             pdPASS) ? ESP_OK : ESP_FAIL;
 }
 
+bool txl_file_armed(void)
+{
+    return __atomic_load_n(&s_armed, __ATOMIC_RELAXED) != 0;
+}
+
 void txl_file_kick(void)
 {
     if (s_task != NULL)
@@ -469,15 +487,19 @@ esp_err_t txl_file_flush(uint32_t timeout_ms)
 
 esp_err_t txl_file_suspend(uint32_t timeout_ms)
 {
-    esp_err_t err = txl_file_flush(timeout_ms);
+    /* one budget: two thirds for the flush, the rest for the writer's lock */
+    uint32_t flush_ms = timeout_ms / 3u * 2u;
+    esp_err_t err = txl_file_flush(flush_ms);
+
+    /* set first, taken or not: a pass still running stops between chunks */
+    __atomic_store_n(&s_suspended, 1u, __ATOMIC_RELEASE);
 
     if (s_sd == NULL ||
-        xSemaphoreTake(s_sd, pdMS_TO_TICKS(timeout_ms)) != pdTRUE)
+        xSemaphoreTake(s_sd, pdMS_TO_TICKS(timeout_ms - flush_ms)) != pdTRUE)
     {
         return ESP_ERR_TIMEOUT; /* the writer is still inside a write */
     }
 
-    s_suspended = true;
     xSemaphoreGive(s_sd);
     return err;
 }
@@ -486,7 +508,7 @@ void txl_file_resume(void)
 {
     if (s_sd != NULL && xSemaphoreTake(s_sd, portMAX_DELAY) == pdTRUE)
     {
-        s_suspended = false;
+        __atomic_store_n(&s_suspended, 0u, __ATOMIC_RELEASE);
         xSemaphoreGive(s_sd);
     }
 }

@@ -146,6 +146,9 @@ size_t txl_file_name(char *out, size_t cap, uint32_t boot, uint32_t part);
  *  is not one of ours. */
 bool txl_file_key(const char *name, uint32_t *key);
 
+/** Ids stay below this so id * 100 + part fits a uint32 key. */
+#define TXL_ID_LIMIT 42949672u
+
 /** The id of this boot's files. @p counter is what the card's next_id file
  *  said (0 = missing), @p max_id the highest id among the files found (0 =
  *  none): the larger of the counter and max_id + 1, never 0. */
