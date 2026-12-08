@@ -213,7 +213,7 @@ obd_gate's bus lock covers it (AutoPID, the bridged apps). NULL removes it; one 
 frame the driver accepted (the sender's task context; the driver's own
 retries in the TX-done ISR are not reported, the `tx_retries` counter covers
 them). `can_manager_set_note_hook()` gets a short text from `link_apply`
-(`can node normal 500kbps (tx open)`, `can node listen-only 500kbps`) and
+(`can node normal 500kbps (tx opening)`, `can node listen-only 500kbps`) and
 from `can_core_init` (`can init`). Both live in `can_core_hooks.c`, are
 unset by default (one pointer read), and must copy and return fast. The
 consumer is `components/tx_log`; no host test (ESP-only paths).

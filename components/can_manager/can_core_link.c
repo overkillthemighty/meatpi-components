@@ -185,17 +185,23 @@ static elm327_err_t link_apply(can_core_handle_t *handle, uint32_t baud_kbps,
         ESP_LOGE(TAG, "node restart failed (%lu kbit/s, %s)",
                  (unsigned long)baud_kbps,
                  listen_only ? "listen-only" : "normal");
+        can_core_note("can node restart FAILED %lukbps %s, tx closed",
+                      (unsigned long)baud_kbps,
+                      listen_only ? "listen-only" : "normal");
         return err;
     }
+
+    /* the line comes BEFORE the gate opens: a frame sent the moment it opens
+     * must not appear in the log ahead of the line that says TX is open */
+    can_core_note(listen_only ? "can node listen-only %lukbps"
+                              : "can node normal %lukbps (tx opening)",
+                  (unsigned long)baud_kbps);
 
     if (!listen_only)
     {
         link_tx_open(handle);
     }
 
-    can_core_note(listen_only ? "can node listen-only %lukbps"
-                              : "can node normal %lukbps (tx open)",
-                  (unsigned long)baud_kbps);
     return ELM327_OK;
 }
 
