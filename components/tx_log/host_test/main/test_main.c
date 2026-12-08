@@ -547,6 +547,15 @@ static void test_choose_id_missing_counter_and_files(void)
     TEST_ASSERT_EQUAL_UINT32(1, txl_choose_id(0, 0xFFFFFFFFu)); /* wrap */
 }
 
+static void test_choose_id_clamps_the_counter_to_the_key_range(void)
+{
+    /* id * 100 + 99 must fit a uint32: the last good id is 42949671 */
+    TEST_ASSERT_EQUAL_UINT32(42949671u, txl_choose_id(42949671u, 5));
+    TEST_ASSERT_EQUAL_UINT32(6, txl_choose_id(42949672u, 5)); /* as missing */
+    TEST_ASSERT_EQUAL_UINT32(6, txl_choose_id(0xFFFFFFFFu, 5));
+    TEST_ASSERT_EQUAL_UINT32(1, txl_choose_id(0, 42949671u)); /* none left */
+    TEST_ASSERT_TRUE(42949671ull * 100 + 99 <= 0xFFFFFFFFull);}
+
 static void test_prune_under_the_cap_deletes_nothing(void)
 {
     uint32_t keys[] = { 3, 1, 2 };
@@ -676,6 +685,7 @@ void app_main(void)
     RUN_TEST(test_prune_never_picks_the_current_boot);
     RUN_TEST(test_prune_spares_every_part_of_the_current_boot);
     RUN_TEST(test_choose_id_missing_counter_and_files);
+    RUN_TEST(test_choose_id_clamps_the_counter_to_the_key_range);
     RUN_TEST(test_ring_counts_lines_lost_before_the_writer_had_them);
     RUN_TEST(test_ring_lines_the_writer_took_are_not_lost);
     RUN_TEST(test_monitor_stop_space_is_its_own_line);

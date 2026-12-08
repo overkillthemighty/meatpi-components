@@ -121,7 +121,7 @@ the glue task in `main/` adds a 4 KB stack.
 
 ## Tests
 
-Host (`host_test/`, 45 tests): chip bytes into lines (command, rest and a
+Host (`host_test/`, 46 tests): chip bytes into lines (command, rest and a
 lone CR in separate writes; CRLF; several commands in one write; empty lines;
 first-byte time and task; another task ends a pending line; flush; a line cut
 at 96 characters and exactly 96; a cut never splits an escape; the line after
@@ -133,7 +133,7 @@ ring (read, wrap with whole lines, drop-oldest count, a cursor behind the
 start, small reads, a cap below one line, refused lines, pending and a cursor
 past the end), and the file rules (name, our names only, pruning order and
 bounds, the rotation decision), the id choice (new card, no counter, counter
-ahead, stale counter, wrap), the prune selection (the current boot is never
-a victim even when its id is the lowest, nor any of its parts), lines lost
+ahead, stale counter, wrap, a counter out of the key range), the prune
+selection (the current boot is never a victim even when its id is the lowest, nor any of its parts), lines lost
 before the writer had them (counted, cleared, not counted once on the card),
 the lone-space monitor stop, and decimal formatting.

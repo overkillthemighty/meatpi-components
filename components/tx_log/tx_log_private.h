@@ -59,6 +59,7 @@ void txl_priv_file_stats(uint32_t *written, uint32_t *errors, uint32_t *part,
 /** The SD writer (tx_log_file.c). */
 esp_err_t txl_file_start(void);
 void txl_file_kick(void); /* pending reached the high-water mark */
+bool txl_file_armed(void); /* a kick would be heard: card in, not suspended */
 esp_err_t txl_file_flush(uint32_t timeout_ms);
 esp_err_t txl_file_suspend(uint32_t timeout_ms);
 void txl_file_resume(void);
