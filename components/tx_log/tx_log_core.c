@@ -128,6 +128,17 @@ void txl_asm_feed(txl_asm_t *a, uint32_t now_ms, const char *task,
         txl_asm_flush(a, cb, ctx); /* another writer: the old line ends */
     }
 
+    if (len == 1 && data[0] == ' ' && a->len == 0)
+    {
+        /* the monitor stop is one SPACE and no CR: no line would ever end */
+        if (cb != NULL)
+        {
+            cb(ctx, now_ms, who, TXL_MONITOR_STOP);
+        }
+
+        return;
+    }
+
     for (size_t i = 0; i < len; i++)
     {
         if (data[i] == '\r' || data[i] == '\n')
@@ -146,23 +157,69 @@ void txl_asm_feed(txl_asm_t *a, uint32_t now_ms, const char *task,
     }
 }
 
-/* ---- formatting --------------------------------------------------------------- */
+/* ---- formatting (no printf: it runs on every sender's stack) ------------------ */
 
-/** What an snprintf that returned @p w added to a buffer with @p room left. */
-static size_t adv(int w, size_t room)
+size_t txl_fmt_u64(char *out, uint64_t v)
 {
-    return (w > 0 && (size_t)w < room) ? (size_t)w : room - 1;
+    char tmp[21];
+    size_t t = 0;
+    size_t n = 0;
+
+    do
+    {
+        tmp[t++] = (char)('0' + (int)(v % 10u));
+        v /= 10u;
+    } while (v > 0);
+
+    while (t > 0)
+    {
+        out[n++] = tmp[--t];
+    }
+
+    out[n] = '\0';
+    return n;
+}
+
+/** Append @p s while it fits in @p limit characters. */
+static void put_str(char *out, size_t *n, size_t limit, const char *s)
+{
+    while (*s != '\0' && *n < limit)
+    {
+        out[(*n)++] = *s++;
+    }
+}
+
+/** Append @p digits hex digits of @p v, or nothing when they do not fit. */
+static bool put_hex(char *out, size_t *n, size_t limit, uint32_t v,
+                    int digits)
+{
+    static const char HEX[] = "0123456789ABCDEF";
+
+    if (*n + (size_t)digits > limit)
+    {
+        return false;
+    }
+
+    for (int i = digits - 1; i >= 0; i--)
+    {
+        out[(*n)++] = HEX[(v >> (4 * i)) & 0x0Fu];
+    }
+
+    return true;
 }
 
 size_t txl_fmt_can(char *out, size_t cap, uint32_t id, bool ext, bool rtr,
                    uint8_t dlc, const uint8_t *data)
 {
-    size_t n;
+    size_t n = 0;
+    size_t limit;
 
     if (cap == 0)
     {
         return 0;
     }
+
+    limit = cap - 1;
 
     if (dlc > 8)
     {
@@ -171,29 +228,34 @@ size_t txl_fmt_can(char *out, size_t cap, uint32_t id, bool ext, bool rtr,
 
     if (ext)
     {
-        n = adv(snprintf(out, cap, "%08lXx",
-                         (unsigned long)(id & 0x1FFFFFFFu)), cap);
+        if (put_hex(out, &n, limit, id & 0x1FFFFFFFu, 8))
+        {
+            put_str(out, &n, limit, "x");
+        }
     }
     else
     {
-        n = adv(snprintf(out, cap, "%03lX", (unsigned long)(id & 0x7FFu)),
-                cap);
+        put_hex(out, &n, limit, id & 0x7FFu, 3);
     }
 
-    if (rtr && n + 1 < cap)
+    if (rtr)
     {
-        out[n++] = 'r';
-        out[n] = '\0';
+        put_str(out, &n, limit, "r");
     }
 
-    n += adv(snprintf(out + n, cap - n, " %u", (unsigned)dlc), cap - n);
-
-    for (uint8_t i = 0; !rtr && i < dlc; i++)
+    if (n + 2 <= limit)
     {
-        n += adv(snprintf(out + n, cap - n, " %02X",
-                          data != NULL ? (unsigned)data[i] : 0u), cap - n);
+        out[n++] = ' ';
+        out[n++] = (char)('0' + dlc);
     }
 
+    for (uint8_t i = 0; !rtr && i < dlc && n + 3 <= limit; i++)
+    {
+        out[n++] = ' ';
+        put_hex(out, &n, limit, data != NULL ? data[i] : 0u, 2);
+    }
+
+    out[n] = '\0';
     return n;
 }
 
@@ -202,36 +264,34 @@ size_t txl_fmt_line(char *out, size_t cap, uint32_t uptime_ms,
                     const char *payload)
 {
     char who[TXL_TASK_MAX + 1];
-    char head[80];
-    size_t n;
+    char num[21];
+    size_t n = 0;
+    size_t limit;
 
     if (cap < 2)
     {
         return 0;
     }
 
+    limit = cap - 2; /* room for the newline and the NUL */
     copy_task(who, task);
+    txl_fmt_u64(num, uptime_ms);
+    put_str(out, &n, limit, num);
+    put_str(out, &n, limit, ",");
 
     if (epoch_ms >= 0)
     {
-        n = adv(snprintf(head, sizeof(head), "%lu,%lld,%s,%s,",
-                         (unsigned long)uptime_ms, (long long)epoch_ms, who,
-                         kind), sizeof(head));
-    }
-    else
-    {
-        n = adv(snprintf(head, sizeof(head), "%lu,,%s,%s,",
-                         (unsigned long)uptime_ms, who, kind), sizeof(head));
+        txl_fmt_u64(num, (uint64_t)epoch_ms);
+        put_str(out, &n, limit, num);
     }
 
-    if (n > cap - 2)
-    {
-        n = cap - 2;
-    }
+    put_str(out, &n, limit, ",");
+    put_str(out, &n, limit, who);
+    put_str(out, &n, limit, ",");
+    put_str(out, &n, limit, kind);
+    put_str(out, &n, limit, ",");
 
-    memcpy(out, head, n);
-
-    for (const char *p = payload; p != NULL && *p != '\0' && n < cap - 2; p++)
+    for (const char *p = payload; p != NULL && *p != '\0' && n < limit; p++)
     {
         unsigned char c = (unsigned char)*p;
 
@@ -292,6 +352,11 @@ static void ring_drop_oldest(txl_ring_t *r)
 {
     uint64_t p = r->start;
 
+    if (r->start >= r->watch)
+    {
+        r->lost_lines++; /* the writer never had this one */
+    }
+
     while (p < r->end && r->buf[p % r->size] != '\n')
     {
         p++;
@@ -299,6 +364,14 @@ static void ring_drop_oldest(txl_ring_t *r)
 
     r->start = (p < r->end) ? p + 1 : r->end;
     r->dropped_lines++;
+}
+
+uint32_t txl_ring_take_lost(txl_ring_t *r)
+{
+    uint32_t n = r->lost_lines;
+
+    r->lost_lines = 0;
+    return n;
 }
 
 bool txl_ring_push(txl_ring_t *r, const char *line, size_t len)
@@ -392,8 +465,23 @@ bool txl_file_key(const char *name, uint32_t *key)
     return true;
 }
 
-int txl_prune_victims(uint32_t *keys, int n, int keep)
+uint32_t txl_choose_id(uint32_t counter, uint32_t max_id)
 {
+    uint32_t id = max_id + 1u;
+
+    if (counter > id)
+    {
+        id = counter;
+    }
+
+    return (id == 0) ? 1u : id;
+}
+
+int txl_prune_select(uint32_t *keys, int n, int keep, uint32_t cur_id)
+{
+    int w = 0;
+    int remaining = n;
+
     for (int i = 1; i < n; i++)
     {
         uint32_t k = keys[i];
@@ -408,7 +496,18 @@ int txl_prune_victims(uint32_t *keys, int n, int keep)
         keys[j + 1] = k;
     }
 
-    return (n > keep) ? n - keep : 0;
+    for (int i = 0; i < n && remaining > keep; i++)
+    {
+        if (cur_id != 0 && keys[i] / 100u == cur_id)
+        {
+            continue; /* the boot being written is never a victim */
+        }
+
+        keys[w++] = keys[i]; /* w <= i: in place */
+        remaining--;
+    }
+
+    return w;
 }
 
 bool txl_rotate_needed(uint32_t size, uint32_t add, uint32_t cap)

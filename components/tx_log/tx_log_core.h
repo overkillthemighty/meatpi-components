@@ -71,6 +71,10 @@ bool txl_asm_pending(const txl_asm_t *a);
 void txl_asm_feed(txl_asm_t *a, uint32_t now_ms, const char *task,
                   const uint8_t *data, size_t len, txl_line_cb_t cb, void *ctx);
 
+/** The line a lone space (the chip's monitor stop: SPACE, never CR) is
+ *  reported as when nothing is pending. */
+#define TXL_MONITOR_STOP "<space: monitor stop>"
+
 /** Report the pending line (if any) as it stands. */
 void txl_asm_flush(txl_asm_t *a, txl_line_cb_t cb, void *ctx);
 
@@ -81,6 +85,10 @@ void txl_asm_flush(txl_asm_t *a, txl_line_cb_t cb, void *ctx);
  *  on the id and no data (7E4r 2). A dlc above 8 is shown as 8. */
 size_t txl_fmt_can(char *out, size_t cap, uint32_t id, bool ext, bool rtr,
                    uint8_t dlc, const uint8_t *data);
+
+/** Decimal text of @p v into @p out (NUL-terminated, 21 bytes at most);
+ *  returns the length. No printf: the hooks run on every sender's stack. */
+size_t txl_fmt_u64(char *out, uint64_t v);
 
 /** One whole line with '\n'. epoch_ms < 0 = clock not valid (empty field).
  *  The task is cut to TXL_TASK_MAX with ',' and control chars turned to '_';
@@ -106,7 +114,13 @@ typedef struct
     uint64_t end;    /* absolute offset one past the newest byte          */
     uint64_t start;  /* absolute offset of the oldest whole line          */
     uint32_t dropped_lines; /* lines pushed out by newer ones             */
+    uint64_t watch;  /* the writer's cursor: lines before it are on the card */
+    uint32_t lost_lines;    /* dropped while still unread by the writer   */
 } txl_ring_t;
+
+/** Lines pushed out before the writer (r->watch) had them, since the last
+ *  call; the counter is cleared. */
+uint32_t txl_ring_take_lost(txl_ring_t *r);
 
 void txl_ring_init(txl_ring_t *r, char *buf, uint32_t size);
 
@@ -132,9 +146,16 @@ size_t txl_file_name(char *out, size_t cap, uint32_t boot, uint32_t part);
  *  is not one of ours. */
 bool txl_file_key(const char *name, uint32_t *key);
 
-/** Sort @p keys ascending and return how many of the oldest to delete so at
- *  most @p keep remain. */
-int txl_prune_victims(uint32_t *keys, int n, int keep);
+/** The id of this boot's files. @p counter is what the card's next_id file
+ *  said (0 = missing), @p max_id the highest id among the files found (0 =
+ *  none): the larger of the counter and max_id + 1, never 0. */
+uint32_t txl_choose_id(uint32_t counter, uint32_t max_id);
+
+/** Which files to delete so at most @p keep remain: the oldest first (by
+ *  key), NEVER one whose id (key / 100) is @p cur_id (0 = none is spared).
+ *  @p keys is sorted in place; the victims are written to its front.
+ *  Returns how many. */
+int txl_prune_select(uint32_t *keys, int n, int keep, uint32_t cur_id);
 
 /** True when appending @p add bytes to a file of @p size would pass @p cap
  *  (and the file already holds something: an empty file always takes it). */

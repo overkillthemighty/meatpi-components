@@ -30,11 +30,23 @@
 
 #include "esp_err.h"
 
-#define TXL_RING_BYTES  (64 * 1024) /* PSRAM: ~600 lines of 100 bytes per KB */
+#define TXL_RING_BYTES  (64 * 1024) /* PSRAM: some 600 lines of 100 bytes */
+
+#define TXL_HIWATER     8192u /* pending bytes that wake the writer */
 
 /** The writer's read: every line, wiped or not. */
 size_t txl_priv_read(uint64_t *cursor, char *out, size_t cap);
 uint64_t txl_priv_pending(uint64_t cursor);
+
+/** The writer has the ring up to @p cursor on the card. */
+void txl_priv_set_watch(uint64_t cursor);
+
+/** Lines pushed out of the ring before the writer had them, since the last
+ *  call. */
+uint32_t txl_priv_take_lost(void);
+
+/** A whole `note` line (with newline) for @p text, stamped now. */
+size_t txl_priv_note_line(char *out, size_t cap, const char *text);
 
 /** Report a chip line still waiting for its CR when it is older than 1 s (or
  *  always, with @p force). */
@@ -42,8 +54,11 @@ void txl_priv_housekeeping(bool force);
 
 /** The writer's counters, surfaced by tx_log_get_stats(). */
 void txl_priv_file_stats(uint32_t *written, uint32_t *errors, uint32_t *part,
-                         uint32_t *pending);
+                         uint32_t *pending, uint32_t *lost);
 
-/** Start / use the SD writer (tx_log_file.c). */
-esp_err_t txl_file_start(uint32_t boot_id);
+/** The SD writer (tx_log_file.c). */
+esp_err_t txl_file_start(void);
+void txl_file_kick(void); /* pending reached the high-water mark */
 esp_err_t txl_file_flush(uint32_t timeout_ms);
+esp_err_t txl_file_suspend(uint32_t timeout_ms);
+void txl_file_resume(void);

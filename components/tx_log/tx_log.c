@@ -23,8 +23,9 @@
 /**
  * @file tx_log.c
  * @brief The transmit log's ring (PSRAM) and the entry points the hooks
- *        call: format one line, copy it in under a short mutex wait.
- *        2026-12-07, private build.
+ *        call: format one line into a static buffer, copy it in, both under
+ *        a short mutex wait (so no sender carries a line buffer on its own
+ *        stack). 2026-12-07, private build.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -42,17 +43,21 @@
 #include "tx_log_private.h"
 
 #define TXL_LOCK_MS 20 /* a hook never waits longer: the line is dropped */
+#define TXL_NOTE_MAX 208
 
 static char s_ring_buf[TXL_RING_BYTES] EXT_RAM_BSS_ATTR; /* PSRAM */
 static txl_ring_t s_ring;
 static txl_asm_t s_asm;     /* the chip line being put together (small) */
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
+/* formatting scratch, used only with s_lock held */
+static char s_line[TXL_LINE_MAX];
+static char s_scratch[TXL_NOTE_MAX];
 static volatile bool s_ready;
 static volatile bool s_clock_valid;
 static uint64_t s_view_floor; /* tx_log_clear(): reads start here */
 static uint32_t s_lines;
-static uint32_t s_lock_drops;
+static uint32_t s_lock_drops; /* atomic */
 
 static uint32_t uptime_ms(void)
 {
@@ -77,13 +82,17 @@ static int64_t epoch_for(uint32_t up)
 static void put_line(uint32_t up, const char *task, const char *kind,
                      const char *payload)
 {
-    char line[TXL_LINE_MAX];
-    size_t n = txl_fmt_line(line, sizeof(line), up, epoch_for(up), task, kind,
-                            payload);
+    size_t n = txl_fmt_line(s_line, sizeof(s_line), up, epoch_for(up), task,
+                            kind, payload);
 
-    if (n > 0 && txl_ring_push(&s_ring, line, n))
+    if (n > 0 && txl_ring_push(&s_ring, s_line, n))
     {
         s_lines++;
+
+        if (txl_ring_pending(&s_ring, s_ring.watch) >= TXL_HIWATER)
+        {
+            txl_file_kick(); /* a busy bus must not outrun the card */
+        }
     }
 }
 
@@ -94,7 +103,8 @@ static void chip_line_cb(void *ctx, uint32_t up, const char *task,
     put_line(up, task, "chip", payload);
 }
 
-static bool lock_take(void)
+/** Take the ring lock; @p count: a miss is a lost line. */
+static bool lock_take(bool count)
 {
     if (!s_ready)
     {
@@ -103,14 +113,18 @@ static bool lock_take(void)
 
     if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(TXL_LOCK_MS)) != pdTRUE)
     {
-        s_lock_drops++;
+        if (count)
+        {
+            __atomic_fetch_add(&s_lock_drops, 1u, __ATOMIC_RELAXED);
+        }
+
         return false;
     }
 
     return true;
 }
 
-esp_err_t tx_log_init(uint32_t boot_id)
+esp_err_t tx_log_init(void)
 {
     if (s_ready)
     {
@@ -121,58 +135,70 @@ esp_err_t tx_log_init(uint32_t boot_id)
     txl_ring_init(&s_ring, s_ring_buf, sizeof(s_ring_buf));
     txl_asm_init(&s_asm);
     s_ready = true;
-    return txl_file_start(boot_id);
+    return txl_file_start();
 }
 
 void tx_log_chip_bytes(const uint8_t *data, size_t len)
 {
-    if (data == NULL || len == 0 || !lock_take())
+    const char *task;
+
+    if (data == NULL || len == 0)
     {
         return;
     }
 
-    txl_asm_feed(&s_asm, uptime_ms(), pcTaskGetName(NULL), data, len,
-                 chip_line_cb, NULL);
+    task = pcTaskGetName(NULL);
+
+    if (!lock_take(true))
+    {
+        return;
+    }
+
+    txl_asm_feed(&s_asm, uptime_ms(), task, data, len, chip_line_cb, NULL);
     xSemaphoreGive(s_lock);
 }
 
 void tx_log_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc,
                       const uint8_t *data)
 {
-    char payload[48];
+    const char *task = pcTaskGetName(NULL);
 
-    if (!s_ready)
+    if (!lock_take(true))
     {
         return;
     }
 
-    txl_fmt_can(payload, sizeof(payload), id, ext, rtr, dlc, data);
-
-    if (lock_take())
-    {
-        put_line(uptime_ms(), pcTaskGetName(NULL), "can", payload);
-        xSemaphoreGive(s_lock);
-    }
+    txl_fmt_can(s_scratch, 48, id, ext, rtr, dlc, data);
+    put_line(uptime_ms(), task, "can", s_scratch);
+    xSemaphoreGive(s_lock);
 }
 
 void tx_log_note_text(const char *text)
 {
-    if (text != NULL && lock_take())
+    const char *task = pcTaskGetName(NULL);
+
+    if (text != NULL && lock_take(true))
     {
-        put_line(uptime_ms(), pcTaskGetName(NULL), "note", text);
+        put_line(uptime_ms(), task, "note", text);
         xSemaphoreGive(s_lock);
     }
 }
 
 void tx_log_note(const char *fmt, ...)
 {
-    char text[200];
+    const char *task = pcTaskGetName(NULL);
     va_list ap;
 
+    if (!lock_take(true))
+    {
+        return;
+    }
+
     va_start(ap, fmt);
-    vsnprintf(text, sizeof(text), fmt, ap);
+    vsnprintf(s_scratch, sizeof(s_scratch), fmt, ap);
     va_end(ap);
-    tx_log_note_text(text);
+    put_line(uptime_ms(), task, "note", s_scratch);
+    xSemaphoreGive(s_lock);
 }
 
 void tx_log_set_clock_valid(bool valid)
@@ -180,11 +206,19 @@ void tx_log_set_clock_valid(bool valid)
     s_clock_valid = valid;
 }
 
+size_t txl_priv_note_line(char *out, size_t cap, const char *text)
+{
+    uint32_t up = uptime_ms();
+
+    return txl_fmt_line(out, cap, up, epoch_for(up), pcTaskGetName(NULL),
+                        "note", text);
+}
+
 void txl_priv_housekeeping(bool force)
 {
-    if (!lock_take())
+    if (!lock_take(false))
     {
-        return;
+        return; /* the next lap: not a lost line */
     }
 
     if (txl_asm_pending(&s_asm) &&
@@ -216,6 +250,28 @@ uint64_t txl_priv_pending(uint64_t cursor)
     if (s_ready && xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000)) == pdTRUE)
     {
         n = txl_ring_pending(&s_ring, cursor);
+        xSemaphoreGive(s_lock);
+    }
+
+    return n;
+}
+
+void txl_priv_set_watch(uint64_t cursor)
+{
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        s_ring.watch = cursor;
+        xSemaphoreGive(s_lock);
+    }
+}
+
+uint32_t txl_priv_take_lost(void)
+{
+    uint32_t n = 0;
+
+    if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(1000)) == pdTRUE)
+    {
+        n = txl_ring_take_lost(&s_ring);
         xSemaphoreGive(s_lock);
     }
 
@@ -259,12 +315,26 @@ esp_err_t tx_log_flush(uint32_t timeout_ms)
     return s_ready ? txl_file_flush(timeout_ms) : ESP_ERR_INVALID_STATE;
 }
 
+esp_err_t tx_log_suspend_files(uint32_t timeout_ms)
+{
+    return s_ready ? txl_file_suspend(timeout_ms) : ESP_ERR_INVALID_STATE;
+}
+
+void tx_log_resume_files(void)
+{
+    if (s_ready)
+    {
+        txl_file_resume();
+    }
+}
+
 void tx_log_get_stats(tx_log_stats_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->lines = s_lines;
     out->dropped_lines = s_ring.dropped_lines;
-    out->lock_drops = s_lock_drops;
+    out->lock_drops = __atomic_load_n(&s_lock_drops, __ATOMIC_RELAXED);
     txl_priv_file_stats(&out->bytes_written, &out->write_errors,
-                        &out->file_part, &out->ring_pending);
+                        &out->file_part, &out->ring_pending,
+                        &out->lost_lines);
 }

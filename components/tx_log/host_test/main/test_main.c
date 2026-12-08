@@ -512,21 +512,116 @@ static void test_prune_victims_are_the_oldest_boots_then_parts(void)
 {
     uint32_t keys[] = { 5001, 4300, 5000, 4301, 5002 };
 
-    TEST_ASSERT_EQUAL_INT(3, txl_prune_victims(keys, 5, 2));
+    TEST_ASSERT_EQUAL_INT(3, txl_prune_select(keys, 5, 2, 0));
     TEST_ASSERT_EQUAL_UINT32(4300, keys[0]);
     TEST_ASSERT_EQUAL_UINT32(4301, keys[1]);
     TEST_ASSERT_EQUAL_UINT32(5000, keys[2]);
-    TEST_ASSERT_EQUAL_UINT32(5002, keys[4]);
+}
+
+static void test_prune_never_picks_the_current_boot(void)
+{
+    /* the current id (3) is the LOWEST: it is spared, the next oldest go */
+    uint32_t keys[] = { 500, 301, 300, 400, 600 };
+
+    TEST_ASSERT_EQUAL_INT(2, txl_prune_select(keys, 5, 3, 3));
+    TEST_ASSERT_EQUAL_UINT32(400, keys[0]);
+    TEST_ASSERT_EQUAL_UINT32(500, keys[1]);
+}
+
+static void test_prune_spares_every_part_of_the_current_boot(void)
+{
+    uint32_t keys[] = { 701, 700, 100, 702 };
+
+    /* keep 1 but the 3 files of id 7 are protected: only id 1 goes */
+    TEST_ASSERT_EQUAL_INT(1, txl_prune_select(keys, 4, 1, 7));
+    TEST_ASSERT_EQUAL_UINT32(100, keys[0]);
+}
+
+static void test_choose_id_missing_counter_and_files(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(1, txl_choose_id(0, 0));      /* a new card */
+    TEST_ASSERT_EQUAL_UINT32(8, txl_choose_id(0, 7));      /* no counter */
+    TEST_ASSERT_EQUAL_UINT32(12, txl_choose_id(12, 7));    /* the counter */
+    TEST_ASSERT_EQUAL_UINT32(8, txl_choose_id(3, 7));      /* stale counter */
+    TEST_ASSERT_EQUAL_UINT32(8, txl_choose_id(8, 7));
+    TEST_ASSERT_EQUAL_UINT32(1, txl_choose_id(0, 0xFFFFFFFFu)); /* wrap */
 }
 
 static void test_prune_under_the_cap_deletes_nothing(void)
 {
     uint32_t keys[] = { 3, 1, 2 };
 
-    TEST_ASSERT_EQUAL_INT(0, txl_prune_victims(keys, 3, 3));
-    TEST_ASSERT_EQUAL_INT(0, txl_prune_victims(keys, 3, 60));
-    TEST_ASSERT_EQUAL_INT(0, txl_prune_victims(keys, 0, 60));
-    TEST_ASSERT_EQUAL_INT(3, txl_prune_victims(keys, 3, 0));
+    TEST_ASSERT_EQUAL_INT(0, txl_prune_select(keys, 3, 3, 0));
+    TEST_ASSERT_EQUAL_INT(0, txl_prune_select(keys, 3, 60, 0));
+    TEST_ASSERT_EQUAL_INT(0, txl_prune_select(keys, 0, 60, 0));
+    TEST_ASSERT_EQUAL_INT(3, txl_prune_select(keys, 3, 0, 0));
+}
+
+static void test_ring_counts_lines_lost_before_the_writer_had_them(void)
+{
+    ring_fresh();
+
+    for (int i = 0; i < 5; i++) /* 5 x 12 B: the writer reads none */
+    {
+        push("0123456789a\n");
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(0, txl_ring_take_lost(&s_r));
+    push("0123456789a\n"); /* 6th: one unread line pushed out */
+    push("0123456789a\n");
+    TEST_ASSERT_EQUAL_UINT32(2, txl_ring_take_lost(&s_r));
+    TEST_ASSERT_EQUAL_UINT32(0, txl_ring_take_lost(&s_r)); /* cleared */
+}
+
+static void test_ring_lines_the_writer_took_are_not_lost(void)
+{
+    uint64_t cur = 0;
+
+    ring_fresh();
+
+    for (int i = 0; i < 5; i++)
+    {
+        push("0123456789a\n");
+    }
+
+    txl_ring_read(&s_r, &cur, s_rd, sizeof(s_rd));
+    s_r.watch = cur; /* the writer has them on the card */
+    push("0123456789a\n");
+    push("0123456789a\n");
+    TEST_ASSERT_EQUAL_UINT32(2, s_r.dropped_lines);
+    TEST_ASSERT_EQUAL_UINT32(0, txl_ring_take_lost(&s_r));
+}
+
+static void test_monitor_stop_space_is_its_own_line(void)
+{
+    feed(7, "autopid", " ");
+    TEST_ASSERT_EQUAL_INT(1, s_n);
+    TEST_ASSERT_EQUAL_STRING("<space: monitor stop>", s_pay[0]);
+    TEST_ASSERT_EQUAL_UINT32(7, s_when[0]);
+    TEST_ASSERT_FALSE(txl_asm_pending(&s_a));
+}
+
+static void test_a_space_inside_a_command_is_just_text(void)
+{
+    feed(1, "t", "AT");
+    feed(2, "t", " ");
+    feed(3, "t", "Z\r");
+    TEST_ASSERT_EQUAL_INT(1, s_n);
+    TEST_ASSERT_EQUAL_STRING("AT Z", s_pay[0]);
+    feed(4, "t", "  \r"); /* two spaces are a line, not a stop */
+    TEST_ASSERT_EQUAL_STRING("  ", s_pay[1]);
+}
+
+static void test_decimal_text(void)
+{
+    char out[24];
+
+    TEST_ASSERT_EQUAL_UINT32(1, txl_fmt_u64(out, 0));
+    TEST_ASSERT_EQUAL_STRING("0", out);
+    txl_fmt_u64(out, 4294967295u);
+    TEST_ASSERT_EQUAL_STRING("4294967295", out);
+    TEST_ASSERT_EQUAL_UINT32(20, txl_fmt_u64(out, 18446744073709551615ull));
+    TEST_ASSERT_EQUAL_STRING("18446744073709551615", out);
 }
 
 static void test_rotation_decision(void)
@@ -578,6 +673,14 @@ void app_main(void)
     RUN_TEST(test_file_key_accepts_only_our_names);
     RUN_TEST(test_prune_victims_are_the_oldest_boots_then_parts);
     RUN_TEST(test_prune_under_the_cap_deletes_nothing);
+    RUN_TEST(test_prune_never_picks_the_current_boot);
+    RUN_TEST(test_prune_spares_every_part_of_the_current_boot);
+    RUN_TEST(test_choose_id_missing_counter_and_files);
+    RUN_TEST(test_ring_counts_lines_lost_before_the_writer_had_them);
+    RUN_TEST(test_ring_lines_the_writer_took_are_not_lost);
+    RUN_TEST(test_monitor_stop_space_is_its_own_line);
+    RUN_TEST(test_a_space_inside_a_command_is_just_text);
+    RUN_TEST(test_decimal_text);
     RUN_TEST(test_rotation_decision);
     UNITY_END();
 }

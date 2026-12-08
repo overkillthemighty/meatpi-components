@@ -51,15 +51,17 @@ typedef struct
     uint32_t lines;          /**< lines recorded since init                 */
     uint32_t dropped_lines;  /**< lines pushed out of the ring by newer ones*/
     uint32_t lock_drops;     /**< lines lost to a busy ring lock            */
+    uint32_t lost_lines;     /**< lines pushed out before the card had them */
     uint32_t ring_pending;   /**< bytes not yet appended to the SD file     */
     uint32_t bytes_written;  /**< bytes appended to the SD files            */
     uint32_t write_errors;   /**< short writes / open failures              */
     uint32_t file_part;      /**< the part number of this boot's file       */
 } tx_log_stats_t;
 
-/** Create the ring and start the low-priority writer. @p boot_id names this
- *  boot's file (tx_<boot_id>_<part>.csv): a count that grows with every boot. */
-esp_err_t tx_log_init(uint32_t boot_id);
+/** Create the ring and start the low-priority writer. This boot's file id
+ *  comes from the card (/sd/txlog/next_id, see the README), not from the
+ *  restart tracker: that count restarts at 1 after a power cycle. */
+esp_err_t tx_log_init(void);
 
 /** Bytes just written to the OBD chip (obd_uart_set_tx_hook's shape). Lines
  *  are put together up to CR/LF. */
@@ -82,6 +84,14 @@ void tx_log_set_clock_valid(bool valid);
  *  ESP_OK also when there was nothing to write or no card (the ring keeps
  *  the lines); ESP_ERR_TIMEOUT when the writer did not finish in time. */
 esp_err_t tx_log_flush(uint32_t timeout_ms);
+
+/** Flush, then keep the writer off /sd until tx_log_resume_files(): when it
+ *  returns ESP_OK the writer is idle and will not open, write or close
+ *  anything on the card (the sleep sequence calls it right before the card
+ *  is unmounted). ESP_ERR_TIMEOUT when the flush or the writer's current
+ *  write did not finish in time. */
+esp_err_t tx_log_suspend_files(uint32_t timeout_ms);
+void tx_log_resume_files(void);
 
 /** Copy whole lines from *cursor into @p out (at most @p cap bytes) and
  *  advance it; start with *cursor = 0. Lines wiped by tx_log_clear() are
