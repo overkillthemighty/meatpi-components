@@ -134,6 +134,6 @@ start, small reads, a cap below one line, refused lines, pending and a cursor
 past the end), and the file rules (name, our names only, pruning order and
 bounds, the rotation decision), the id choice (new card, no counter, counter
 ahead, stale counter, wrap, a counter out of the key range), the prune
-selection (the current boot is never a victim even when its id is the lowest, nor any of its parts), lines lost
-before the writer had them (counted, cleared, not counted once on the card),
+selection (the current boot is never a victim, even with the lowest id, nor
+a part of it), lines lost before the writer had them (counted, cleared, not counted once on the card),
 the lone-space monitor stop, and decimal formatting.
