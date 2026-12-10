@@ -82,7 +82,7 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 
 - **The sender's key:** `GET /api/mesh` `recent[].key` shows the full public key of each recent DM, ready to paste into `key`.
 - **Key required (2026-12-10):** with `require_pki` on, an `allow` item with an empty `key` is refused when the settings are saved: `allow "<name>": key required while require_pki is on (64 hex; see GET /api/mesh recent)` (the worst case, a 15-character name, fits the settings manager's 128-character error buffer).
-- **Upgrading from settings version 1 (2026-12-10):** the section is now version 2, with a migration. The settings manager answers a stored document that fails validation with the DEFAULTS, which would wipe `enabled`, `allow` and `report`, so the stricter rules are applied by the migration instead: `heartbeat_s` above 600 becomes 600, and while `require_pki` is true (or absent, the default) every `allow` item with an empty key is **dropped** (fail closed: a sender nobody pinned is not let in), with one WARN per item (`allow "x" dropped: no key while require_pki is on; ...`). The rest of the document is kept; pin the key and add the sender again. With `require_pki` off, keyless items stay.
+- **Upgrading from settings version 1 (2026-12-10):** the section is now version 2, with a migration. The settings manager answers a stored document that fails validation with the DEFAULTS, which would wipe `enabled`, `allow` and `report`, so the stricter rules are applied by the migration instead: `heartbeat_s` above 600 becomes 600, and while `require_pki` is true (or absent, the default) every `allow` item with an empty key is **dropped** (fail closed: a sender nobody pinned is not let in). Two rules added while the section was still version 1 are applied the same way: an `allow` item with a reserved name (`last` or a node id) is dropped whatever `require_pki` says, and `report_port` 257 becomes 256. One WARN per dropped item (`allow "x" dropped at the upgrade: <why>; ...`). Everything else in the document is kept; pin the key and add the sender again. With `require_pki` off, keyless items stay.
 - **Needs** `usb_acm_cli` `gps` or `console` on: that is what runs the port's RX task. `gps` is on by default.
 - **The tap** takes one of the port's 2 subscriber slots. The other can be the `acm` bridge (a TCP route for the `meshtastic` CLI while testing), but only one API client should be talking at a time.
 
@@ -183,7 +183,9 @@ While `require_pki` is on (the default) **every unicast we send** (text replies,
   - it claims to come from our own node;
   - its `request_id` is a PKI-only packet we sent (the id is recorded before the write, and forgotten again if the write fails);
   - that send was at most 5 s ago;
-  - its `transport_mechanism` (MeshPacket field 21) is INTERNAL (0 or absent): the node marks everything it received (LORA, MQTT, API...), and only its own locally made NAKs are INTERNAL.
+  - its `transport_mechanism` (MeshPacket field 21) is INTERNAL (0 or absent): the node marks what it receives over the air (LORA) and from MQTT (MQTT), and its own locally made NAKs are INTERNAL.
+
+  **What this does not cover:** another client of the same node (a phone paired over Bluetooth, a TCP client). The node forces `from` to itself on a client's packet and leaves its `transport_mechanism` as the client set it (Meshtastic `MeshService::handleToRadio`, checked 2026-12-10), so such a client can forge a refusal that passes. That client already controls the whole node, which is why `node_warnings` flags `bluetooth_on`; keep the node to this one client. A node older than field 21 always reads 0, and then only the id and the 5 s window remain.
   A rejected look-alike is dropped entirely: no counter, no report state change, never a NAK. (A refusal code from another node keeps the old NAK path.)
 - **A report** the node refused this way ends there: `reports_failed` +1, no retry (a retry would only repeat the refusal). Other NAKs keep the retry path.
 - Turn `require_pki` off to go back to the node's own choice (PKI when it holds the key, channel key otherwise).
@@ -324,7 +326,7 @@ Host suite (`host_test/`, 58 tests, built with AddressSanitizer + UBSan):
   - the sent-id ring (time, drop, wrap); the one-WARN-a-minute limiter;
   - the refusal predicate: each of the five conditions failing alone rejects (not a refusal error, not our node, unknown id, older than 5 s or a clock gone backwards, any non-INTERNAL transport, a dropped id), all true accepts; `transport_mechanism` decoded from real frames;
   - `report_port` 257 refused with its sentence, 256, 258, 511 accepted;
-- **settings migration v1 to v2:** keyless items dropped and keyed kept, `require_pki` absent = on, `require_pki` false keeps keyless, `heartbeat_s` 900 and 601 to 600 and 600 / 300 untouched, a document without the keys, a bad item, the current version untouched, bad input;
+- **settings migration v1 to v2:** keyless items dropped and keyed kept, `require_pki` absent = on, `require_pki` false keeps keyless, `heartbeat_s` 900 and 601 to 600 and 600 / 300 untouched, a document without the keys, a bad item, the current version untouched, bad input, reserved names (`last`, `!1a2b3c9c`, `1234`) dropped even with `require_pki` off, `report_port` 257 to 256 and 300 untouched;
 - **node configuration:**
   - every Config / ModuleConfig section and the firmware version, from frames made by the official Python protobufs;
   - each warning word, and "a section never received is never warned about";
