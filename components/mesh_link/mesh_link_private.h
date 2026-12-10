@@ -30,6 +30,7 @@
 #include "esp_err.h"
 
 #include "mesh_link_auth.h"
+#include "mesh_link_nodecfg.h"
 #include "mesh_link_pb.h"
 #include "mesh_link_report.h"
 
@@ -42,6 +43,7 @@ typedef struct
     uint32_t      heartbeat_s;
     ml_auth_cfg_t auth;
     char          report_to[16];     /* default destination of a report    */
+    uint32_t      report_port;       /* PortNum of a report, 256..511        */
     uint8_t       hop_limit;         /* 0 = node default, 1..7               */
     uint8_t       report_retries;    /* fresh re-sends of an un-ACKed report */
     uint32_t      report_ack_s;      /* wait this long for the ACK           */
@@ -112,6 +114,7 @@ typedef struct
     uint32_t reports_skipped;    /* scheduled, but idle and not due         */
     uint32_t report_errors;
     uint32_t last_report_len;
+    uint32_t pki_refused;        /* node refused a PKI-only send (2026-12-10) */
 } ml_stats_t;
 
 typedef struct
@@ -157,6 +160,24 @@ esp_err_t ml_report_scheduled(const char *to);
 void ml_report_on_routing(uint32_t from, uint32_t request_id, uint32_t error);
 void ml_report_tick(int64_t now_us);
 void ml_report_counts(ml_stats_t *st);   /* adds its counters to a snapshot */
+
+/** From the task: a ROUTING error from our own node for a PKI-only send:
+ *  ends the pending report (a retry cannot help), counts as failed. */
+void ml_report_on_pki_refused(uint32_t request_id);
+
+/* ---- node configuration and PKI-only sends (mesh_link_node.c) ---------- */
+
+void ml_node_reset(void);                       /* a handshake starts       */
+void ml_node_feed(const uint8_t *body, size_t len);  /* its frames          */
+void ml_node_ready(void);                       /* config complete: publish */
+void ml_node_info(ml_nodecfg_t *out, uint16_t *warnings);  /* last handshake */
+
+void ml_pki_apply(ml_tx_t *tx);                 /* tx->pki / tx->pubkey     */
+void ml_pki_sent(uint32_t id, uint32_t to);     /* remember what we sent    */
+void ml_routing_seen(uint32_t my_node, uint32_t from, uint32_t request_id,
+                     uint32_t error);           /* every ROUTING to us      */
+void ml_pki_counts(ml_stats_t *st);
+void ml_log_start_warnings(const ml_config_t *cfg);
 
 /** "!hex" / decimal / allow-list name / "last" -> node. */
 bool ml_resolve_to(const char *s, uint32_t *node);

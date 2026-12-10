@@ -30,6 +30,19 @@ blueprint:
       selector:
         text:
           multiline: true
+    port:
+      name: Report port
+      description: >-
+        The WiCAN's mesh_link `report_port` setting (256 to 511, default 256).
+        256 is Meshtastic's shared PRIVATE_APP port. Leave it at 256 unless
+        the WiCAN was set to another port; the blueprint then only reads
+        packets on that port.
+      default: 256
+      selector:
+        number:
+          min: 256
+          max: 511
+          mode: box
     webhook_url:
       name: WiCAN integration webhook (optional)
       description: >-
@@ -70,20 +83,24 @@ triggers:
 variables:
   node_in: !input wican_node
   spec_in: !input report_spec
+  port_in: !input port
   webhook_url: !input webhook_url
   device_ip: !input device_ip
   status_entity: !input status_entity
   node_num: >-
     {%- set n = node_in | string | trim -%}
     {{ n[1:] | int(0, base=16) if n.startswith('!') else n | int(0) }}
+  port_num: "{{ port_in | int(256) }}"
   pkt: "{{ trigger.event.data.data | default({}) }}"
 
 conditions:
   - condition: template
     value_template: >-
+      {#- port 256 may arrive by name (PRIVATE_APP); any other as its number -#}
+      {%- set pn = pkt.get('decoded', {}).get('portnum') | default('') | string -%}
       {{ node_num > 0 and (pkt.get('from') | int(-1)) == node_num
-         and (pkt.get('decoded', {}).get('portnum') | default('') | string)
-             in ['PRIVATE_APP', '256']
+         and (pn in ['PRIVATE_APP', '256'] if port_num == 256
+              else pn == port_num | string)
          and (pkt.get('decoded', {}).get('payload') | default('')) != '' }}
 
 actions:
