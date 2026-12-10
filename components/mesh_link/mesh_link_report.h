@@ -27,7 +27,7 @@
  * When the Wi-Fi pipe is down, a report carries selected values to the
  * home side on Meshtastic's private port (256), where a decoder feeds the
  * same webhook the Wi-Fi path uses (research, 2026-12-09). The reference
- * codec is the Python volt_mesh_frame.py; the host tests check these bytes
+ * codec is the Python tools/wican_mesh_frame.py; the host tests check these bytes
  * against it.
  *
  * Frame, little-endian: 'W' 1 | dictionary hash (2) | sequence (2) |

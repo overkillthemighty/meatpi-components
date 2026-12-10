@@ -1,4 +1,4 @@
-/* Generated 2026-12-09 by the reference codec mesh_tools/volt_mesh_frame.py
+/* Generated 2026-12-09 by the reference codec tools/wican_mesh_frame.py
  * (REP_FRAME) and the official meshtastic protobufs (REP_TORADIO: that frame
  * as a want_ack DM to !3e4f5038 on port 256, id 0x0A0B0C0D). */
 #pragma once
