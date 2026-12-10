@@ -161,10 +161,15 @@ esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
     }
 
     uint32_t id = (esp_random() & 0x7FFFFFFFu) | 1u;
+    ml_tx_t tx =
+    {
+        .to = to, .id = id, .channel = 0, .want_ack = want_ack,
+        .hop_limit = ml_settings_config()->hop_limit, .portnum = portnum,
+        .payload = payload, .len = len,
+    };
 
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-    size_t n = ml_pb_frame_data(to, id, 0, want_ack, portnum, payload, len,
-                                s_tx_frame, sizeof(s_tx_frame));
+    size_t n = ml_pb_frame_packet(&tx, s_tx_frame, sizeof(s_tx_frame));
     esp_err_t err = write_frame(n);
     xSemaphoreGive(s_tx_lock);
 
@@ -374,6 +379,19 @@ static void on_frame(const uint8_t *body, size_t len)
             break;
         case ML_FR_PACKET:
             s_stats.packets++;
+            /* the ACK / NAK of a report we sent (an unconfirmed frame here can
+             * at worst fake one ACK: a missed retry, never a command) */
+            if (s_my_node != 0 && s_fr.pkt.to == s_my_node &&
+                s_fr.pkt.decoded && s_fr.pkt.portnum == ML_PORT_ROUTING &&
+                s_fr.pkt.request_id != 0)
+            {
+                uint32_t rerr = 0;
+                if (ml_pb_routing_error(s_fr.pkt.payload, s_fr.pkt.payload_len,
+                                        &rerr))
+                {
+                    ml_report_on_routing(s_fr.pkt.from, s_fr.pkt.request_id, rerr);
+                }
+            }
             /* only a READY session's packets reach the gate */
             if (s_state == ST_READY && s_my_node != 0 &&
                 s_fr.pkt.to == s_my_node && s_fr.pkt.portnum == ML_PORT_TEXT)
@@ -424,6 +442,7 @@ static void task(void *arg)
         int64_t now = esp_timer_get_time();
 
         track_clock(now);
+        ml_report_tick(now);
 
         if (!up)
         {
@@ -545,6 +564,7 @@ void ml_snapshot(ml_snapshot_t *out)
     out->voided = s_voided;
     out->held_full = s_pending_full;
     out->stats = s_stats;
+    ml_report_counts(&out->stats);
     out->now_us = esp_timer_get_time();
     out->n_recent = 0;
 

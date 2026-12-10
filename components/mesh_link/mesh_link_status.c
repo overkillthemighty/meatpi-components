@@ -70,6 +70,10 @@ static void add_stats(cJSON *o, const ml_snapshot_t *sn)
     cJSON_AddNumberToObject(st, "reports", sn->stats.reports);
     cJSON_AddNumberToObject(st, "report_errors", sn->stats.report_errors);
     cJSON_AddNumberToObject(st, "last_report_bytes", sn->stats.last_report_len);
+    cJSON_AddNumberToObject(st, "reports_delivered", sn->stats.reports_delivered);
+    cJSON_AddNumberToObject(st, "reports_failed", sn->stats.reports_failed);
+    cJSON_AddNumberToObject(st, "report_retries", sn->stats.report_retries);
+    cJSON_AddNumberToObject(st, "reports_skipped", sn->stats.reports_skipped);
 }
 
 void ml_status_json(cJSON *o)

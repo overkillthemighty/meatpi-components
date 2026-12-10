@@ -139,3 +139,56 @@ void run_report_tests(void)
     RUN_TEST(test_report_on_port_256_byte_exact);
     RUN_TEST(test_report_spec_refusals);
 }
+
+static void test_report_hop_limit_7_byte_exact(void)
+{
+    uint8_t out[300];
+    ml_tx_t tx =
+    {
+        .to = 0x3e4f5038, .id = 0x0A0B0C0D, .channel = 0, .want_ack = true,
+        .hop_limit = 7, .portnum = ML_PORT_PRIVATE, .payload = REP_FRAME,
+        .len = sizeof(REP_FRAME),
+    };
+
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO_HOP7), ml_pb_frame_packet(&tx, out,
+                                                                        sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY(REP_TORADIO_HOP7, out, sizeof(REP_TORADIO_HOP7));
+
+    tx.hop_limit = 8;                        /* Meshtastic's maximum is 7 */
+    TEST_ASSERT_EQUAL_UINT(0, ml_pb_frame_packet(&tx, out, sizeof(out)));
+    tx.hop_limit = 0;                        /* 0 = the node's default: no field */
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO), ml_pb_frame_packet(&tx, out,
+                                                                   sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY(REP_TORADIO, out, sizeof(REP_TORADIO));
+}
+
+static void test_routing_error_from_real_payloads(void)
+{
+    /* captured 2026-12-09: "GAA=" (ack), "GAY=" (NO_CHANNEL), the car's
+     * ACK with a newer field 4 the decoder must skip */
+    const uint8_t ack[] = { 0x18, 0x00 };
+    const uint8_t no_channel[] = { 0x18, 0x06 };
+    const uint8_t car_ack[] = { 0x18, 0x00, 0x22, 0x08, 0x16, 0xac, 0x4f, 0x4e,
+                                0x16, 0xb9, 0xe5, 0x97 };
+    const uint8_t max_retx[] = { 0x18, 0x05 };
+    const uint8_t bad[] = { 0x18 };
+    uint32_t e = 99;
+
+    TEST_ASSERT_TRUE(ml_pb_routing_error(ack, sizeof(ack), &e));
+    TEST_ASSERT_EQUAL_UINT32(0, e);
+    TEST_ASSERT_TRUE(ml_pb_routing_error(no_channel, sizeof(no_channel), &e));
+    TEST_ASSERT_EQUAL_UINT32(6, e);
+    TEST_ASSERT_TRUE(ml_pb_routing_error(car_ack, sizeof(car_ack), &e));
+    TEST_ASSERT_EQUAL_UINT32(0, e);
+    TEST_ASSERT_TRUE(ml_pb_routing_error(max_retx, sizeof(max_retx), &e));
+    TEST_ASSERT_EQUAL_UINT32(5, e);
+    TEST_ASSERT_TRUE(ml_pb_routing_error(NULL, 0, &e));   /* empty = ACK */
+    TEST_ASSERT_EQUAL_UINT32(0, e);
+    TEST_ASSERT_FALSE(ml_pb_routing_error(bad, sizeof(bad), &e));
+}
+
+void run_report_tests_2(void)
+{
+    RUN_TEST(test_report_hop_limit_7_byte_exact);
+    RUN_TEST(test_routing_error_from_real_payloads);
+}
