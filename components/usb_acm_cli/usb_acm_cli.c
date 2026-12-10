@@ -90,9 +90,13 @@ static const char *TAG = "usb_acm_cli";
 
 static bool s_started;
 
-/* the bound device: one slot per chip kind, published through s_port once
- * filled (readers copy the pointer once per operation, as they did with
- * the bare CDC-ACM instance) */
+/* the bound device, published through s_port once its slot is filled.
+ * Readers load the pointer once per operation (as they did with the bare
+ * CDC-ACM instance). Attaches alternate between two slots, so a slot is
+ * rewritten only by the attach AFTER the next one: a reader still holding
+ * the previous pointer never sees a half-written {chip, instance}. The
+ * store is a release and every load an acquire, so the slot's fields are
+ * visible before the pointer is. */
 typedef struct
 {
     usb_acm_port_kind_t kind;
@@ -102,7 +106,18 @@ typedef struct
 } acm_port_t;
 
 static acm_port_t s_slots[2] EXT_RAM_BSS_ATTR;
-static acm_port_t *volatile s_port;
+static acm_port_t *s_port;      /* only through port_load / port_publish */
+static uint8_t s_slot_next;     /* attach context only (the hub thread) */
+
+static const acm_port_t *port_load(void)
+{
+    return __atomic_load_n(&s_port, __ATOMIC_ACQUIRE);
+}
+
+static void port_publish(acm_port_t *port)
+{
+    __atomic_store_n(&s_port, port, __ATOMIC_RELEASE);
+}
 
 static StreamBufferHandle_t s_rx_sb;
 static StaticStreamBuffer_t s_rx_sb_buf;
@@ -170,7 +185,7 @@ static int port_out(const acm_port_t *p, uint8_t *buf, uint32_t len,
 
 static esp_err_t acm_write(const uint8_t *data, size_t len)
 {
-    const acm_port_t *port = s_port;
+    const acm_port_t *port = port_load();
 
     if (port == NULL || s_tx_dma == NULL)
     {
@@ -275,7 +290,7 @@ static void rx_task(void *arg)
 
     while (s_rx_run)
     {
-        const acm_port_t *port = s_port;
+        const acm_port_t *port = port_load();
 
         if (port == NULL || s_rx_dma == NULL)
         {
@@ -313,9 +328,11 @@ static void rx_task(void *arg)
 void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
                              uint16_t vid, uint16_t pid, uint8_t intf)
 {
-    /* fill the slot that is NOT published, then publish it: a reader that
-     * copied the old pointer never sees a half-written {chip, instance} */
-    acm_port_t *slot = (s_port == &s_slots[0]) ? &s_slots[1] : &s_slots[0];
+    /* alternate slots on every attach, detach or not in between (see the
+     * state comment): fill it, then publish it */
+    acm_port_t *slot = &s_slots[s_slot_next];
+
+    s_slot_next ^= 1;
 
     slot->kind = kind;
     slot->dev = dev;
@@ -327,7 +344,7 @@ void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
      * reader-side before every request instead */
     usb_acm_nmea_init(&s_nmea);   /* a new device: console until it says NMEA */
     s_nmea_mode = false;
-    s_port = slot;
+    port_publish(slot);
 
     /* the reader starts with the device while either switch is on (the
      * DMA buffers may come a moment later at start(): the task waits) */
@@ -346,11 +363,11 @@ void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
 
 void usb_acm_cli_port_detach(void *dev)
 {
-    const acm_port_t *port = s_port;
+    const acm_port_t *port = port_load();
 
     if (port != NULL && port->dev == dev)
     {
-        s_port = NULL;
+        port_publish(NULL);
         s_nmea_mode = false;
         ESP_LOGI(TAG, "%s device detached", usb_acm_port_word(port->kind));
     }
@@ -394,17 +411,17 @@ void usbh_cdc_acm_stop(struct usbh_cdc_acm *cdc_acm_class)
 
 bool usb_acm_cli_connected(void)
 {
-    return s_port != NULL;
+    return port_load() != NULL;
 }
 
 bool usb_acm_cli_reading(void)
 {
-    return s_port != NULL && s_rx_task != NULL;
+    return port_load() != NULL && s_rx_task != NULL;
 }
 
 bool usb_acm_cli_takes_poll(void)
 {
-    const acm_port_t *port = s_port;
+    const acm_port_t *port = port_load();
 
     return port != NULL &&
            usb_acm_port_takes_poll(port->kind, port->vid, port->pid);
@@ -412,7 +429,7 @@ bool usb_acm_cli_takes_poll(void)
 
 const char *usb_acm_cli_port(void)
 {
-    const acm_port_t *port = s_port;
+    const acm_port_t *port = port_load();
 
     return (port != NULL) ? usb_acm_port_word(port->kind) : NULL;
 }
@@ -450,7 +467,7 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
         return ESP_ERR_NOT_SUPPORTED; /* the console is off: nothing is sent */
     }
 
-    if (s_port == NULL)
+    if (port_load() == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -538,7 +555,7 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
 
 static esp_err_t ep_send(const uint8_t *data, size_t len)
 {
-    if (s_port == NULL)
+    if (port_load() == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }

@@ -27,10 +27,14 @@ tab).
 
 Surfaces:
 - `GET /api/usb/acm` → `{"connected","reading","mode","nmea_sentences",
-  "gps","console","port"}`: is a device bound, is it read, what it turned
-  out to be (`console` / `nmea`), the two switches as applied, and
-  (2026-12-09) the chip behind the port: `"cdc_acm"`, `"cp210x"`, or null
-  when nothing is bound.
+  "gps","console","port","dongle"}`: is a device bound, is it read, what it
+  turned out to be (`console` / `nmea`), the two switches as applied, and
+  (2026-12-09) the chip behind the port (`"cdc_acm"`, `"cp210x"`, or null
+  when nothing is bound) and `dongle`: whether the bound device is the
+  ESPNetLink (an Espressif-VID CDC-ACM device), the only one the dongle's
+  commands go to: the firmware's `gps -p -j` poll and the web UI's `lte -j`
+  poll. A user's own line through `POST /api/usb/acm/cmd` is still sent to
+  whatever is bound.
 - `POST /api/usb/acm/cmd` `{"cmd","timeout_ms"?}` → send one line, collect
   the reply until the device's `esp>` PROMPT (`{"ok","response",
   "connected"}`). `timeout_ms` (default 8000) is a cap, not a latency:
