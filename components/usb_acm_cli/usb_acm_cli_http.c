@@ -37,6 +37,7 @@
 #include "http_server_manager.h"
 
 #include "usb_acm_cli.h"
+#include "usb_acm_cli_private.h"
 
 static const char *TAG = "usb_acm_cli";
 
