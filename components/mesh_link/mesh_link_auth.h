@@ -37,7 +37,9 @@
  *      clock (a reboot empties the replay memory, and everything queued
  *      before it is stale), strictly newer than the sender's last accepted
  *      command (one timed command per second per sender), and (sender,
- *      packet id) was not seen yet. A command that would have to be cut
+ *      packet id) was not seen yet. Or, 2026-12-10, a challenge code
+ *      (mesh_link_chal.h): a timed word without a time is answered with a
+ *      4-digit code, and the word with that code appended runs. A command that would have to be cut
  *      (over 200 bytes, 24 words, or 47 characters of args) is FORMAT.
  * The packet id is inside the encryption nonce, so a replay is always the
  * same id: the seen-list catches it inside the window, the time outside it.
@@ -48,6 +50,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mesh_link_chal.h"
 #include "mesh_link_pb.h"
 
 #define ML_ALLOW_MAX  4
@@ -85,6 +88,7 @@ typedef struct
     uint8_t   seen_next;
     int64_t   last_t[ML_ALLOW_MAX];
     int64_t   boot_epoch;        /* first valid clock this boot; 0 = none */
+    ml_chal_t chal[ML_ALLOW_MAX];  /* one pending challenge per sender   */
 } ml_auth_state_t;
 
 typedef enum
@@ -94,13 +98,16 @@ typedef enum
     ML_V_STRANGER,           /* sender not allowed: no reply              */
     ML_V_NOT_PKI,
     ML_V_KEY,                /* PKI, but not the pinned key               */
-    ML_V_FORMAT,             /* empty, bad word, or a timed command w/o t */
+    ML_V_FORMAT,             /* empty, bad word, or too long          */
     ML_V_UNKNOWN_CMD,
     ML_V_NO_CLOCK,
     ML_V_STALE,
     ML_V_FUTURE,
     ML_V_BEFORE_BOOT,
     ML_V_REPLAY,
+    ML_V_CHALLENGE,          /* timed word, no time: code issued (2026-12-10) */
+    ML_V_CHAL_LIMIT,         /* asked again within 20 s: silent           */
+    ML_V_BAD_CODE,           /* wrong, expired, used or mismatched code   */
 } ml_verdict_t;
 
 typedef struct
@@ -109,13 +116,22 @@ typedef struct
     char    args[ML_ARGS_MAX];   /* the words between cmd and the epoch   */
     int64_t t;                   /* 0 when none                           */
     int     sender;              /* index in cfg->allow, -1 = stranger    */
+    uint16_t code;               /* ML_V_CHALLENGE: the code to send back */
 } ml_cmd_t;
 
 void ml_auth_state_init(ml_auth_state_t *st);
 
 ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
                            const ml_packet_t *pkt, uint32_t my_node,
-                           int64_t now, bool clock_valid, ml_cmd_t *out);
+                           int64_t now, bool clock_valid, int64_t now_us,
+                           ml_rng_fn rng, ml_cmd_t *out);
+
+/** The DM text to send back for a verdict. false = send nothing: stale,
+ *  replay and before_boot (a rebroadcast must not make the car transmit),
+ *  and a refusal when `reply_refusals` is off. A challenge is always
+ *  answered. */
+bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
+                   char *buf, size_t cap);
 
 /** Short reason word for logs, the API and refusal replies. */
 const char *ml_verdict_word(ml_verdict_t v);

@@ -64,7 +64,7 @@ static const ml_packet_t *dm(uint32_t from, uint32_t id, const uint8_t *key,
 
 static ml_verdict_t check(const ml_packet_t *p)
 {
-    return ml_auth_check(&s_cfg, &s_st, p, ME, NOW, true, &s_cmd);
+    return ml_auth_check(&s_cfg, &s_st, p, ME, NOW, true, 0, NULL, &s_cmd);
 }
 
 static void test_accept_timed_and_args(void)
@@ -95,7 +95,7 @@ static void test_open_commands_need_no_time(void)
     /* open works without a clock; the same packet twice is a replay */
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT,
                           ml_auth_check(&s_cfg, &s_st, dm(USER, 12, KEY_J, "s"), ME,
-                                        0, false, &s_cmd));
+                                        0, false, 0, NULL, &s_cmd));
     TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, check(dm(USER, 12, KEY_J, "s")));
 }
 
@@ -117,7 +117,7 @@ static void test_not_for_us_is_ignored(void)
     TEST_ASSERT_EQUAL_INT(ML_V_IGNORE, check(p));
     TEST_ASSERT_EQUAL_INT(ML_V_IGNORE,
                           ml_auth_check(&s_cfg, &s_st, dm(USER, 1, KEY_J, "S"), 0, NOW,
-                                        true, &s_cmd));
+                                        true, 0, NULL, &s_cmd));
 }
 
 static void test_sender_and_key_gate(void)
@@ -145,13 +145,15 @@ static void test_sender_and_key_gate(void)
 static void test_format_and_unknown(void)
 {
     setup();
-    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(dm(USER, 1, KEY_J, "LOCK")));
+    /* a timed word without a time is a challenge request now (2026-12-10) */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, check(dm(USER, 1, KEY_J, "LOCK")));
     TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(dm(USER, 2, KEY_J, "   ")));
     TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(dm(USER, 3, KEY_J, "LO-CK 1796871725")));
     TEST_ASSERT_EQUAL_INT(ML_V_FORMAT,
                           check(dm(USER, 4, KEY_J, "ABCDEFGHIJKLMNOP 1796871725")));
     /* a short number is an argument, not a time */
-    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(dm(USER, 5, KEY_J, "START 10")));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, check(dm(HA, 5, KEY_X, "START 10")));
+    TEST_ASSERT_EQUAL_STRING("10", s_cmd.args);
     TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, check(dm(USER, 6, KEY_J, "HORN 1796871725")));
 
     s_cfg.commands[0] = '\0';                /* any word */
@@ -163,7 +165,7 @@ static void test_time_window(void)
     setup();
     TEST_ASSERT_EQUAL_INT(ML_V_NO_CLOCK,
                           ml_auth_check(&s_cfg, &s_st, dm(USER, 1, KEY_J, "LOCK 1796871725"),
-                                        ME, NOW, false, &s_cmd));
+                                        ME, NOW, false, 0, NULL, &s_cmd));
     char t[40];
     snprintf(t, sizeof(t), "LOCK %lld", NOW - 181);
     TEST_ASSERT_EQUAL_INT(ML_V_STALE, check(dm(USER, 2, KEY_J, t)));
@@ -291,7 +293,7 @@ static void test_parse_node_key_and_words(void)
     ml_node_str(USER, b, sizeof(b));
     TEST_ASSERT_EQUAL_STRING("!1a2b3c9c", b);
 
-    for (int v = ML_V_ACCEPT; v <= ML_V_REPLAY; v++)
+    for (int v = ML_V_ACCEPT; v <= ML_V_BAD_CODE; v++)
     {
         TEST_ASSERT_NOT_EQUAL(0, strcmp("?", ml_verdict_word((ml_verdict_t)v)));
     }
