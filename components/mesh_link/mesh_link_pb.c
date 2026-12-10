@@ -122,6 +122,7 @@ void ml_stream_gap(ml_stream_t *s)
     if (s->synced && s->r.state != RS_WAIT1)
     {
         s->desyncs++;                        /* a frame stopped half-way */
+        s->epoch++;
     }
     ml_reasm_init(&s->r);
     s->synced = true;
@@ -133,7 +134,13 @@ void ml_stream_lost(ml_stream_t *s)
     {
         s->desyncs++;
     }
+    s->epoch++;
     s->synced = false;
+}
+
+bool ml_stream_confirm(const ml_stream_t *s, uint32_t epoch_at_frame)
+{
+    return s->synced && s->r.state == RS_WAIT1 && s->epoch == epoch_at_frame;
 }
 
 size_t ml_stream_byte(ml_stream_t *s, uint8_t b)

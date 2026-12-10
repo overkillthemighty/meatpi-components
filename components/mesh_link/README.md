@@ -34,8 +34,10 @@ The node streams other people's packet payloads raw, so a payload can carry a co
 - **(re)syncs only at a quiet gap** of at least 500 ms (`ML_GAP_MS`). The node writes each frame in one burst: a 512 B frame takes 45 ms at 115200 baud, while its packets come seconds apart.
 - **treats a lost byte as lost alignment.** Once synced, the stream is frames back to back, so one byte outside a frame, a bad length, or a full RX queue (usb_acm_cli may then have dropped a chunk) loses alignment. Every byte is then discarded until the next gap.
 - **never resets the reassembler on a handshake.**
+- **confirms at the end too (re-review 2026-12-09).** Bytes can also be lost before they reach mesh_link, silently (a UART overrun during a flash-write stall), and a quiet on the WiCAN's side is not proof of a boundary on the node's side. A frame that came out of misaligned data is always followed by the rest of the real frame it sat in: the node writes `id` and `rx_time` after the payload. That tail breaks alignment before the line goes quiet. So every text DM is **held** (up to 4 per burst) and runs only if, at the next quiet gap, the stream is still synced, between frames and in the same epoch (`ml_stream_confirm`). Cost: about 0.5 s of latency per command.
+- **treats a frame that fails to decode as lost alignment.**
 
-Only a `ready` session's packets reach the gate. Host tests feed a stranger's broadcast that carries the forged frame (aligned, after a drop, after a stray byte, without a gap) and assert it never comes out.
+Only a `ready` session's packets reach the gate. `my_info` is taken only during a handshake. Host tests feed a stranger's broadcast that carries the forged frame (aligned, after a drop, after a stray byte, without a gap) and assert it never comes out.
 
 While a tap owns the port, `usb_acm_cli` never feeds the NMEA reader, so a channel text holding `$GPRMC,...` cannot become the device's GPS fix.
 
@@ -55,7 +57,7 @@ A text DM to our node becomes a command only if:
 
 A command that would have to be cut (over 200 bytes, over 24 words, or over 47 characters of args) is refused as `format`, never run cut.
 
-**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back: `LOCK refused: stale`. **Exception: `not_pki` and `wrong_key`.** The sender is not proven then (anyone can put an allowed `from` on a channel packet), so those get no reply, no event and a debug log only; they are counted as `unproven`.
+**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back (`START refused: unknown_cmd`). The replies are limited to `format`, `unknown_cmd`, `no_clock` and `future`. `stale`, `replay` and `before_boot` are what a rebroadcast of a captured genuine packet produces, so answering them would let anyone make the car transmit on demand. **Exception: `not_pki` and `wrong_key`.** The sender is not proven then (anyone can put an allowed `from` on a channel packet), so those get no reply, no event and a debug log only; they are counted as `unproven`.
 
 **Unpinned keys:** a sender without a pinned `key` is warned about at start. PKI then proves only "the key the node stored for that number", which the node learned from a NodeInfo, possibly a forged one. Pin every sender.
 
@@ -110,7 +112,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 - **`GET /api/mesh`:**
   - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
-  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats};
+  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats};
   - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
 - **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
 
@@ -131,7 +133,8 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
   - the 6 KB task stack;
   - the 512 B frame reassembly buffer;
   - the 516 B TX frame;
-  - the 12 × 130 B RX queue store;
+  - the 24 × 130 B RX queue store;
+  - the 4 × 520 B held-DM store;
   - the auth state (16-entry seen ring), the decoded frame, the 8-entry recent ring (~0.4 KB);
   - the config (~0.3 KB, twice: applied + validate scratch).
 - **Internal:** the TCB, the queue control block, two mutexes.
@@ -141,9 +144,9 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 23 tests):
+Host suite (`host_test/`, 24 tests):
 
-- **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, and a gap mid-frame restarts clean;
+- **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
 - **decode of real 2.8.1 frames:**
   - a PKI DM with its key;
