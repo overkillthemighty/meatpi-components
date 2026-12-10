@@ -96,7 +96,8 @@ static esp_err_t send_handler(httpd_req_t *req)
     if (cJSON_IsString(to) && cJSON_IsString(text))
     {
         err = mesh_link_send(to->valuestring, text->valuestring,
-                             !cJSON_IsFalse(ack), &id);
+                             cJSON_IsTrue(ack), &id);   /* default off, as
+                                                           the action */
     }
     cJSON_Delete(in);
 

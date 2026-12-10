@@ -64,6 +64,34 @@ void ml_reasm_init(ml_reasm_t *r);
  *  body is r->body, valid until the next call), else 0. */
 size_t ml_reasm_byte(ml_reasm_t *r, uint8_t b);
 
+/* ---- the sync guard (review 2026-12-09) ------------------------------------
+ * The node streams other people's packet payloads raw, so a payload can hold
+ * a complete forged frame. The reassembler must therefore never "hunt" for a
+ * start inside live data: it may (re)start only at a quiet gap in the stream
+ * (the node writes each frame in one burst; a gap >= ML_GAP_MS is a frame
+ * boundary no payload can fake). Once synced, the stream is frames back to
+ * back: one byte outside a frame or a bad length means alignment was lost,
+ * and so does any bytes the caller knows were dropped. Until the next gap,
+ * every byte is discarded and no frame comes out. */
+#define ML_GAP_MS 500   /* far above any in-frame pause (a 512 B frame takes
+                           45 ms at 115200), far below the node's packet
+                           spacing (seconds) */
+
+typedef struct
+{
+    ml_reasm_t r;
+    bool       synced;
+    uint32_t   desyncs;          /* times alignment was lost              */
+    uint32_t   discarded;        /* bytes dropped while not synced        */
+} ml_stream_t;
+
+void ml_stream_init(ml_stream_t *s);           /* not synced            */
+void ml_stream_gap(ml_stream_t *s);            /* idle >= ML_GAP_MS     */
+void ml_stream_lost(ml_stream_t *s);           /* bytes were dropped    */
+
+/** Like ml_reasm_byte(), but only while synced; frame body in s->r.body. */
+size_t ml_stream_byte(ml_stream_t *s, uint8_t b);
+
 /* ---- FromRadio decode --------------------------------------------------- */
 
 typedef enum

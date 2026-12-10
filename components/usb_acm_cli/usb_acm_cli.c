@@ -307,8 +307,8 @@ static void rx_task(void *arg)
             /* passthrough path: fan to bridge subscribers */
             fan_to_subs(s_rx_dma, (size_t)r);
 
-            /* a receiver's position, while the GPS switch is on */
-            if (usb_acm_cli_settings_gps())
+            /* a receiver's position, GPS switch on; never with a tap (mesh data) */
+            if (usb_acm_cli_settings_gps() && !usb_acm_cli_tapped())
             {
                 feed_nmea(s_rx_dma, (size_t)r);
             }

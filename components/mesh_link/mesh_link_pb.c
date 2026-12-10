@@ -108,6 +108,54 @@ size_t ml_reasm_byte(ml_reasm_t *r, uint8_t b)
     }
 }
 
+/* ---- the sync guard -------------------------------------------------------- */
+
+void ml_stream_init(ml_stream_t *s)
+{
+    memset(s, 0, sizeof(*s));
+}
+
+void ml_stream_gap(ml_stream_t *s)
+{
+    /* a quiet line: the next byte starts a frame (or log text, which in an
+     * API session means trouble and desyncs again) */
+    if (s->synced && s->r.state != RS_WAIT1)
+    {
+        s->desyncs++;                        /* a frame stopped half-way */
+    }
+    ml_reasm_init(&s->r);
+    s->synced = true;
+}
+
+void ml_stream_lost(ml_stream_t *s)
+{
+    if (s->synced)
+    {
+        s->desyncs++;
+    }
+    s->synced = false;
+}
+
+size_t ml_stream_byte(ml_stream_t *s, uint8_t b)
+{
+    if (!s->synced)
+    {
+        s->discarded++;
+        return 0;
+    }
+
+    uint32_t loose = s->r.loose;
+    uint32_t bad = s->r.bad_len;
+    size_t n = ml_reasm_byte(&s->r, b);
+
+    if (s->r.loose != loose || s->r.bad_len != bad)
+    {
+        ml_stream_lost(s);                   /* a byte between frames */
+        return 0;
+    }
+    return n;
+}
+
 /* ---- the wire walker ---------------------------------------------------- */
 
 typedef struct

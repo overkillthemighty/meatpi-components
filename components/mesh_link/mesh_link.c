@@ -65,8 +65,10 @@ static const char *TAG = "mesh_link";
 
 #define ML_STACK        6144
 #define ML_PRIO         5
-#define ML_RXQ_LEN      12
+#define ML_RXQ_LEN      24
 #define ML_HS_RETRY_US  (10LL * 1000 * 1000)
+#define ML_GAP_US       ((int64_t)ML_GAP_MS * 1000)
+#define ML_STEP_S       5    /* a wall-clock jump bigger than this = a step */
 
 typedef enum
 {
@@ -97,6 +99,7 @@ typedef struct
     uint32_t accepted;
     uint32_t refused;
     uint32_t strangers;
+    uint32_t unproven;
     uint32_t sent;
     uint32_t send_errors;
     uint32_t handshakes;
@@ -109,9 +112,12 @@ static volatile uint32_t s_my_node;
 static volatile uint32_t s_last_sender;
 static int64_t s_hs_at_us;
 static int64_t s_last_tx_us;
+static int64_t s_last_rx_us;
+static int64_t s_wall_off;          /* time(NULL) - uptime_s at the last check */
+static uint32_t s_rxq_full;         /* times the RX queue was found full      */
 
 static ml_auth_state_t s_auth EXT_RAM_BSS_ATTR;
-static ml_reasm_t s_reasm EXT_RAM_BSS_ATTR;
+static ml_stream_t s_stream EXT_RAM_BSS_ATTR;
 static ml_fromradio_t s_fr EXT_RAM_BSS_ATTR;
 static ml_stats_t s_stats EXT_RAM_BSS_ATTR;
 static ml_recent_t s_recent[ML_RECENT_MAX] EXT_RAM_BSS_ATTR;
@@ -203,9 +209,9 @@ static void send_session_frame(bool want_config)
     xSemaphoreGive(s_tx_lock);
 }
 
+/* never resets the reassembler: only a quiet gap may (ml_stream_gap) */
 static void start_handshake(void)
 {
-    ml_reasm_init(&s_reasm);
     s_state = ST_HANDSHAKE;
     s_hs_at_us = esp_timer_get_time();
     s_stats.handshakes++;
@@ -253,6 +259,16 @@ static void on_dm(const ml_packet_t *p)
     {
         s_stats.strangers++;
         ESP_LOGD(TAG, "DM from %s (not allowed): dropped", from);
+        return;
+    }
+
+    /* not PKI / not the pinned key: the sender is NOT proven (anyone can
+     * put an allowed `from` on a channel packet), so no reply, no event,
+     * no WARN: only the counter and the recent list (review 2026-12-09) */
+    if (v == ML_V_NOT_PKI || v == ML_V_KEY)
+    {
+        s_stats.unproven++;
+        ESP_LOGD(TAG, "DM claiming %s: %s, dropped", from, ml_verdict_word(v));
         return;
     }
 
@@ -309,7 +325,9 @@ static void on_frame(const uint8_t *body, size_t len)
             break;
         case ML_FR_PACKET:
             s_stats.packets++;
-            if (s_my_node != 0 && s_fr.pkt.to == s_my_node)
+            /* only a READY session's packets reach the gate */
+            if (s_state == ST_READY && s_my_node != 0 &&
+                s_fr.pkt.to == s_my_node)
             {
                 on_dm(&s_fr.pkt);
             }
@@ -317,6 +335,31 @@ static void on_frame(const uint8_t *body, size_t len)
         default:
             break;
     }
+}
+
+/* boot_epoch = the first valid clock, moved to "now" by every later clock
+ * step (an RTC that was behind at boot would otherwise leave it too early,
+ * and a command captured before the reboot would pass; review 2026-12-09) */
+static void track_clock(int64_t now_us)
+{
+    if (!rtc_manager_time_valid())
+    {
+        return;
+    }
+
+    int64_t wall = (int64_t)time(NULL);
+    int64_t off = wall - now_us / 1000000;
+
+    if (s_auth.boot_epoch == 0)
+    {
+        s_auth.boot_epoch = wall;
+    }
+    else if (off - s_wall_off > ML_STEP_S || s_wall_off - off > ML_STEP_S)
+    {
+        s_auth.boot_epoch = wall;
+        ESP_LOGI(TAG, "clock stepped: commands older than now refused");
+    }
+    s_wall_off = off;
 }
 
 static void task(void *arg)
@@ -331,14 +374,12 @@ static void task(void *arg)
         bool up = usb_acm_cli_connected();
         int64_t now = esp_timer_get_time();
 
-        if (s_auth.boot_epoch == 0 && rtc_manager_time_valid())
-        {
-            s_auth.boot_epoch = (int64_t)time(NULL);
-        }
+        track_clock(now);
 
         if (!up)
         {
             s_state = ST_WAIT_PORT;
+            ml_stream_lost(&s_stream);
         }
         else if (!was_up ||
                  (s_state == ST_HANDSHAKE && now - s_hs_at_us > ML_HS_RETRY_US))
@@ -353,16 +394,29 @@ static void task(void *arg)
         }
         was_up = up;
 
-        if (xQueueReceive(s_rxq, &c, pdMS_TO_TICKS(200)) != pdTRUE)
+        /* a full queue means usb_acm_cli may have dropped a chunk (it never
+         * blocks): alignment can no longer be trusted */
+        if (uxQueueMessagesWaiting(s_rxq) >= ML_RXQ_LEN)
         {
+            s_rxq_full++;
+            ml_stream_lost(&s_stream);
+        }
+        if (xQueueReceive(s_rxq, &c, pdMS_TO_TICKS(100)) != pdTRUE)
+        {
+            /* a quiet line is a frame boundary: (re)sync there, only there */
+            if (up && esp_timer_get_time() - s_last_rx_us >= ML_GAP_US)
+            {
+                ml_stream_gap(&s_stream);
+            }
             continue;
         }
+        s_last_rx_us = esp_timer_get_time();
         for (uint16_t i = 0; i < c.len && i < sizeof(c.data); i++)
         {
-            size_t n = ml_reasm_byte(&s_reasm, c.data[i]);
+            size_t n = ml_stream_byte(&s_stream, c.data[i]);
             if (n > 0)
             {
-                on_frame(s_reasm.body, n);
+                on_frame(s_stream.r.body, n);
             }
         }
     }
@@ -443,13 +497,16 @@ void ml_status_json(cJSON *o)
     cJSON *st = cJSON_AddObjectToObject(o, "stats");
     cJSON_AddNumberToObject(st, "frames", s_stats.frames);
     cJSON_AddNumberToObject(st, "decode_errors", s_stats.decode_errors);
-    cJSON_AddNumberToObject(st, "loose_bytes", s_reasm.loose);
-    cJSON_AddNumberToObject(st, "bad_lengths", s_reasm.bad_len);
+    cJSON_AddBoolToObject(st, "synced", s_stream.synced);
+    cJSON_AddNumberToObject(st, "desyncs", s_stream.desyncs);
+    cJSON_AddNumberToObject(st, "discarded_bytes", s_stream.discarded);
+    cJSON_AddNumberToObject(st, "rxq_full", s_rxq_full);
     cJSON_AddNumberToObject(st, "packets", s_stats.packets);
     cJSON_AddNumberToObject(st, "dms", s_stats.dms);
     cJSON_AddNumberToObject(st, "accepted", s_stats.accepted);
     cJSON_AddNumberToObject(st, "refused", s_stats.refused);
     cJSON_AddNumberToObject(st, "strangers", s_stats.strangers);
+    cJSON_AddNumberToObject(st, "unproven", s_stats.unproven);
     cJSON_AddNumberToObject(st, "sent", s_stats.sent);
     cJSON_AddNumberToObject(st, "send_errors", s_stats.send_errors);
     cJSON_AddNumberToObject(st, "handshakes", s_stats.handshakes);
@@ -500,7 +557,7 @@ esp_err_t mesh_link_init(void)
     s_rxq = xQueueCreateStatic(ML_RXQ_LEN, sizeof(bridge_chunk_t), s_rxq_store,
                                &s_rxq_buf);
     ml_auth_state_init(&s_auth);
-    ml_reasm_init(&s_reasm);
+    ml_stream_init(&s_stream);
     ml_events_register();
     (void)ml_http_register();
     return ml_settings_register();
@@ -540,6 +597,16 @@ esp_err_t mesh_link_start(void)
              (unsigned)cfg->auth.n_allow, cfg->auth.n_allow == 1 ? "" : "s",
              cfg->auth.require_pki ? "required" : "optional",
              (unsigned)cfg->auth.window_s);
+    for (int i = 0; i < cfg->auth.n_allow; i++)
+    {
+        if (!cfg->auth.allow[i].key_set)
+        {
+            /* PKI then proves only "the key the node stored for that number",
+             * which it learned from a NodeInfo, possibly a forged one */
+            ESP_LOGW(TAG, "allow '%s' has no pinned key: pin it (GET /api/mesh "
+                     "recent[].key)", cfg->auth.allow[i].name);
+        }
+    }
     if (!usb_acm_cli_gps_enabled() && !usb_acm_cli_console_enabled())
     {
         ESP_LOGW(TAG, "usb_acm_cli gps and console are both off: the port "
@@ -554,7 +621,13 @@ esp_err_t mesh_link_stop(void)
     {
         s_started = false;
         (void)usb_acm_cli_untap(s_rxq);
+        /* the task notices within one 100 ms receive; never reuse its
+         * static stack/TCB while it still runs */
+        for (int i = 0; i < 20 && s_task != NULL; i++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
     }
     s_state = ST_OFF;
-    return ESP_OK;
+    return (s_task == NULL) ? ESP_OK : ESP_ERR_TIMEOUT;
 }

@@ -218,14 +218,17 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
     size_t tl[24];
     int n = 0;
 
-    if (len > ML_TEXT_MAX)
+    /* a command whose meaning would change by cutting it is refused, never
+     * run cut (review 2026-12-09): over 200 bytes, over 24 words, args over
+     * 47 characters */
+    if (txt == NULL || len > ML_TEXT_MAX)
     {
-        len = ML_TEXT_MAX;
+        return false;
     }
     memcpy(buf, txt, len);
     buf[len] = '\0';
 
-    for (size_t i = 0; i < len && n < 24;)
+    for (size_t i = 0; i < len;)
     {
         while (i < len && isspace((unsigned char)buf[i]))
         {
@@ -234,6 +237,10 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
         if (i >= len)
         {
             break;
+        }
+        if (n >= 24)
+        {
+            return false;
         }
         size_t s = i;
         while (i < len && !isspace((unsigned char)buf[i]))
@@ -278,7 +285,7 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
         size_t need = tl[k] + (at ? 1 : 0);
         if (at + need >= sizeof(out->args))
         {
-            break;                           /* args beyond 47 chars: cut */
+            return false;                    /* args beyond 47 chars */
         }
         if (at)
         {
@@ -381,7 +388,10 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
         {
             return ML_V_BEFORE_BOOT;
         }
-        if (out->t < st->last_t[out->sender])
+        /* strictly newer than the sender's last: an equal time is a replay
+         * even after its id left the seen ring (one timed command per
+         * second per sender; review 2026-12-09) */
+        if (out->t <= st->last_t[out->sender])
         {
             return ML_V_REPLAY;
         }
