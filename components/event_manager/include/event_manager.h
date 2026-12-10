@@ -265,6 +265,13 @@ void event_manager_reapply(const char *action);
 esp_err_t event_manager_register_value_age(const char *name,
                                            em_value_age_t age);
 
+/**
+ * Read one pull value by name, the way a template's `${name}` resolves it
+ * ("autopid.SOC", "battery.voltage", "time.iso", ...; 2026-12-09, for the
+ * scripts' value() binding). ESP_ERR_NOT_FOUND: no provider for it.
+ */
+esp_err_t event_manager_value_read(const char *name, char *out, size_t out_len);
+
 /** Copy @p ev into the queue (never blocks; drop-oldest when full).
  *  ts_us is stamped here when the caller left it 0. Any task, not ISRs. */
 esp_err_t event_manager_publish(const em_event_t *ev);

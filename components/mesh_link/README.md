@@ -91,6 +91,38 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
   - `to` is "!hex", a decimal node number, an `allow` name, or `"last"` (the sender of the last accepted command);
   - `text` is template-expanded by the rule engine and cut to 200 bytes on a UTF-8 boundary.
 
+### Commands as scripts: more commands than rules (2026-12-09)
+
+The rule table holds 16 rules, so one rule per command does not scale. **One rule pipes every command into a script named after it:**
+
+```json
+{"name":"mesh_dispatch","on":"mesh.cmd","do":"script.run","with":{"name":"mesh_${cmd}"}}
+```
+
+`STATUS` runs `/data/scripts/mesh_STATUS.be`, `LOCK` runs `mesh_LOCK.be`, and so on. Adding a command means adding a script, plus its word in `commands`.
+
+**What the script sees:** `evt_cmd`, `evt_args`, `evt_from`, `evt_sender`, `evt_t`, `evt_pki`.
+
+**Berry bindings** (registered by mesh_link through `script_engine_register_text_binding()`, a generic hook in script_engine):
+
+- `mesh_reply(text)`: a DM (up to 200 bytes) to the sender of the last accepted command. true when sent, nil when not.
+- `mesh_send(to, text)`: a DM to "!hex", a decimal node, or an allow name.
+- `value(name)`: any value a rule template sees (`autopid.SOC`, `battery.voltage`, `time.iso`); nil when unknown. Added to script_engine for every script, not only mesh ones.
+
+A word with no script gets no answer: keep `commands` in step with the scripts, so an unknown word is refused (`unknown_cmd`) with a reply.
+
+```berry
+# mesh_STATUS.be
+def v(name, unit)
+  var x = value(name)
+  if x == nil return '?' end
+  return x + unit
+end
+mesh_reply('SOC ' + v('autopid.SOC', '%') + ' 12V ' + v('battery.voltage', 'V'))
+```
+
+### Single rules
+
 Examples:
 
 ```json

@@ -233,6 +233,15 @@ esp_err_t em_value_resolve(const char *name, char *out, size_t out_len)
     return (i < 0) ? ESP_ERR_NOT_FOUND : s_values[i].read(name, out, out_len);
 }
 
+esp_err_t event_manager_value_read(const char *name, char *out, size_t out_len)
+{
+    if (name == NULL || out == NULL || out_len == 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return em_value_resolve(name, out, out_len);
+}
+
 bool em_selector_known(const char *selector)
 {
     for (int s = 0; s < s_n_sources; s++)

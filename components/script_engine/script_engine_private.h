@@ -69,6 +69,10 @@ int se_b_digital_write(bvm *vm);
 int se_b_digital_pwm(bvm *vm);
 void se_bind_can_globals(bvm *vm);
 
+/* value() and the text bindings other components registered
+ * (script_engine_ext.c, 2026-12-09) */
+void se_ext_bindings_register(bvm *vm);
+
 esp_err_t script_engine_register_cli(void);
 
 /* ---- settings (script_engine_settings.c) ------------------------------------ */

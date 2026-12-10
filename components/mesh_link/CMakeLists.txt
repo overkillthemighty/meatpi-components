@@ -11,7 +11,7 @@ idf_component_register(
     # Research (2026-12-09, not upstream): a stock Meshtastic node on the USB
     # port as the device's mesh radio, over usb_acm_cli's raw tap; commands
     # authenticated here, acted on by event_manager rules.
-    PRIV_REQUIRES usb_acm_cli bridge_manager event_manager settings_manager
+    PRIV_REQUIRES usb_acm_cli bridge_manager event_manager script_engine settings_manager
                   log_manager http_server_manager esp_http_server rtc_manager
                   esp_timer esp_hw_support espressif__cjson
 )
