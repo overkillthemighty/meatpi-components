@@ -41,6 +41,11 @@
  *
  * Settings live in usb_acm_cli_settings.c (standard section 4.1); the fix
  * cache and the dongle's poll task in usb_acm_cli_poll.c.
+ *
+ * The port (2026-12-09): the bound device is a {chip, instance} pair, so a
+ * USB-UART bridge (CP210x, usb_acm_cli_cp210x.c) serves everything above
+ * exactly like a CDC-ACM device. Only attach and the two bulk transfers
+ * know the chip; the per-chip rules are pure (usb_acm_port.c).
  */
 #include "usb_acm_cli.h"
 
@@ -81,14 +86,23 @@ static const char *TAG = "usb_acm_cli";
 #define ACM_PROMPT            "esp>"
 #define ACM_QUIET_FALLBACK_MS 2000
 
-#define ACM_ESP32_VID      0x303A
-#define ACM_ESP32_JTAG_PID 0x1001
-
 /* ---- state ---------------------------------------------------------------- */
 
 static bool s_started;
 
-static struct usbh_cdc_acm *volatile s_acm;   /* the bound instance */
+/* the bound device: one slot per chip kind, published through s_port once
+ * filled (readers copy the pointer once per operation, as they did with
+ * the bare CDC-ACM instance) */
+typedef struct
+{
+    usb_acm_port_kind_t kind;
+    void *dev;                  /* struct usbh_cdc_acm * / struct usbh_cp210x * */
+    uint16_t vid;
+    uint16_t pid;
+} acm_port_t;
+
+static acm_port_t s_slots[2] EXT_RAM_BSS_ATTR;
+static acm_port_t *volatile s_port;
 
 static StreamBufferHandle_t s_rx_sb;
 static StaticStreamBuffer_t s_rx_sb_buf;
@@ -126,13 +140,39 @@ static bool reader_wanted(void)
     return usb_acm_cli_settings_gps() || usb_acm_cli_settings_console();
 }
 
+/* ---- the chip's bulk transfers -------------------------------------------- */
+
+static int port_in(const acm_port_t *p, uint8_t *buf, uint32_t len,
+                   uint32_t timeout_ms)
+{
+    if (p->kind == USB_ACM_PORT_CP210X)
+    {
+        return usb_acm_cli_cp210x_in(p->dev, buf, len, timeout_ms);
+    }
+
+    return usbh_cdc_acm_bulk_in_transfer((struct usbh_cdc_acm *)p->dev, buf,
+                                         len, timeout_ms);
+}
+
+static int port_out(const acm_port_t *p, uint8_t *buf, uint32_t len,
+                    uint32_t timeout_ms)
+{
+    if (p->kind == USB_ACM_PORT_CP210X)
+    {
+        return usb_acm_cli_cp210x_out(p->dev, buf, len, timeout_ms);
+    }
+
+    return usbh_cdc_acm_bulk_out_transfer((struct usbh_cdc_acm *)p->dev, buf,
+                                          len, timeout_ms);
+}
+
 /* ---- write ---------------------------------------------------------------- */
 
 static esp_err_t acm_write(const uint8_t *data, size_t len)
 {
-    struct usbh_cdc_acm *acm = s_acm;
+    const acm_port_t *port = s_port;
 
-    if (acm == NULL || s_tx_dma == NULL)
+    if (port == NULL || s_tx_dma == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -153,8 +193,7 @@ static esp_err_t acm_write(const uint8_t *data, size_t len)
 
         memcpy(s_tx_dma, data + sent, chunk); /* PSRAM → internal DMA */
 
-        int r = usbh_cdc_acm_bulk_out_transfer(acm, s_tx_dma,
-                                               (uint32_t)chunk, 3000);
+        int r = port_out(port, s_tx_dma, (uint32_t)chunk, 3000);
 
         if (r <= 0)
         {
@@ -236,16 +275,15 @@ static void rx_task(void *arg)
 
     while (s_rx_run)
     {
-        struct usbh_cdc_acm *acm = s_acm;
+        const acm_port_t *port = s_port;
 
-        if (acm == NULL || s_rx_dma == NULL)
+        if (port == NULL || s_rx_dma == NULL)
         {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
-        int r = usbh_cdc_acm_bulk_in_transfer(acm, s_rx_dma, ACM_DMA_CHUNK,
-                                              200);
+        int r = port_in(port, s_rx_dma, ACM_DMA_CHUNK, 200);
 
         if (r > 0)
         {
@@ -270,30 +308,26 @@ static void rx_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* ---- CherryUSB class callbacks (attach/detach) ----------------------------- */
+/* ---- the port: attach/detach from any chip back-end ------------------------- */
 
-void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
+void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
+                             uint16_t vid, uint16_t pid, uint8_t intf)
 {
-    /* An ESP32-S3's ROM/bootloader USB-Serial-JTAG (303A:1001) is on the
-     * pads for ~1.5 s after a power-on: the ESPNetLink's app detaches
-     * it before its real composite device (303A:4007) enumerates. Never
-     * bind it: the DTR/RTS line sequence below is exactly what resets
-     * the chip (espnetlink-fw docs, 2026-08-23). */
-    if (cdc_acm_class->hport != NULL &&
-        cdc_acm_class->hport->device_desc.idVendor == ACM_ESP32_VID &&
-        cdc_acm_class->hport->device_desc.idProduct == ACM_ESP32_JTAG_PID)
-    {
-        ESP_LOGD(TAG, "ignoring ESP32 serial-JTAG (boot window)");
-        return;
-    }
+    /* fill the slot that is NOT published, then publish it: a reader that
+     * copied the old pointer never sees a half-written {chip, instance} */
+    acm_port_t *slot = (s_port == &s_slots[0]) ? &s_slots[1] : &s_slots[0];
+
+    slot->kind = kind;
+    slot->dev = dev;
+    slot->vid = vid;
+    slot->pid = pid;
 
     /* no xStreamBufferReset here: the RX task may be mid-send (it is the
      * buffer's one writer), usb_acm_cli_command() drains stale bytes
      * reader-side before every request instead */
     usb_acm_nmea_init(&s_nmea);   /* a new device: console until it says NMEA */
     s_nmea_mode = false;
-    s_acm = cdc_acm_class;
-    (void)usbh_cdc_acm_set_line_state(cdc_acm_class, true, true); /* DTR+RTS */
+    s_port = slot;
 
     /* the reader starts with the device while either switch is on (the
      * DMA buffers may come a moment later at start(): the task waits) */
@@ -305,31 +339,82 @@ void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
                                       &s_rx_tcb);
     }
 
-    ESP_LOGI(TAG, "CDC-ACM device attached (intf %u)%s",
-             cdc_acm_class->intf,
+    ESP_LOGI(TAG, "%s device %04X:%04X attached (intf %u)%s",
+             usb_acm_port_word(kind), vid, pid, intf,
              reader_wanted() ? "" : ": not read, both switches are off");
+}
+
+void usb_acm_cli_port_detach(void *dev)
+{
+    const acm_port_t *port = s_port;
+
+    if (port != NULL && port->dev == dev)
+    {
+        s_port = NULL;
+        s_nmea_mode = false;
+        ESP_LOGI(TAG, "%s device detached", usb_acm_port_word(port->kind));
+    }
+}
+
+/* ---- CherryUSB CDC-ACM class callbacks -------------------------------------- */
+
+void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
+{
+    uint16_t vid = 0;
+    uint16_t pid = 0;
+
+    if (cdc_acm_class->hport != NULL)
+    {
+        vid = cdc_acm_class->hport->device_desc.idVendor;
+        pid = cdc_acm_class->hport->device_desc.idProduct;
+    }
+
+    /* An ESP32-S3's ROM/bootloader USB-Serial-JTAG (303A:1001) is on the
+     * pads for ~1.5 s after a power-on: the ESPNetLink's app detaches
+     * it before its real composite device (303A:4007) enumerates. Never
+     * bind it: the DTR/RTS line sequence below is exactly what resets
+     * the chip (espnetlink-fw docs, 2026-08-23). */
+    if (usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, vid, pid))
+    {
+        ESP_LOGD(TAG, "ignoring ESP32 serial-JTAG (boot window)");
+        return;
+    }
+
+    (void)usbh_cdc_acm_set_line_state(cdc_acm_class, true, true); /* DTR+RTS */
+    usb_acm_cli_port_attach(USB_ACM_PORT_CDC_ACM, cdc_acm_class, vid, pid,
+                            cdc_acm_class->intf);
 }
 
 void usbh_cdc_acm_stop(struct usbh_cdc_acm *cdc_acm_class)
 {
-    if (s_acm == cdc_acm_class)
-    {
-        s_acm = NULL;
-        s_nmea_mode = false;
-        ESP_LOGI(TAG, "CDC-ACM device detached");
-    }
+    usb_acm_cli_port_detach(cdc_acm_class);
 }
 
 /* ---- public API ------------------------------------------------------------ */
 
 bool usb_acm_cli_connected(void)
 {
-    return s_acm != NULL;
+    return s_port != NULL;
 }
 
 bool usb_acm_cli_reading(void)
 {
-    return s_acm != NULL && s_rx_task != NULL;
+    return s_port != NULL && s_rx_task != NULL;
+}
+
+bool usb_acm_cli_takes_poll(void)
+{
+    const acm_port_t *port = s_port;
+
+    return port != NULL &&
+           usb_acm_port_takes_poll(port->kind, port->vid, port->pid);
+}
+
+const char *usb_acm_cli_port(void)
+{
+    const acm_port_t *port = s_port;
+
+    return (port != NULL) ? usb_acm_port_word(port->kind) : NULL;
 }
 
 bool usb_acm_cli_gps_enabled(void)
@@ -365,7 +450,7 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
         return ESP_ERR_NOT_SUPPORTED; /* the console is off: nothing is sent */
     }
 
-    if (s_acm == NULL)
+    if (s_port == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -453,7 +538,7 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
 
 static esp_err_t ep_send(const uint8_t *data, size_t len)
 {
-    if (s_acm == NULL)
+    if (s_port == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }

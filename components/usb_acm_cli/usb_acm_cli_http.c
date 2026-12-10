@@ -70,6 +70,20 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "nmea_sentences", usb_acm_cli_nmea_sentences());
     cJSON_AddBoolToObject(o, "gps", usb_acm_cli_gps_enabled());
     cJSON_AddBoolToObject(o, "console", usb_acm_cli_console_enabled());
+
+    /* 2026-12-09: the chip behind the port ("cdc_acm" / "cp210x"), null
+     * when nothing is bound */
+    const char *port = usb_acm_cli_port();
+
+    if (port != NULL)
+    {
+        cJSON_AddStringToObject(o, "port", port);
+    }
+    else
+    {
+        cJSON_AddNullToObject(o, "port");
+    }
+
     return send_json(req, o);
 }
 
