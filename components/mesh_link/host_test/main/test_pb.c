@@ -209,8 +209,131 @@ static void test_encode_refusals(void)
     TEST_ASSERT_EQUAL_UINT(0, ml_pb_frame_heartbeat(NULL, 0));
 }
 
+/* ---- the sync guard: a forged frame inside a payload never comes out ---- */
+
+static uint8_t s_framed[600];
+
+static size_t frame_of(const uint8_t *body, size_t n)
+{
+    s_framed[0] = 0x94;
+    s_framed[1] = 0xC3;
+    s_framed[2] = (uint8_t)(n >> 8);
+    s_framed[3] = (uint8_t)n;
+    memcpy(s_framed + 4, body, n);
+    return n + 4;
+}
+
+/* feed through the guard; count frames, remember whether a decoded frame was
+ * the forged one (a DM from the allowed sender) */
+static int sfeed(ml_stream_t *s, const uint8_t *b, size_t n, bool *forged)
+{
+    static ml_fromradio_t fr;
+    int frames = 0;
+
+    for (size_t i = 0; i < n; i++)
+    {
+        size_t got = ml_stream_byte(s, b[i]);
+        if (got)
+        {
+            frames++;
+            if (ml_pb_decode(s->r.body, got, &fr) && fr.kind == ML_FR_PACKET &&
+                fr.pkt.from == 0x1a2b3c9c)
+            {
+                *forged = true;
+            }
+        }
+    }
+    return frames;
+}
+
+static void test_stream_aligned_carrier_is_one_frame(void)
+{
+    static ml_stream_t s;
+    bool forged = false;
+    size_t n = frame_of(FR_CARRIER, sizeof(FR_CARRIER));
+
+    ml_stream_init(&s);
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_INT(1, sfeed(&s, s_framed, n, &forged));
+    TEST_ASSERT_FALSE(forged);
+    TEST_ASSERT_TRUE(s.synced);
+    TEST_ASSERT_EQUAL_UINT32(0, s.desyncs);
+}
+
+static void test_stream_no_gap_no_frames(void)
+{
+    static ml_stream_t s;
+    bool forged = false;
+    size_t n = frame_of(FR_CARRIER, sizeof(FR_CARRIER));
+
+    /* not synced (attach mid-stream): everything is discarded, even a
+     * stream that STARTS at the forged frame */
+    ml_stream_init(&s);
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, s_framed + 4 + FR_CARRIER_FORGED_AT,
+                                   n - 4 - FR_CARRIER_FORGED_AT, &forged));
+    TEST_ASSERT_FALSE(forged);
+    TEST_ASSERT_EQUAL_UINT32(n - 4 - FR_CARRIER_FORGED_AT, s.discarded);
+}
+
+static void test_stream_drop_mid_frame_desyncs(void)
+{
+    static ml_stream_t s;
+    bool forged = false;
+    size_t n = frame_of(FR_CARRIER, sizeof(FR_CARRIER));
+
+    /* a chunk lost right before the forged frame: the rest (which starts
+     * exactly at the forged 0x94) must not produce it */
+    ml_stream_init(&s);
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, s_framed, 10, &forged));
+    ml_stream_lost(&s);
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, s_framed + 4 + FR_CARRIER_FORGED_AT,
+                                   n - 4 - FR_CARRIER_FORGED_AT, &forged));
+    TEST_ASSERT_FALSE(forged);
+    TEST_ASSERT_EQUAL_UINT32(1, s.desyncs);
+
+    /* the next quiet gap resyncs; a real frame then comes out */
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_INT(1, sfeed(&s, TX_HEARTBEAT, sizeof(TX_HEARTBEAT), &forged));
+}
+
+static void test_stream_loose_byte_desyncs(void)
+{
+    static ml_stream_t s;
+    bool forged = false;
+    size_t n = frame_of(FR_HELLO_PKI, sizeof(FR_HELLO_PKI));
+
+    /* synced, one stray byte between frames (lost alignment): the forged
+     * frame right behind it is discarded */
+    ml_stream_init(&s);
+    ml_stream_gap(&s);
+    const uint8_t stray = 0x42;
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, &stray, 1, &forged));
+    TEST_ASSERT_FALSE(s.synced);
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, s_framed, n, &forged));
+    TEST_ASSERT_FALSE(forged);
+
+    /* a bad length is lost alignment too */
+    ml_stream_gap(&s);
+    const uint8_t bad[] = { 0x94, 0xC3, 0x7F, 0xFF };
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, bad, sizeof(bad), &forged));
+    TEST_ASSERT_FALSE(s.synced);
+
+    /* a gap in the middle of a frame counts, and restarts clean */
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_INT(0, sfeed(&s, s_framed, 20, &forged));
+    uint32_t d = s.desyncs;
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_UINT32(d + 1, s.desyncs);
+    TEST_ASSERT_EQUAL_INT(1, sfeed(&s, TX_HEARTBEAT, sizeof(TX_HEARTBEAT), &forged));
+}
+
 void run_pb_tests(void)
 {
+    RUN_TEST(test_stream_aligned_carrier_is_one_frame);
+    RUN_TEST(test_stream_no_gap_no_frames);
+    RUN_TEST(test_stream_drop_mid_frame_desyncs);
+    RUN_TEST(test_stream_loose_byte_desyncs);
     RUN_TEST(test_reasm_frames_and_log_text);
     RUN_TEST(test_reasm_bad_length_resyncs);
     RUN_TEST(test_decode_hello_pki_dm);

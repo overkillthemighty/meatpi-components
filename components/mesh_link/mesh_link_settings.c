@@ -84,8 +84,17 @@ static esp_err_t parse_sender(const cJSON *item, ml_sender_t *out, char *err,
     const char *node = str_of(item, "node");
     const char *key = str_of(item, "key");
 
+    uint32_t scratch;
+
     memset(out, 0, sizeof(*out));
     snprintf(out->name, sizeof(out->name), "%s", name);
+    /* mesh.send's `to` reads "last" and node ids before names */
+    if (strcmp(name, "last") == 0 || ml_parse_node(name, &scratch))
+    {
+        snprintf(err, err_len, "allow: the name \"%s\" is reserved (\"last\" "
+                 "or a node id); pick another", name);
+        return ESP_ERR_INVALID_ARG;
+    }
     if (!ml_parse_node(node, &out->node))
     {
         snprintf(err, err_len, "allow '%s': node \"%s\" is not a node id "

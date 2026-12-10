@@ -191,11 +191,59 @@ static void test_before_boot_and_replay(void)
     /* an older time under a new id */
     snprintf(t, sizeof(t), "UNLOCK %lld", NOW - 6);
     TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, check(dm(USER, 3, KEY_J, t)));
-    /* the same second under a new id is fine; per sender */
+    /* the same second under a new id is refused too (strictly newer); the
+     * next second passes; times are per sender */
     snprintf(t, sizeof(t), "UNLOCK %lld", NOW - 5);
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(USER, 4, KEY_J, t)));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, check(dm(USER, 4, KEY_J, t)));
+    snprintf(t, sizeof(t), "UNLOCK %lld", NOW - 4);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(USER, 5, KEY_J, t)));
     snprintf(t, sizeof(t), "LOCK %lld", NOW - 6);
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(HA, 5, KEY_X, t)));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(HA, 6, KEY_X, t)));
+}
+
+static void test_replay_after_ring_eviction(void)
+{
+    char t[40];
+
+    /* the review's case: LOCK T accepted, 16 other DMs push its id out of
+     * the seen ring, the very same packet comes back inside the window */
+    setup();
+    snprintf(t, sizeof(t), "LOCK %lld", NOW - 30);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(USER, 777, KEY_J, t)));
+    for (uint32_t id = 1000; id < 1000 + ML_SEEN_MAX; id++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(HA, id, KEY_X, "S")));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, check(dm(USER, 777, KEY_J, t)));
+}
+
+static void test_cut_commands_are_refused(void)
+{
+    char t[260];
+
+    setup();
+    s_cfg.commands[0] = '\0';
+    /* args of 48 characters (one over) */
+    snprintf(t, sizeof(t), "ECHO %s 1796871725",
+             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(dm(USER, 1, KEY_J, t)));
+    /* 47 characters fit */
+    snprintf(t, sizeof(t), "ECHO %s 1796871725",
+             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, check(dm(USER, 2, KEY_J, t)));
+    /* 25 words */
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT,
+                          check(dm(USER, 3, KEY_J, "E a b c d e f g h i j k l m n o p q r "
+                                                   "s t u v w 1796871726")));
+    /* over 200 bytes */
+    memset(t, 'x', 201);
+    t[0] = 'E';
+    t[1] = ' ';
+    t[201] = '\0';
+    dm(USER, 4, KEY_J, "");
+    s_pkt.payload = (const uint8_t *)t;
+    s_pkt.payload_len = 201;
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, check(&s_pkt));
 }
 
 static void test_seen_ring_wraps(void)
@@ -258,6 +306,8 @@ void run_auth_tests(void)
     RUN_TEST(test_format_and_unknown);
     RUN_TEST(test_time_window);
     RUN_TEST(test_before_boot_and_replay);
+    RUN_TEST(test_replay_after_ring_eviction);
+    RUN_TEST(test_cut_commands_are_refused);
     RUN_TEST(test_seen_ring_wraps);
     RUN_TEST(test_parse_node_key_and_words);
 }

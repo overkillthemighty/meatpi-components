@@ -35,8 +35,10 @@
  *   5. WORD is an open command (no time needed) or carries an epoch that is
  *      within +-window of our clock, not older than this boot's first valid
  *      clock (a reboot empties the replay memory, and everything queued
- *      before it is stale), not older than the sender's last accepted
- *      command, and (sender, packet id) was not seen yet.
+ *      before it is stale), strictly newer than the sender's last accepted
+ *      command (one timed command per second per sender), and (sender,
+ *      packet id) was not seen yet. A command that would have to be cut
+ *      (over 200 bytes, 24 words, or 47 characters of args) is FORMAT.
  * The packet id is inside the encryption nonce, so a replay is always the
  * same id: the seen-list catches it inside the window, the time outside it.
  */
