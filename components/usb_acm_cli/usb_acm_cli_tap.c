@@ -34,14 +34,35 @@
 
 #include "usb_acm_cli_private.h"
 
+static volatile int s_taps;
+
+bool usb_acm_cli_tapped(void)
+{
+    return s_taps > 0;
+}
+
+/* tap and untap come from one owner's start/stop (boot context), so the
+ * count needs no lock */
 esp_err_t usb_acm_cli_tap(void *queue)
 {
-    return usb_acm_cli_sub(queue, true);
+    esp_err_t err = usb_acm_cli_sub(queue, true);
+
+    if (err == ESP_OK)
+    {
+        s_taps++;
+    }
+    return err;
 }
 
 esp_err_t usb_acm_cli_untap(void *queue)
 {
-    return usb_acm_cli_sub(queue, false);
+    esp_err_t err = usb_acm_cli_sub(queue, false);
+
+    if (err == ESP_OK && s_taps > 0)
+    {
+        s_taps--;
+    }
+    return err;
 }
 
 esp_err_t usb_acm_cli_write(const uint8_t *data, size_t len)

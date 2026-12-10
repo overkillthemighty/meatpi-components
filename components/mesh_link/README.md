@@ -25,6 +25,20 @@ needs nothing more.
 - **Queued packets:** the node keeps packets for a client that connects late, and they arrive right after the handshake.
 - **All mesh traffic reaches the client** (30-45 packets / 90 s on the bench). The decoder skips everything but the few fields it needs, by protobuf tag, including FromRadio variants newer than the protobufs it was written against (2.8.1 sends field 19).
 
+## The sync guard (review 2026-12-09)
+
+The node streams other people's packet payloads raw, so a payload can carry a complete forged frame: `0x94 0xC3`, a length, a FromRadio "from the allowed sender, PKI, the pinned key, `LOCK <now>`". A reassembler that hunts for `0x94 0xC3` inside live data would parse it.
+
+`ml_stream_*` (pure) therefore:
+
+- **(re)syncs only at a quiet gap** of at least 500 ms (`ML_GAP_MS`). The node writes each frame in one burst: a 512 B frame takes 45 ms at 115200 baud, while its packets come seconds apart.
+- **treats a lost byte as lost alignment.** Once synced, the stream is frames back to back, so one byte outside a frame, a bad length, or a full RX queue (usb_acm_cli may then have dropped a chunk) loses alignment. Every byte is then discarded until the next gap.
+- **never resets the reassembler on a handshake.**
+
+Only a `ready` session's packets reach the gate. Host tests feed a stranger's broadcast that carries the forged frame (aligned, after a drop, after a stray byte, without a gap) and assert it never comes out.
+
+While a tap owns the port, `usb_acm_cli` never feeds the NMEA reader, so a channel text holding `$GPRMC,...` cannot become the device's GPS fix.
+
 ## The gate (`mesh_link_auth.c`, pure)
 
 A text DM to our node becomes a command only if:
@@ -35,11 +49,17 @@ A text DM to our node becomes a command only if:
 4. **WORD is in `open_cmds`** (no time needed; default `S,STATUS,PING`), **or it carries an epoch** that is:
    - within ±`window_s` of the WiCAN's clock;
    - not before this boot's first valid clock. A reboot empties the replay memory, and anything queued before it is stale. A command sent while the WiCAN slept is refused (`before_boot`), by design for now.
-   - not older than that sender's last accepted command.
+   - **strictly newer** than that sender's last accepted command (one timed command per second per sender), so a replay after its id left the seen ring still fails.
 5. **(sender, packet id) has not been seen** (the last 16). The packet id is part of the PKI nonce, so a replay always carries the same id: the seen-list catches it inside the window, and the time catches it outside.
 6. **WORD is in `commands`**, when that list is set (otherwise any word passes).
 
-**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back: `LOCK refused: stale`.
+A command that would have to be cut (over 200 bytes, over 24 words, or over 47 characters of args) is refused as `format`, never run cut.
+
+**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back: `LOCK refused: stale`. **Exception: `not_pki` and `wrong_key`.** The sender is not proven then (anyone can put an allowed `from` on a channel packet), so those get no reply, no event and a debug log only; they are counted as `unproven`.
+
+**Unpinned keys:** a sender without a pinned `key` is warned about at start. PKI then proves only "the key the node stored for that number", which the node learned from a NodeInfo, possibly a forged one. Pin every sender.
+
+**The clock:** `boot_epoch` moves to "now" on every clock step of more than 5 s. An RTC that was behind at boot cannot leave a replay window open.
 
 **Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`.
 
@@ -74,9 +94,15 @@ Examples:
 {"name":"mesh_status","on":"mesh.cmd","match":{"cmd":"STATUS"},"do":"mesh.send",
  "with":{"to":"${from}","text":"SOC ${autopid.SOC}% 12V ${battery.voltage}"}}
 {"name":"mesh_lock","on":"mesh.cmd","match":{"cmd":"LOCK"},"script":"volt_lock"}
-{"name":"mesh_lock_done","on":"script.done","match":{"name":"volt_lock"},
- "do":"mesh.send","with":{"to":"last","text":"LOCK ${value}"}}
+{"name":"mesh_reply","on":"script.done","do":"mesh.send",
+ "with":{"to":"last","text":"${value}"}}
 ```
+
+`script.done` carries only `value`, not the script's name. A script that
+answers over the mesh emits its own outcome (`emit('script','done','value',
+'LOCK ok')`). This one rule then relays every script's `done` to the last
+command's sender. Scripts that also run outside the mesh should emit
+something that is harmless to relay, or the rule should `match` a prefix.
 
 A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_args`, `evt_t`.
 
@@ -84,7 +110,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 - **`GET /api/mesh`:**
   - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
-  - `stats` {frames, decode_errors, loose_bytes, bad_lengths, packets, dms, accepted, refused, strangers, sent, send_errors, handshakes, heartbeats};
+  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats};
   - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
 - **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
 
@@ -115,8 +141,9 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 17 tests):
+Host suite (`host_test/`, 23 tests):
 
+- **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, and a gap mid-frame restarts clean;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
 - **decode of real 2.8.1 frames:**
   - a PKI DM with its key;
@@ -130,12 +157,14 @@ Host suite (`host_test/`, 17 tests):
 - **the gate:**
   - timed and open commands;
   - args;
-  - not-for-us cases;
+  - not-for-us cases (a `ready` session only, in the engine);
   - stranger, not PKI, wrong key, short key, PKI optional;
   - format;
   - unknown word, and an empty list = any word;
   - no clock, the window edges (±180 s accepted, ±181 s refused);
-  - before boot, same-id replay, an older time under a new id, the same second, per-sender times;
+  - before boot, same-id replay, an older or equal time under a new id, per-sender times;
+  - a replay after its id left the seen ring;
+  - commands that would be cut (args over 47 characters, 25 words, over 200 bytes);
   - the seen ring wrapping;
 - **node / key parsing.**
 
