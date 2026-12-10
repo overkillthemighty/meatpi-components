@@ -52,6 +52,10 @@ esp_err_t mesh_link_start(void);
 
 esp_err_t mesh_link_stop(void);
 
+/** true while a node session is ready; @p node gets "!2c3d4e5f" (cap >= 10)
+ *  whenever the node number is known. For the USB status line. */
+bool mesh_link_session(char *node, size_t cap);
+
 /** Send a text DM. @p to: "!hex", decimal, an allow-list name, or "last"
  *  (the sender of the last accepted command). The text is cut to 200 bytes
  *  on a UTF-8 boundary. ESP_ERR_INVALID_STATE: no node session. */

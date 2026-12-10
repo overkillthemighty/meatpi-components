@@ -45,6 +45,9 @@ typedef enum
     DEV_STATUS_USB_GPS,        /**< a USB GPS receiver                   */
     DEV_STATUS_USB_ETH,        /**< a USB Ethernet adapter               */
     DEV_STATUS_USB_OTHER,      /**< something WiCAN does not drive       */
+    DEV_STATUS_USB_SERIAL,     /**< a serial device usb_acm_cli bound (a
+                                    mesh radio, 2026-12-10): `product`
+                                    names it, `link` = its session is up */
 } dev_status_usb_kind_t;
 
 typedef struct
@@ -71,7 +74,7 @@ typedef struct
 typedef bool (*dev_status_usb_provider_t)(dev_status_usb_t *out);
 
 /** The wire spelling of a kind ("espnetlink" | "gps" | "eth" | "other" |
- *  "none"); pure. */
+ *  "serial" | "none"); pure. */
 const char *dev_status_manager_usb_kind_str(dev_status_usb_kind_t k);
 
 #ifdef __cplusplus
