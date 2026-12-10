@@ -101,7 +101,36 @@ static esp_err_t bind_reply(const char *text, const char *unused, char *out,
     (void)unused;
     (void)out;
     (void)out_len;
+    if (text == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
     return mesh_link_send("last", text, false, NULL);
+}
+
+/* mesh_report([to]) -> "sent 77 B seq 12", nil when not sent */
+static esp_err_t bind_report(const char *to, const char *unused, char *out,
+                             size_t out_len)
+{
+    (void)unused;
+    size_t len = 0;
+    uint16_t seq = 0;
+    esp_err_t err = ml_report_send(to, &len, &seq);
+
+    if (err == ESP_OK)
+    {
+        snprintf(out, out_len, "sent %u B seq %u", (unsigned)len, (unsigned)seq);
+    }
+    return err;
+}
+
+static esp_err_t act_report(const cJSON *with, const em_event_t *ev)
+{
+    (void)ev;
+    const cJSON *to = cJSON_GetObjectItemCaseSensitive(with, "to");
+
+    return ml_report_send(cJSON_IsString(to) ? to->valuestring : NULL, NULL,
+                          NULL);
 }
 
 static esp_err_t bind_send(const char *to, const char *text, char *out,
@@ -109,7 +138,7 @@ static esp_err_t bind_send(const char *to, const char *text, char *out,
 {
     (void)out;
     (void)out_len;
-    if (text == NULL)
+    if (to == NULL || text == NULL)
     {
         return ESP_ERR_INVALID_ARG;
     }
@@ -164,7 +193,19 @@ void ml_events_register(void)
 
     (void)event_manager_declare_source(&CMD);
     (void)event_manager_declare_source(&REFUSED);
+    static const em_action_t REPORT =
+    {
+        .name = "mesh.report",
+        .params_schema =
+            "{\"type\":\"object\",\"properties\":{"
+            "\"to\":{\"type\":\"string\",\"maxLength\":15}}}",
+        .run = act_report,
+        .blocking = true,
+    };
+
     (void)event_manager_register_action(&SEND);
+    (void)event_manager_register_action(&REPORT);
     (void)script_engine_register_text_binding("mesh_reply", bind_reply);
     (void)script_engine_register_text_binding("mesh_send", bind_send);
+    (void)script_engine_register_text_binding("mesh_report", bind_report);
 }
