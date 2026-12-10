@@ -1,0 +1,187 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file mesh_link_settings.c
+ * @brief The "mesh_link" settings (standard section 4.1), version 1.
+ *
+ * `allow` items: {name, node ("!1a2b3c9c" or decimal), key (64 hex digits
+ * of the sender's public key, or "" = any key)}. Off by default and with
+ * an empty allow-list: nothing is ever accepted until a sender is named.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_attr.h"
+
+#include "settings_manager.h"
+
+#include "mesh_link_private.h"
+
+static const settings_field_t ALLOW_ITEMS[] =
+{
+    SETTINGS_STR_REQ("name", 1, 15, ""),
+    SETTINGS_STR_REQ("node", 2, 10, ""),
+    SETTINGS_STR_LEN("key", 0, 64, ""),
+};
+
+static const settings_field_t FIELDS[] =
+{
+    SETTINGS_BOOL   ("enabled", false),
+    SETTINGS_ARRAY  ("allow", ML_ALLOW_MAX, ALLOW_ITEMS, SETTINGS_JSON([])),
+    SETTINGS_BOOL   ("require_pki", true),
+    SETTINGS_INT    ("window_s", 30, 900, 180),
+    SETTINGS_STR_LEN("open_cmds", 0, 63, "S,STATUS,PING"),
+    SETTINGS_STR_LEN("commands", 0, 127, ""),
+    SETTINGS_BOOL   ("reply_refusals", true),
+    SETTINGS_INT    ("heartbeat_s", 60, 900, 300),
+};
+
+static ml_config_t s_cfg EXT_RAM_BSS_ATTR;
+static bool s_configured;
+
+const ml_config_t *ml_settings_config(void)
+{
+    return &s_cfg;
+}
+
+bool ml_settings_is_configured(void)
+{
+    return s_configured;
+}
+
+static const char *str_of(const cJSON *o, const char *k)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+/* one allow item -> sender; err names what is wrong */
+static esp_err_t parse_sender(const cJSON *item, ml_sender_t *out, char *err,
+                              size_t err_len)
+{
+    const char *name = str_of(item, "name");
+    const char *node = str_of(item, "node");
+    const char *key = str_of(item, "key");
+
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", name);
+    if (!ml_parse_node(node, &out->node))
+    {
+        snprintf(err, err_len, "allow '%s': node \"%s\" is not a node id "
+                 "(!1a2b3c9c or 439041180)", name, node);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (key[0] != '\0')
+    {
+        if (!ml_parse_key(key, out->key))
+        {
+            snprintf(err, err_len, "allow '%s': key must be 64 hex digits "
+                     "(the sender's public key) or empty", name);
+            return ESP_ERR_INVALID_ARG;
+        }
+        out->key_set = true;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
+                           size_t err_len)
+{
+    const cJSON *allow = cJSON_GetObjectItemCaseSensitive(settings, "allow");
+    const cJSON *item = NULL;
+
+    memset(cfg, 0, sizeof(*cfg));
+    cJSON_ArrayForEach(item, allow)
+    {
+        if (cfg->auth.n_allow >= ML_ALLOW_MAX)
+        {
+            break;                           /* the schema caps the array */
+        }
+        ml_sender_t *s = &cfg->auth.allow[cfg->auth.n_allow];
+        if (parse_sender(item, s, err, err_len) != ESP_OK)
+        {
+            return ESP_ERR_INVALID_ARG;
+        }
+        for (int i = 0; i < cfg->auth.n_allow; i++)
+        {
+            if (cfg->auth.allow[i].node == s->node)
+            {
+                snprintf(err, err_len, "allow: node %s is listed twice",
+                         str_of(item, "node"));
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+        cfg->auth.n_allow++;
+    }
+
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(settings, "enabled");
+    cfg->enabled = cJSON_IsTrue(v);
+    v = cJSON_GetObjectItemCaseSensitive(settings, "require_pki");
+    cfg->auth.require_pki = !cJSON_IsFalse(v);
+    v = cJSON_GetObjectItemCaseSensitive(settings, "reply_refusals");
+    cfg->reply_refusals = !cJSON_IsFalse(v);
+    v = cJSON_GetObjectItemCaseSensitive(settings, "window_s");
+    cfg->auth.window_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 180;
+    v = cJSON_GetObjectItemCaseSensitive(settings, "heartbeat_s");
+    cfg->heartbeat_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 300;
+    snprintf(cfg->auth.open_cmds, sizeof(cfg->auth.open_cmds), "%s",
+             str_of(settings, "open_cmds"));
+    snprintf(cfg->auth.commands, sizeof(cfg->auth.commands), "%s",
+             str_of(settings, "commands"));
+    return ESP_OK;
+}
+
+static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
+{
+    static ml_config_t scratch EXT_RAM_BSS_ATTR;   /* validate is serialized */
+
+    return parse_all(settings, &scratch, err, err_len);
+}
+
+static esp_err_t on_apply(const cJSON *settings)
+{
+    char err[96];
+
+    if (parse_all(settings, &s_cfg, err, sizeof(err)) != ESP_OK)
+    {
+        return ESP_ERR_INVALID_ARG;          /* the manager falls back */
+    }
+    s_configured = true;
+    return ESP_OK;
+}
+
+esp_err_t ml_settings_register(void)
+{
+    static const settings_descriptor_t DESC =
+    {
+        .name = "mesh_link",
+        .version = 1,
+        .fields = FIELDS,
+        .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
+        .on_apply = on_apply,
+        .on_validate = on_validate,
+    };
+
+    return settings_manager_register(&DESC);
+}
