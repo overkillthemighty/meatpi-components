@@ -101,6 +101,28 @@ static void test_decode_hello_pki_dm(void)
     TEST_ASSERT_EQUAL_MEMORY("Hello", fr.pkt.payload, 5);
 }
 
+static void test_decode_transport_mechanism(void)
+{
+    static ml_fromradio_t fr;
+
+    /* the node marks what it received (field 21: LORA = 1); a broadcast
+     * vector without the field, and our own locally made NAKs, read 0 */
+    TEST_ASSERT_TRUE(ml_pb_decode(FR_HELLO_PKI, sizeof(FR_HELLO_PKI), &fr));
+    TEST_ASSERT_EQUAL_UINT32(1, fr.pkt.transport);
+    TEST_ASSERT_TRUE(ml_pb_decode(FR_ROUTING_ACK, sizeof(FR_ROUTING_ACK), &fr));
+    TEST_ASSERT_EQUAL_UINT32(1, fr.pkt.transport);
+    TEST_ASSERT_TRUE(ml_pb_decode(FR_BROADCAST, sizeof(FR_BROADCAST), &fr));
+    TEST_ASSERT_EQUAL_UINT32(0, fr.pkt.transport);
+
+    /* MQTT (5) and API (7), as a packet with only that field */
+    const uint8_t mqtt[] = { 0x12, 0x03, 0xa8, 0x01, 0x05 };
+    const uint8_t api[] = { 0x12, 0x03, 0xa8, 0x01, 0x07 };
+    TEST_ASSERT_TRUE(ml_pb_decode(mqtt, sizeof(mqtt), &fr));
+    TEST_ASSERT_EQUAL_UINT32(5, fr.pkt.transport);
+    TEST_ASSERT_TRUE(ml_pb_decode(api, sizeof(api), &fr));
+    TEST_ASSERT_EQUAL_UINT32(7, fr.pkt.transport);
+}
+
 static void test_decode_ha_dm_and_routing_ack(void)
 {
     static ml_fromradio_t fr;
@@ -378,6 +400,7 @@ void run_pb_tests(void)
     RUN_TEST(test_reasm_frames_and_log_text);
     RUN_TEST(test_reasm_bad_length_resyncs);
     RUN_TEST(test_decode_hello_pki_dm);
+    RUN_TEST(test_decode_transport_mechanism);
     RUN_TEST(test_decode_ha_dm_and_routing_ack);
     RUN_TEST(test_decode_session_variants);
     RUN_TEST(test_decode_truncated_never_overruns);

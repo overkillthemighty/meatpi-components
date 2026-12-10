@@ -196,3 +196,14 @@ size_t ml_rep_build(const ml_rep_dict_t *d, uint16_t seq, uint32_t epoch,
     }
     return at;
 }
+
+bool ml_report_port_refused(uint32_t port, char *err, size_t err_len)
+{
+    if (port != 257)
+    {
+        return false;
+    }
+    snprintf(err, err_len, "report_port 257 is Meshtastic's ATAK_FORWARDER; "
+             "use 256 (PRIVATE_APP) or 258 to 511");
+    return true;
+}

@@ -209,6 +209,7 @@ static bool decode_packet(rd_t *r, ml_packet_t *pkt)
             case 7: (void)rd_u32(r, wt, &pkt->rx_time); break;
             case 9: (void)rd_u32(r, wt, &pkt->hop_limit); break;
             case 15: (void)rd_u32(r, wt, &pkt->hop_start); break;
+            case 21: (void)rd_u32(r, wt, &pkt->transport); break;
             case 10:
                 if (rd_u32(r, wt, &b))
                 {

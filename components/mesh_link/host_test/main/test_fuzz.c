@@ -203,8 +203,65 @@ static void test_decoders_survive_random_garbage(void)
     }
 }
 
+/* ml_pb_routing_error on mutated Routing PAYLOADS (not only whole frames):
+ * an ACK, NAKs (NO_CHANNEL, the PKI refusals), the car's ACK with a newer
+ * field 4, and a repeated / out-of-order shape */
+static const uint8_t R_ACK[] = { 0x18, 0x00 };
+static const uint8_t R_NO_CHANNEL[] = { 0x18, 0x06 };
+static const uint8_t R_PKI_FAILED[] = { 0x18, 0x22 };
+static const uint8_t R_PKI_UNKNOWN[] = { 0x18, 0x23 };
+static const uint8_t R_PKI_SEND_FAIL[] = { 0x18, 0x27 };
+static const uint8_t R_CAR_ACK[] = { 0x18, 0x00, 0x22, 0x08, 0x16, 0xac, 0x4f,
+                                     0x4e, 0x16, 0xb9, 0xe5, 0x97 };
+static const uint8_t R_TWICE[] = { 0x18, 0x22, 0x08, 0x01, 0x18, 0x06 };
+
+static const seed_t ROUTING_SEEDS[] =
+{
+    SEED(R_ACK), SEED(R_NO_CHANNEL), SEED(R_PKI_FAILED), SEED(R_PKI_UNKNOWN),
+    SEED(R_PKI_SEND_FAIL), SEED(R_CAR_ACK), SEED(R_TWICE),
+};
+
+static void test_routing_error_survives_mutation(void)
+{
+    static uint8_t work[600];
+
+    for (size_t i = 0; i < sizeof(ROUTING_SEEDS) / sizeof(ROUTING_SEEDS[0]); i++)
+    {
+        const seed_t *s = &ROUTING_SEEDS[i];
+
+        for (size_t cut = 0; cut <= s->n; cut++)
+        {
+            uint8_t *b = malloc(cut ? cut : 1);
+            uint32_t e = 0;
+
+            TEST_ASSERT_NOT_NULL(b);
+            memcpy(b, s->p, cut);
+            (void)ml_pb_routing_error(b, cut, &e);
+            free(b);
+        }
+        for (int m = 0; m < 2000; m++)
+        {
+            size_t n;
+            uint32_t e = 0;
+
+            mutate(s, work, &n);
+
+            uint8_t *b = malloc(n ? n : 1);
+            TEST_ASSERT_NOT_NULL(b);
+            memcpy(b, work, n);
+            bool ok = ml_pb_routing_error(b, n, &e);
+            if (!ok)
+            {
+                TEST_ASSERT_TRUE(n > 0);     /* only a non-empty one is malformed */
+            }
+            free(b);
+        }
+    }
+}
+
 void run_fuzz_tests(void)
 {
+    RUN_TEST(test_routing_error_survives_mutation);
     RUN_TEST(test_decoders_survive_truncation_and_mutation);
     RUN_TEST(test_decoders_survive_random_garbage);
 }

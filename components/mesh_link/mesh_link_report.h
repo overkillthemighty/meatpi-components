@@ -82,3 +82,7 @@ typedef bool (*ml_rep_get_t)(const char *name, double *value, uint32_t *age_s,
 size_t ml_rep_build(const ml_rep_dict_t *d, uint16_t seq, uint32_t epoch,
                     uint8_t flags, ml_rep_get_t get, void *ctx, uint8_t *out,
                     size_t cap);
+
+/** report_port rule (2026-12-10): 256..511 is the private range, but 257 is
+ *  the assigned ATAK_FORWARDER. true + a sentence in @p err when refused. */
+bool ml_report_port_refused(uint32_t port, char *err, size_t err_len);
