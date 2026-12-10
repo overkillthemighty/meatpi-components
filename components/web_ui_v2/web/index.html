@@ -6011,7 +6011,10 @@ PAGES.usb=async(view,sub)=>{
       ...(u.device?[["Attached device",(u.device.product||"")+" ("+u.device.vid+":"+u.device.pid+", "+u.device.class+")"]]:[]),
       ["USB serial",serial]]));
     const on=!!(acm&&acm.connected&&!isRx);
-    acmOn=on&&!(acm&&acm.console===false);
+    /* 2026-12-09: the dongle's commands go only to the dongle (`dongle` false = another
+       device on the port, e.g. a radio behind a USB-UART bridge: no `lte -j` written
+       into its stream; an older firmware without the field polls as before) */
+    acmOn=on&&!(acm&&acm.console===false)&&!(acm&&acm.dongle===false);
     consEl.style.display=on?"":"none";consOff.style.display=on?"none":"";
     const showNl=onNl||on;
     nlEl.style.display=showNl?"":"none";nlOff.style.display=showNl?"none":"";

@@ -84,6 +84,10 @@ static esp_err_t status_handler(httpd_req_t *req)
         cJSON_AddNullToObject(o, "port");
     }
 
+    /* whether the bound device is the ESPNetLink, the only one the dongle's
+     * commands (the firmware's gps poll, the web UI's lte poll) go to */
+    cJSON_AddBoolToObject(o, "dongle", usb_acm_cli_takes_poll());
+
     return send_json(req, o);
 }
 
