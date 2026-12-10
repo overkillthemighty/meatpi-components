@@ -59,21 +59,33 @@ bool ml_pki_key_refused(bool require_pki, const char *name, const char *key,
     {
         return false;
     }
-    snprintf(err, err_len, "allow \"%s\": key is required while require_pki is "
-             "on (64 hex digits; GET /api/mesh lists a sender's key under "
-             "recent)", name);
+    /* worst case (15-char name) must fit SM_ERR_LEN (128) whole */
+    snprintf(err, err_len, "allow \"%s\": key required while require_pki is on "
+             "(64 hex; see GET /api/mesh recent)", name);
     return true;
 }
 
-void ml_sent_note(ml_sent_t *s, uint32_t id, uint32_t to)
+void ml_sent_note(ml_sent_t *s, uint32_t id, uint32_t to, int64_t at_us)
 {
-    /* `to` first: a reader that sees the new id sees its destination */
     s->to[s->next] = to;
+    s->at_us[s->next] = at_us;
     s->id[s->next] = id;
     s->next = (uint8_t)((s->next + 1) % ML_SENT_MAX);
 }
 
-bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to)
+void ml_sent_drop(ml_sent_t *s, uint32_t id)
+{
+    for (int i = 0; i < ML_SENT_MAX; i++)
+    {
+        if (id != 0 && s->id[i] == id)
+        {
+            s->id[i] = 0;
+        }
+    }
+}
+
+bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to,
+                  int64_t *at_us)
 {
     if (id == 0)
     {
@@ -84,10 +96,34 @@ bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to)
         if (s->id[i] == id)
         {
             *to = s->to[i];
+            if (at_us != NULL)
+            {
+                *at_us = s->at_us[i];
+            }
             return true;
         }
     }
     return false;
+}
+
+bool ml_pki_refusal_accept(const ml_sent_t *s, uint32_t my_node, uint32_t from,
+                           uint32_t request_id, uint32_t error,
+                           uint32_t transport, int64_t now_us, uint32_t *to)
+{
+    int64_t at = 0;
+    uint32_t dest = 0;
+
+    if (!ml_pki_is_refusal(error) || my_node == 0 || from != my_node ||
+        transport != 0 || !ml_sent_find(s, request_id, &dest, &at) ||
+        now_us < at || now_us - at > ML_REFUSAL_WINDOW_US)
+    {
+        return false;
+    }
+    if (to != NULL)
+    {
+        *to = dest;
+    }
+    return true;
 }
 
 bool ml_pki_warn_due(ml_pki_warn_t *w, int64_t now_us, uint32_t *skipped)

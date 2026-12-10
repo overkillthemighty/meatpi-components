@@ -124,6 +124,8 @@ typedef struct
     uint32_t rx_time;
     uint32_t hop_limit;
     uint32_t hop_start;
+    uint32_t transport;          /* MeshPacket.transport_mechanism (21);
+                                  * 0 = INTERNAL (the node's own) or absent */
     bool     want_ack;
     bool     pki;                /* pki_encrypted                        */
     uint8_t  pubkey[32];         /* the sender's key, when pki           */

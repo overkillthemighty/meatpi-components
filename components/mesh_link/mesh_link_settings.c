@@ -36,6 +36,9 @@
 
 #include "settings_manager.h"
 
+#include "esp_log.h"
+
+#include "mesh_link_migrate.h"
 #include "mesh_link_pki.h"
 #include "mesh_link_private.h"
 
@@ -194,6 +197,10 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
     cfg->report_ack_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 60;
     v = cJSON_GetObjectItemCaseSensitive(settings, "report_port");
     cfg->report_port = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 256;
+    if (ml_report_port_refused(cfg->report_port, err, err_len))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
     v = cJSON_GetObjectItemCaseSensitive(settings, "report_idle_s");
     cfg->report_idle_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 0;
     if (!ml_rep_parse(str_of(settings, "report"), ML_TEXT_MAX, &cfg->rep, err,
@@ -202,6 +209,20 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
         return ESP_ERR_INVALID_ARG;          /* err: "report: ..." below */
     }
     return ESP_OK;
+}
+
+/* v1 -> v2 (2026-12-10): the stricter rules would fail validation at boot
+ * and the manager would answer with the defaults, wiping the section */
+static void log_dropped(const char *name)
+{
+    ESP_LOGW("mesh_link", "allow \"%s\" dropped: no key while require_pki is "
+             "on; GET /api/mesh lists a sender's key under recent", name);
+}
+
+static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
+{
+    return ml_settings_migrate_doc(from_version, settings, log_dropped)
+           ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
 static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
@@ -228,7 +249,8 @@ esp_err_t ml_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "mesh_link",
-        .version = 1,
+        .version = ML_SETTINGS_VERSION,
+        .on_migrate = on_migrate,
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,

@@ -9,6 +9,7 @@
 #include "unity.h"
 
 #include "mesh_link_pki.h"
+#include "mesh_link_report.h"
 
 #define USER 0x1a2b3c9cu
 #define HA   0x3e4f5038u
@@ -63,9 +64,8 @@ static void test_key_rule_sentence_is_exact(void)
     char err[160] = "";
 
     TEST_ASSERT_TRUE(ml_pki_key_refused(true, "ha", "", err, sizeof(err)));
-    TEST_ASSERT_EQUAL_STRING("allow \"ha\": key is required while require_pki is "
-                             "on (64 hex digits; GET /api/mesh lists a sender's "
-                             "key under recent)", err);
+    TEST_ASSERT_EQUAL_STRING("allow \"ha\": key required while require_pki is on "
+                             "(64 hex; see GET /api/mesh recent)", err);
 
     TEST_ASSERT_TRUE(ml_pki_key_refused(true, "ha", NULL, err, sizeof(err)));
 
@@ -76,6 +76,16 @@ static void test_key_rule_sentence_is_exact(void)
     TEST_ASSERT_FALSE(ml_pki_key_refused(false, "ha", "", err, sizeof(err)));
     TEST_ASSERT_FALSE(ml_pki_key_refused(false, "ha", NULL, err, sizeof(err)));
     TEST_ASSERT_EQUAL_CHAR('x', err[0]);     /* untouched */
+
+    /* the worst case, a 15-character name, fits the settings manager's
+     * SM_ERR_LEN (128) whole, with room */
+    char err128[128];
+    TEST_ASSERT_TRUE(ml_pki_key_refused(true, "abcdefghijklmno", "", err128,
+                                        sizeof(err128)));
+    TEST_ASSERT_EQUAL_STRING("allow \"abcdefghijklmno\": key required while "
+                             "require_pki is on (64 hex; see GET /api/mesh recent)",
+                             err128);
+    TEST_ASSERT_TRUE(strlen(err128) < 110);
 
     /* a short buffer truncates, never overruns */
     char small[16];
@@ -101,21 +111,29 @@ static void test_sent_ring_finds_and_wraps(void)
     uint32_t to = 0;
 
     memset(&s, 0, sizeof(s));
-    TEST_ASSERT_FALSE(ml_sent_find(&s, 0, &to));         /* 0 never matches */
-    TEST_ASSERT_FALSE(ml_sent_find(&s, 7, &to));
+    TEST_ASSERT_FALSE(ml_sent_find(&s, 0, &to, NULL));   /* 0 never matches */
 
-    ml_sent_note(&s, 7, USER);
-    TEST_ASSERT_TRUE(ml_sent_find(&s, 7, &to));
+    TEST_ASSERT_FALSE(ml_sent_find(&s, 7, &to, NULL));
+
+    ml_sent_note(&s, 7, USER, 1234);
+    int64_t at = 0;
+    TEST_ASSERT_TRUE(ml_sent_find(&s, 7, &to, &at));
     TEST_ASSERT_EQUAL_HEX32(USER, to);
+    TEST_ASSERT_EQUAL_INT64(1234, at);
+
+    ml_sent_drop(&s, 7);                                 /* the write failed */
+    TEST_ASSERT_FALSE(ml_sent_find(&s, 7, &to, NULL));
+    ml_sent_drop(&s, 0);                                 /* 0 is never an entry */
+    ml_sent_note(&s, 7, USER, 1234);
 
     for (uint32_t i = 0; i < ML_SENT_MAX; i++)           /* push 7 out */
     {
-        ml_sent_note(&s, 100 + i, HA);
+        ml_sent_note(&s, 100 + i, HA, 5);
     }
-    TEST_ASSERT_FALSE(ml_sent_find(&s, 7, &to));
-    TEST_ASSERT_TRUE(ml_sent_find(&s, 100, &to));
+    TEST_ASSERT_FALSE(ml_sent_find(&s, 7, &to, NULL));
+    TEST_ASSERT_TRUE(ml_sent_find(&s, 100, &to, NULL));
     TEST_ASSERT_EQUAL_HEX32(HA, to);
-    TEST_ASSERT_TRUE(ml_sent_find(&s, 100 + ML_SENT_MAX - 1, &to));
+    TEST_ASSERT_TRUE(ml_sent_find(&s, 100 + ML_SENT_MAX - 1, &to, NULL));
 }
 
 static void test_warn_limiter(void)
@@ -137,8 +155,63 @@ static void test_warn_limiter(void)
     TEST_ASSERT_FALSE(ml_pki_warn_due(&z, 10, NULL));
 }
 
+#define ME  0x2c3d4e5fu
+#define T0  (10LL * 1000 * 1000)
+
+/* every condition failing alone rejects; all true accepts */
+static void test_refusal_accept_needs_every_condition(void)
+{
+    static ml_sent_t s;
+    uint32_t to = 0;
+
+    memset(&s, 0, sizeof(s));
+    ml_sent_note(&s, 77, USER, T0);
+
+    TEST_ASSERT_TRUE(ml_pki_refusal_accept(&s, ME, ME, 77, 34, 0, T0 + 1000, &to));
+    TEST_ASSERT_EQUAL_HEX32(USER, to);
+    TEST_ASSERT_TRUE(ml_pki_refusal_accept(&s, ME, ME, 77, 35, 0, T0, NULL));
+    TEST_ASSERT_TRUE(ml_pki_refusal_accept(&s, ME, ME, 77, 39, 0,
+                                           T0 + ML_REFUSAL_WINDOW_US, NULL));
+
+    /* not a refusal error */
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 0, 0, T0, NULL));
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 6, 0, T0, NULL));
+    /* not from our own node (or no node number yet) */
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, HA, 77, 34, 0, T0, NULL));
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, 0, 0, 77, 34, 0, T0, NULL));
+    /* an id we did not send PKI-only, or none */
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 78, 34, 0, T0, NULL));
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 0, 34, 0, T0, NULL));
+    /* too late (just past the window), or a clock that went backwards */
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 34, 0,
+                                            T0 + ML_REFUSAL_WINDOW_US + 1, NULL));
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 34, 0, T0 - 1, NULL));
+    /* the node marks anything it received: LORA, MQTT, API... */
+    for (uint32_t t = 1; t <= 7; t++)
+    {
+        TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 34, t, T0, NULL));
+    }
+    /* a send whose write failed was dropped from the ring */
+    ml_sent_drop(&s, 77);
+    TEST_ASSERT_FALSE(ml_pki_refusal_accept(&s, ME, ME, 77, 34, 0, T0, NULL));
+}
+
+static void test_report_port_257_is_refused(void)
+{
+    char err[128] = "";
+
+    TEST_ASSERT_TRUE(ml_report_port_refused(257, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("report_port 257 is Meshtastic's ATAK_FORWARDER; "
+                             "use 256 (PRIVATE_APP) or 258 to 511", err);
+    TEST_ASSERT_FALSE(ml_report_port_refused(256, err, sizeof(err)));
+    TEST_ASSERT_FALSE(ml_report_port_refused(258, err, sizeof(err)));
+    TEST_ASSERT_FALSE(ml_report_port_refused(511, err, sizeof(err)));
+}
+
 void run_pki_tests(void)
 {
+    RUN_TEST(test_refusal_accept_needs_every_condition);
+    RUN_TEST(test_report_port_257_is_refused);
     RUN_TEST(test_pki_for_unicast_pins_the_allowed_key);
     RUN_TEST(test_pki_for_never_a_broadcast_or_when_off);
     RUN_TEST(test_key_rule_sentence_is_exact);
