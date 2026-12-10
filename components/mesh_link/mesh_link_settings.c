@@ -54,6 +54,9 @@ static const settings_field_t FIELDS[] =
     SETTINGS_STR_LEN("commands", 0, 127, ""),
     SETTINGS_BOOL   ("reply_refusals", true),
     SETTINGS_INT    ("heartbeat_s", 60, 900, 300),
+    /* telemetry over the mesh (2026-12-09): `NAME/res[/4]` list, one packet */
+    SETTINGS_STR_LEN("report", 0, 600, ""),
+    SETTINGS_STR_LEN("report_to", 0, 15, ""),
 };
 
 static ml_config_t s_cfg EXT_RAM_BSS_ATTR;
@@ -158,6 +161,14 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
              str_of(settings, "open_cmds"));
     snprintf(cfg->auth.commands, sizeof(cfg->auth.commands), "%s",
              str_of(settings, "commands"));
+
+    snprintf(cfg->report_to, sizeof(cfg->report_to), "%s",
+             str_of(settings, "report_to"));
+    if (!ml_rep_parse(str_of(settings, "report"), ML_TEXT_MAX, &cfg->rep, err,
+                      err_len))
+    {
+        return ESP_ERR_INVALID_ARG;          /* err: "report: ..." below */
+    }
     return ESP_OK;
 }
 

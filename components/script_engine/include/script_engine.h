@@ -130,8 +130,8 @@ bool script_engine_http_allowed(bool read_only, const char *uri);
 esp_err_t script_engine_register_http(void); /* /api/scripts* */
 
 /**
- * A text binding (2026-12-09): a Berry global @p name taking one or two
- * strings. @p fn gets them (@p b NULL when called with one) and may write
+ * A text binding (2026-12-09): a Berry global @p name taking zero, one or
+ * two strings. @p fn gets them (NULL for a missing one) and may write
  * an answer to @p out; the script gets that string, true for an empty
  * answer, nil when @p fn fails. Register at init (before a script runs);
  * up to 6. Runs in the script's context: don't block for long.
