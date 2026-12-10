@@ -143,6 +143,10 @@ static esp_err_t status_handler(httpd_req_t *req)
             else
             {
                 cJSON_AddStringToObject(u, "product", usb.product);
+                if (usb.kind == DEV_STATUS_USB_SERIAL)   /* 2026-12-10 */
+                {
+                    cJSON_AddBoolToObject(u, "ready", usb.link);
+                }
             }
         }
     }

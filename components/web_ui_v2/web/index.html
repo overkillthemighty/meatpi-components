@@ -1323,6 +1323,8 @@ function paintUsbPill(){
   if(kind==="espnetlink")parts=[h("b",{},"ESPNetLink"),st(s.lte?"LTE":s.sim==="missing"?"no SIM":s.sim==="pin"?"SIM PIN":s.sim==="pin_wrong"?"PIN wrong":"connecting",s.lte?"ok":"warn"),st(s.gps_fix?"GPS fix":"no fix",s.gps_fix?"ok":"")];
   else if(kind==="gps")parts=[h("b",{},"GPS"),st(s.fix?"fix"+(s.sats?", "+s.sats+" sats":""):"no fix",s.fix?"ok":"")];
   else if(kind==="eth")parts=[h("b",{},"Ethernet adapter"),st(s.link&&s.ip?s.ip:"no link",s.link&&s.ip?"ok":"warn")];
+  /* 2026-12-10: a serial device usb_acm_cli bound (a Meshtastic radio) */
+  else if(kind==="serial")parts=[h("b",{},s.product||"Serial device"),st(s.ready?"ready":"no session",s.ready?"ok":"warn")];
   else parts=[h("b",{},"unsupported device")];
   el.replaceChildren("USB: ",...parts.flatMap((p,i)=>i?[" · ",p]:[p]));
 }

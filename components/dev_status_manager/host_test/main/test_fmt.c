@@ -71,5 +71,7 @@ void test_usb_kind_spellings(void)
     TEST_ASSERT_EQUAL_STRING("gps", dev_status_manager_usb_kind_str(DEV_STATUS_USB_GPS));
     TEST_ASSERT_EQUAL_STRING("eth", dev_status_manager_usb_kind_str(DEV_STATUS_USB_ETH));
     TEST_ASSERT_EQUAL_STRING("other", dev_status_manager_usb_kind_str(DEV_STATUS_USB_OTHER));
+    TEST_ASSERT_EQUAL_STRING("serial",
+                             dev_status_manager_usb_kind_str(DEV_STATUS_USB_SERIAL));
     TEST_ASSERT_EQUAL_STRING("none", dev_status_manager_usb_kind_str((dev_status_usb_kind_t)99));
 }
