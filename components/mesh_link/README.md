@@ -21,6 +21,7 @@ needs nothing more.
 | `config_complete_id == 69420` | state `ready` |
 | `rebooted`, a re-attach, or 10 s without `config_complete` | a new handshake |
 | ready, no TX for `heartbeat_s` | `ToRadio.heartbeat` |
+| ready, but over 1 KB of text log since the last frame, or no frame for 15 min | **the session is lost**: a new handshake, `sessions_lost` +1. A node that rebooted (a remote admin reboot, its button) goes back to its text log, and a CP2102 board keeps the USB side up, so no detach is seen. Found on the bench 2026-12-09: before this fix the session stayed "ready" and deaf until the WiCAN rebooted. |
 
 - **Queued packets:** the node keeps packets for a client that connects late, and they arrive right after the handshake.
 - **All mesh traffic reaches the client** (30-45 packets / 90 s on the bench). The decoder skips everything but the few fields it needs, by protobuf tag, including FromRadio variants newer than the protobufs it was written against (2.8.1 sends field 19).
@@ -112,7 +113,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 - **`GET /api/mesh`:**
   - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
-  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats};
+  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats, sessions_lost};
   - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
 - **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
 
@@ -126,6 +127,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_settings.c` | the settings |
 | `mesh_link_events.c` | the event source and action |
 | `mesh_link_http.c` | the HTTP routes |
+| `mesh_link_status.c` | the `GET /api/mesh` document, from an engine snapshot |
 
 ## Memory footprint (estimated)
 
