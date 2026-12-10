@@ -4,7 +4,14 @@
 #pragma once
 #include <stdint.h>
 
-#define REP_SPEC \n    "SW_SOC/0.1,FUEL/0.5,SW_RANGE_KM/0.1,RANGE/0.1,HV_V/0.1," \n    "HV_A/0.1,HV_HEALTH/1,battery.voltage/0.01,SW_CORD/1," \n    "SW_CHGRSTAT/1,SW_PORTDOOR/1,AC_C_V/1,AC_C_C/0.1," \n    "CHG_WALL_KWH/0.01,BATT_TEMP/1,AmbientAirTemp/1," \n    "EngineCoolantTemp/1,HV_HEATER_PCT/1,TIRE_LF/0.1,TIRE_RF/0.1," \n    "TIRE_LR/0.1,TIRE_RR/0.1,LOCK_B1/1,SW_PWRMODE/1,SW_HVPROP/1," \n    "SW_REMSTART/1,SW_CLNTHTR_ST/1,SPEED/1,ODOMETER/1/4"
+#define REP_SPEC \
+    "SW_SOC/0.1,FUEL/0.5,SW_RANGE_KM/0.1,RANGE/0.1,HV_V/0.1," \
+    "HV_A/0.1,HV_HEALTH/1,battery.voltage/0.01,SW_CORD/1," \
+    "SW_CHGRSTAT/1,SW_PORTDOOR/1,AC_C_V/1,AC_C_C/0.1," \
+    "CHG_WALL_KWH/0.01,BATT_TEMP/1,AmbientAirTemp/1," \
+    "EngineCoolantTemp/1,HV_HEATER_PCT/1,TIRE_LF/0.1,TIRE_RF/0.1," \
+    "TIRE_LR/0.1,TIRE_RR/0.1,LOCK_B1/1,SW_PWRMODE/1,SW_HVPROP/1," \
+    "SW_REMSTART/1,SW_CLNTHTR_ST/1,SPEED/1,ODOMETER/1/4"
 #define REP_HASH 0x52da
 #define REP_SEQ 0xBEEF
 #define REP_EPOCH 1796877056u
