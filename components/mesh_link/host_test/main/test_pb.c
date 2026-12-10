@@ -328,8 +328,49 @@ static void test_stream_loose_byte_desyncs(void)
     TEST_ASSERT_EQUAL_INT(1, sfeed(&s, TX_HEARTBEAT, sizeof(TX_HEARTBEAT), &forged));
 }
 
+static void test_stream_silent_hole_is_caught_at_the_end(void)
+{
+    static ml_stream_t s;
+    static uint8_t buf[300];
+    bool forged = false;
+    size_t n = 0;
+
+    /* bytes lost before they reached us, with no loss signal: a short
+     * bogus "frame" completes, and the very next bytes are the forged
+     * frame inside the carrier's payload, then the carrier's tail */
+    const uint8_t bogus[] = { 0x94, 0xC3, 0x00, 0x02, 0x08, 0x01 };
+    memcpy(buf, bogus, sizeof(bogus));
+    n = sizeof(bogus);
+    memcpy(buf + n, FR_CARRIER + FR_CARRIER_FORGED_AT,
+           sizeof(FR_CARRIER) - FR_CARRIER_FORGED_AT);
+    n += sizeof(FR_CARRIER) - FR_CARRIER_FORGED_AT;
+
+    ml_stream_init(&s);
+    ml_stream_gap(&s);
+
+    /* stop right after the forged frame came out: remember its epoch */
+    size_t forged_end = sizeof(bogus) + 4 + sizeof(FR_HELLO_PKI);
+    TEST_ASSERT_EQUAL_INT(2, sfeed(&s, buf, forged_end, &forged));
+    TEST_ASSERT_TRUE(forged);        /* the stream level CAN be fooled... */
+    uint32_t epoch = s.epoch;
+    TEST_ASSERT_TRUE(ml_stream_confirm(&s, epoch));
+
+    /* ...but the carrier's tail (its id field) follows before any quiet */
+    (void)sfeed(&s, buf + forged_end, n - forged_end, &forged);
+    TEST_ASSERT_FALSE(ml_stream_confirm(&s, epoch));
+
+    /* a clean frame and a quiet line confirm */
+    ml_stream_gap(&s);
+    TEST_ASSERT_EQUAL_INT(1, sfeed(&s, TX_HEARTBEAT, sizeof(TX_HEARTBEAT), &forged));
+    TEST_ASSERT_TRUE(ml_stream_confirm(&s, s.epoch));
+    /* a half frame at the quiet does not */
+    (void)sfeed(&s, TX_HEARTBEAT, 3, &forged);
+    TEST_ASSERT_FALSE(ml_stream_confirm(&s, s.epoch));
+}
+
 void run_pb_tests(void)
 {
+    RUN_TEST(test_stream_silent_hole_is_caught_at_the_end);
     RUN_TEST(test_stream_aligned_carrier_is_one_frame);
     RUN_TEST(test_stream_no_gap_no_frames);
     RUN_TEST(test_stream_drop_mid_frame_desyncs);

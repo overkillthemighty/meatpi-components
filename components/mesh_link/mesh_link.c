@@ -116,6 +116,20 @@ static int64_t s_last_rx_us;
 static int64_t s_wall_off;          /* time(NULL) - uptime_s at the last check */
 static uint32_t s_rxq_full;         /* times the RX queue was found full      */
 
+/* DMs held until a confirmed quiet gap (ml_stream_confirm) */
+#define ML_PENDING_MAX 4
+typedef struct
+{
+    uint16_t len;
+    uint32_t epoch;
+    uint8_t  body[ML_FRAME_MAX];
+} ml_pending_t;
+
+static ml_pending_t s_pending[ML_PENDING_MAX] EXT_RAM_BSS_ATTR;
+static uint8_t s_n_pending;
+static uint32_t s_voided;           /* held DMs dropped: alignment lost      */
+static uint32_t s_pending_full;     /* DMs dropped: more than 4 per burst   */
+
 static ml_auth_state_t s_auth EXT_RAM_BSS_ATTR;
 static ml_stream_t s_stream EXT_RAM_BSS_ATTR;
 static ml_fromradio_t s_fr EXT_RAM_BSS_ATTR;
@@ -287,7 +301,11 @@ static void on_dm(const ml_packet_t *p)
     ESP_LOGW(TAG, "%s from %s refused: %s", cmd.cmd[0] ? cmd.cmd : "?", sender,
              ml_verdict_word(v));
     ml_events_refused(from, sender, cmd.cmd, ml_verdict_word(v));
-    if (cfg->reply_refusals)
+    /* stale / replay / before_boot are what a rebroadcast of a captured
+     * genuine packet produces: answering would let anyone make the car
+     * transmit on demand, so those stay silent (re-review 2026-12-09) */
+    if (cfg->reply_refusals && v != ML_V_STALE && v != ML_V_REPLAY &&
+        v != ML_V_BEFORE_BOOT)
     {
         char reply[64];
         snprintf(reply, sizeof(reply), "%s refused: %s",
@@ -296,19 +314,54 @@ static void on_dm(const ml_packet_t *p)
     }
 }
 
+static void hold(const uint8_t *body, size_t len)
+{
+    if (s_n_pending >= ML_PENDING_MAX)
+    {
+        s_pending_full++;
+        return;
+    }
+    ml_pending_t *p = &s_pending[s_n_pending++];
+    p->len = (uint16_t)len;
+    p->epoch = s_stream.epoch;
+    memcpy(p->body, body, len);
+}
+
+/* at a quiet gap, BEFORE ml_stream_gap(): run the held DMs whose alignment
+ * held to the end of the burst; void the rest */
+static void release_held(void)
+{
+    for (uint8_t i = 0; i < s_n_pending; i++)
+    {
+        ml_pending_t *p = &s_pending[i];
+        if (!ml_stream_confirm(&s_stream, p->epoch) ||
+            !ml_pb_decode(p->body, p->len, &s_fr) || s_fr.kind != ML_FR_PACKET)
+        {
+            s_voided++;
+            continue;
+        }
+        on_dm(&s_fr.pkt);
+    }
+    s_n_pending = 0;
+}
+
 static void on_frame(const uint8_t *body, size_t len)
 {
     s_stats.frames++;
     if (!ml_pb_decode(body, len, &s_fr))
     {
         s_stats.decode_errors++;
+        ml_stream_lost(&s_stream);           /* a bad frame = bad alignment */
         return;
     }
 
     switch (s_fr.kind)
     {
         case ML_FR_MY_INFO:
-            s_my_node = s_fr.value;
+            if (s_state == ST_HANDSHAKE)     /* never rewritten mid-session */
+            {
+                s_my_node = s_fr.value;
+            }
             break;
         case ML_FR_CONFIG_COMPLETE:
             if (s_fr.value == ML_WANT_NO_NODES && s_state == ST_HANDSHAKE)
@@ -327,9 +380,9 @@ static void on_frame(const uint8_t *body, size_t len)
             s_stats.packets++;
             /* only a READY session's packets reach the gate */
             if (s_state == ST_READY && s_my_node != 0 &&
-                s_fr.pkt.to == s_my_node)
+                s_fr.pkt.to == s_my_node && s_fr.pkt.portnum == ML_PORT_TEXT)
             {
-                on_dm(&s_fr.pkt);
+                hold(body, len);
             }
             break;
         default:
@@ -380,6 +433,7 @@ static void task(void *arg)
         {
             s_state = ST_WAIT_PORT;
             ml_stream_lost(&s_stream);
+            s_last_rx_us = now;              /* a gap counts from here */
         }
         else if (!was_up ||
                  (s_state == ST_HANDSHAKE && now - s_hs_at_us > ML_HS_RETRY_US))
@@ -400,12 +454,14 @@ static void task(void *arg)
         {
             s_rxq_full++;
             ml_stream_lost(&s_stream);
+            s_last_rx_us = esp_timer_get_time();
         }
         if (xQueueReceive(s_rxq, &c, pdMS_TO_TICKS(100)) != pdTRUE)
         {
             /* a quiet line is a frame boundary: (re)sync there, only there */
             if (up && esp_timer_get_time() - s_last_rx_us >= ML_GAP_US)
             {
+                release_held();
                 ml_stream_gap(&s_stream);
             }
             continue;
@@ -501,6 +557,8 @@ void ml_status_json(cJSON *o)
     cJSON_AddNumberToObject(st, "desyncs", s_stream.desyncs);
     cJSON_AddNumberToObject(st, "discarded_bytes", s_stream.discarded);
     cJSON_AddNumberToObject(st, "rxq_full", s_rxq_full);
+    cJSON_AddNumberToObject(st, "held_voided", s_voided);
+    cJSON_AddNumberToObject(st, "held_full", s_pending_full);
     cJSON_AddNumberToObject(st, "packets", s_stats.packets);
     cJSON_AddNumberToObject(st, "dms", s_stats.dms);
     cJSON_AddNumberToObject(st, "accepted", s_stats.accepted);
@@ -575,6 +633,10 @@ esp_err_t mesh_link_start(void)
     {
         return ESP_OK;
     }
+    if (s_task != NULL)
+    {
+        return ESP_ERR_INVALID_STATE;        /* a stopped task still exiting */
+    }
     if (!cfg->enabled)
     {
         ESP_LOGI(TAG, "disabled by settings");
@@ -606,6 +668,11 @@ esp_err_t mesh_link_start(void)
             ESP_LOGW(TAG, "allow '%s' has no pinned key: pin it (GET /api/mesh "
                      "recent[].key)", cfg->auth.allow[i].name);
         }
+    }
+    if (usb_acm_cli_gps_enabled())
+    {
+        ESP_LOGI(TAG, "the USB GPS (NMEA) reader is paused while mesh_link "
+                 "owns the port");
     }
     if (!usb_acm_cli_gps_enabled() && !usb_acm_cli_console_enabled())
     {
