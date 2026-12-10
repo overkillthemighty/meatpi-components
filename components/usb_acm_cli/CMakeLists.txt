@@ -1,5 +1,7 @@
 idf_component_register(
     SRCS "usb_acm_cli.c"
+         "usb_acm_cli_cp210x.c"
+         "usb_acm_port.c"
          "usb_acm_cli_poll.c"
          "usb_acm_gps.c"
          "usb_acm_gps_order.c"
@@ -14,7 +16,9 @@ idf_component_register(
     # (NMEA, read by default) and the espnetlink's CDC-ACM management console
     # (talked to when its switch is on). The USB host is owned by
     # usb_host_manager/usb_eth_host; this only registers CherryUSB's CDC-ACM
-    # class callbacks + surfaces.
+    # class callbacks + surfaces. 2026-12-09: also the CP210x USB-UART
+    # bridge's callbacks (usb_acm_cli_cp210x.c, live only with
+    # CONFIG_CHERRYUSB_HOST_CP210X), feeding the same port.
     PRIV_REQUIRES cherryusb bridge_manager settings_manager log_manager
                   esp_mm http_server_manager esp_http_server espressif__cjson
                   cmdline_manager console
