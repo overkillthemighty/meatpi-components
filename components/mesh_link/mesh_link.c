@@ -538,6 +538,19 @@ bool ml_resolve_to(const char *s, uint32_t *node)
     return false;
 }
 
+bool mesh_link_session(char *node, size_t cap)
+{
+    if (node != NULL && cap > 0)
+    {
+        node[0] = 0;
+        if (s_my_node != 0)
+        {
+            ml_node_str(s_my_node, node, cap);
+        }
+    }
+    return s_state == ST_READY;
+}
+
 esp_err_t mesh_link_send(const char *to, const char *text, bool want_ack,
                          uint32_t *id_out)
 {

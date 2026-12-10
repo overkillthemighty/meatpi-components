@@ -134,6 +134,7 @@ const char *dev_status_manager_usb_kind_str(dev_status_usb_kind_t k)
         case DEV_STATUS_USB_GPS:        return "gps";
         case DEV_STATUS_USB_ETH:        return "eth";
         case DEV_STATUS_USB_OTHER:      return "other";
+        case DEV_STATUS_USB_SERIAL:     return "serial";
         default:                        return "none";
     }
 }
