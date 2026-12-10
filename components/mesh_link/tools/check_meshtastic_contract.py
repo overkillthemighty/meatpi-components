@@ -76,6 +76,8 @@ FIELDS = [
     (mesh_pb2.MeshPacket, "public_key", 16, LEN, "pb.c decode_packet / frame_packet"),
     (mesh_pb2.MeshPacket, "pki_encrypted", 17, VARINT,
      "pb.c decode_packet / frame_packet"),
+    (mesh_pb2.MeshPacket, "transport_mechanism", 21, VARINT,
+     "pb.c decode_packet; pki.c ml_pki_refusal_accept (INTERNAL only)"),
     (mesh_pb2.Data, "portnum", 1, VARINT, "pb.c decode_data / frame_packet"),
     (mesh_pb2.Data, "payload", 2, LEN, "pb.c decode_data / frame_packet"),
     (mesh_pb2.Data, "request_id", 6, I32, "pb.c decode_data (the ACK's request id)"),
@@ -128,6 +130,14 @@ ENUMS = [
     (portnums_pb2.PortNum, "ROUTING_APP", 5, "pb.h ML_PORT_ROUTING"),
     (portnums_pb2.PortNum, "PRIVATE_APP", 256,
      "report.h ML_PORT_PRIVATE, the report_port default"),
+    (mesh_pb2.MeshPacket.TransportMechanism, "TRANSPORT_INTERNAL", 0,
+     "pki.c ml_pki_refusal_accept (0 = the node's own, or absent)"),
+    (mesh_pb2.MeshPacket.TransportMechanism, "TRANSPORT_LORA", 1,
+     "pki.c (everything the node received is not INTERNAL)"),
+    (mesh_pb2.MeshPacket.TransportMechanism, "TRANSPORT_MQTT", 5,
+     "pki.c (everything the node received is not INTERNAL)"),
+    (mesh_pb2.MeshPacket.TransportMechanism, "TRANSPORT_API", 7,
+     "pki.c (everything the node received is not INTERNAL)"),
     # Routing.Error: report ACK/NAK path, mesh_link_pki.h
     (mesh_pb2.Routing.Error, "NONE", 0, "pb.c ml_pb_routing_error (an ACK)"),
     (mesh_pb2.Routing.Error, "MAX_RETRANSMIT", 5, "README (routing errors)"),
@@ -149,9 +159,24 @@ CONSTANTS = [
 ]
 
 
+# the only named PortNum values in 256..511 that mesh_link knows of; the
+# report_port setting allows 256..511 except 257 (report.c
+# ml_report_port_refused), so a newly assigned number must be looked at
+KNOWN_PRIVATE_RANGE = {"PRIVATE_APP": 256, "ATAK_FORWARDER": 257, "MAX": 511}
+
+
 def check():
     bad = []
     n = 0
+
+    n += 1
+    named = {name: num for name, num in portnums_pb2.PortNum.items()
+             if 256 <= num <= 511}
+    if named != KNOWN_PRIVATE_RANGE:
+        bad.append("PortNum 256..511: named values are %s, mesh_link knows %s "
+                   "(report_port allows 256..511 except 257: review it)"
+                   % (sorted(named.items(), key=lambda kv: kv[1]),
+                      sorted(KNOWN_PRIVATE_RANGE.items(), key=lambda kv: kv[1])))
 
     for msg, name, number, wire, why in FIELDS:
         n += 1

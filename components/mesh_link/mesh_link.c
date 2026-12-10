@@ -171,8 +171,8 @@ esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
     ml_pki_apply(&tx);                       /* PKI-only unicast, 2026-12-10 */
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
     size_t n = ml_pb_frame_packet(&tx, s_tx_frame, sizeof(s_tx_frame));
+    ml_pki_sent(id, to, tx.pki);             /* before the write: the NAK is fast */
     esp_err_t err = write_frame(n);
-    ml_pki_sent(id, to);
     xSemaphoreGive(s_tx_lock);
 
     if (err == ESP_OK)
@@ -185,6 +185,7 @@ esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
     }
     else
     {
+        ml_pki_unsent(id);
         s_stats.send_errors++;
     }
     return err;
@@ -398,7 +399,8 @@ static void on_frame(const uint8_t *body, size_t len)
                                         &rerr))
                 {
                     ml_routing_seen(s_my_node, s_fr.pkt.from,
-                                    s_fr.pkt.request_id, rerr);
+                                    s_fr.pkt.request_id, rerr,
+                                    s_fr.pkt.transport);
                 }
             }
             /* only a READY session's packets reach the gate */

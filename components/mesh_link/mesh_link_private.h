@@ -173,9 +173,10 @@ void ml_node_ready(void);                       /* config complete: publish */
 void ml_node_info(ml_nodecfg_t *out, uint16_t *warnings);  /* last handshake */
 
 void ml_pki_apply(ml_tx_t *tx);                 /* tx->pki / tx->pubkey     */
-void ml_pki_sent(uint32_t id, uint32_t to);     /* remember what we sent    */
+void ml_pki_sent(uint32_t id, uint32_t to, bool pki);  /* BEFORE the write  */
+void ml_pki_unsent(uint32_t id);                /* the write failed         */
 void ml_routing_seen(uint32_t my_node, uint32_t from, uint32_t request_id,
-                     uint32_t error);           /* every ROUTING to us      */
+                     uint32_t error, uint32_t transport);  /* every ROUTING to us */
 void ml_pki_counts(ml_stats_t *st);
 void ml_log_start_warnings(const ml_config_t *cfg);
 

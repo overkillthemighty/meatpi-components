@@ -44,7 +44,10 @@ static ml_nodecfg_t s_pub;
 static uint16_t s_pub_warn;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
+/* written by every sending task and read by the mesh_link task: only under
+ * s_sent_mux, briefly */
 static ml_sent_t s_sent;
+static portMUX_TYPE s_sent_mux = portMUX_INITIALIZER_UNLOCKED;
 static ml_pki_warn_t s_warn;
 static volatile uint32_t s_refused;
 
@@ -91,26 +94,49 @@ void ml_pki_apply(ml_tx_t *tx)
     tx->pki = ml_pki_for(&ml_settings_config()->auth, tx->to, &tx->pubkey);
 }
 
-void ml_pki_sent(uint32_t id, uint32_t to)
+void ml_pki_sent(uint32_t id, uint32_t to, bool pki)
 {
-    ml_sent_note(&s_sent, id, to);
+    if (!pki)
+    {
+        return;                               /* no PKI, no PKI refusal */
+    }
+    portENTER_CRITICAL(&s_sent_mux);
+    ml_sent_note(&s_sent, id, to, esp_timer_get_time());
+    portEXIT_CRITICAL(&s_sent_mux);
+}
+
+void ml_pki_unsent(uint32_t id)
+{
+    portENTER_CRITICAL(&s_sent_mux);
+    ml_sent_drop(&s_sent, id);
+    portEXIT_CRITICAL(&s_sent_mux);
 }
 
 void ml_routing_seen(uint32_t my_node, uint32_t from, uint32_t request_id,
-                     uint32_t error)
+                     uint32_t error, uint32_t transport)
 {
     uint32_t to = 0;
+    uint32_t skipped = 0;
+    char dest[12];
 
-    /* the node itself says it would not PKI-encrypt a packet we sent */
-    if (!ml_pki_is_refusal(error) || my_node == 0 || from != my_node ||
-        !ml_sent_find(&s_sent, request_id, &to))
+    /* a refusal error that claims to come from our own node is the node
+     * refusing a PKI-only send of ours, or a forgery: either it passes
+     * ml_pki_refusal_accept() or it is dropped (never a NAK, never counted) */
+    if (!ml_pki_is_refusal(error) || my_node == 0 || from != my_node)
     {
         ml_report_on_routing(from, request_id, error);
         return;
     }
 
-    uint32_t skipped = 0;
-    char dest[12];
+    portENTER_CRITICAL(&s_sent_mux);
+    bool real = ml_pki_refusal_accept(&s_sent, my_node, from, request_id,
+                                      error, transport,
+                                      esp_timer_get_time(), &to);
+    portEXIT_CRITICAL(&s_sent_mux);
+    if (!real)
+    {
+        return;
+    }
 
     s_refused++;
     ml_report_on_pki_refused(request_id);     /* ends it: no retry storm */

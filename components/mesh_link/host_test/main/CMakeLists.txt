@@ -13,11 +13,13 @@ idf_component_register(
          "test_pki.c"
          "test_nodecfg.c"
          "test_fuzz.c"
+         "test_migrate.c"
          "${comp_dir}/mesh_link_pb.c"
          "${comp_dir}/mesh_link_auth.c"
          "${comp_dir}/mesh_link_report.c"
          "${comp_dir}/mesh_link_pki.c"
          "${comp_dir}/mesh_link_nodecfg.c"
+         "${comp_dir}/mesh_link_migrate.c"
     INCLUDE_DIRS "${comp_dir}"
     REQUIRES unity
 )

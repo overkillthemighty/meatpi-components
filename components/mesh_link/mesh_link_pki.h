@@ -58,18 +58,35 @@ bool ml_pki_for(const ml_auth_cfg_t *cfg, uint32_t to, const uint8_t **pubkey);
 bool ml_pki_key_refused(bool require_pki, const char *name, const char *key,
                         char *err, size_t err_len);
 
-/* the last packets we sent: id -> destination, for a refusal's log line */
+/* the last PKI-only packets we sent: id -> destination and send time; a
+ * refusal is believed only for one of these, and only soon after */
 #define ML_SENT_MAX 8
+#define ML_REFUSAL_WINDOW_US (5LL * 1000 * 1000)
 
 typedef struct
 {
     uint32_t id[ML_SENT_MAX];
     uint32_t to[ML_SENT_MAX];
+    int64_t  at_us[ML_SENT_MAX];
     uint8_t  next;
 } ml_sent_t;
 
-void ml_sent_note(ml_sent_t *s, uint32_t id, uint32_t to);
-bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to);
+void ml_sent_note(ml_sent_t *s, uint32_t id, uint32_t to, int64_t at_us);
+void ml_sent_drop(ml_sent_t *s, uint32_t id);   /* the write failed */
+bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to,
+                  int64_t *at_us);
+
+/** Review 2026-12-10: is this ROUTING packet really the node refusing a
+ *  PKI-only send of ours? A look-alike is easy to forge (our packet id is
+ *  in the clear header; a misaligned serial frame can fake one), so ALL
+ *  must hold: a refusal error (34/35/39), from our own node, a request_id
+ *  we sent PKI-only no more than ML_REFUSAL_WINDOW_US ago, and
+ *  transport_mechanism INTERNAL (0): the node marks everything it received
+ *  (LORA, MQTT...) and only its own locally generated NAKs are INTERNAL.
+ *  *to gets the destination when true. */
+bool ml_pki_refusal_accept(const ml_sent_t *s, uint32_t my_node, uint32_t from,
+                           uint32_t request_id, uint32_t error,
+                           uint32_t transport, int64_t now_us, uint32_t *to);
 
 /* one WARN per ML_PKI_WARN_US, however many refusals arrive */
 #define ML_PKI_WARN_US (60LL * 1000 * 1000)

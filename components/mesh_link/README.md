@@ -78,10 +78,11 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 | `commands` | `""` | allowed words (`""` = any) |
 | `reply_refusals` | `true` | answer a refused allowed sender |
 | `heartbeat_s` | `300` | 60 to 600 (the node drops a serial client after 15 min of silence) |
-| `report_port` | `256` | 256 to 511: the PortNum of a report (2026-12-10) |
+| `report_port` | `256` | 256 to 511 except 257 (the assigned ATAK_FORWARDER, refused: `report_port 257 is Meshtastic's ATAK_FORWARDER; use 256 (PRIVATE_APP) or 258 to 511`): the PortNum of a report (2026-12-10) |
 
 - **The sender's key:** `GET /api/mesh` `recent[].key` shows the full public key of each recent DM, ready to paste into `key`.
-- **Key required (2026-12-10):** with `require_pki` on, an `allow` item with an empty `key` is refused when the settings are saved: `allow "<name>": key is required while require_pki is on (64 hex digits; GET /api/mesh lists a sender's key under recent)`. A device that already has such an item saved needs the key added (or `require_pki` off) before the settings apply again.
+- **Key required (2026-12-10):** with `require_pki` on, an `allow` item with an empty `key` is refused when the settings are saved: `allow "<name>": key required while require_pki is on (64 hex; see GET /api/mesh recent)` (the worst case, a 15-character name, fits the settings manager's 128-character error buffer).
+- **Upgrading from settings version 1 (2026-12-10):** the section is now version 2, with a migration. The settings manager answers a stored document that fails validation with the DEFAULTS, which would wipe `enabled`, `allow` and `report`, so the stricter rules are applied by the migration instead: `heartbeat_s` above 600 becomes 600, and while `require_pki` is true (or absent, the default) every `allow` item with an empty key is **dropped** (fail closed: a sender nobody pinned is not let in), with one WARN per item (`allow "x" dropped: no key while require_pki is on; ...`). The rest of the document is kept; pin the key and add the sender again. With `require_pki` off, keyless items stay.
 - **Needs** `usb_acm_cli` `gps` or `console` on: that is what runs the port's RX task. `gps` is on by default.
 - **The tap** takes one of the port's 2 subscriber slots. The other can be the `acm` bridge (a TCP route for the `meshtastic` CLI while testing), but only one API client should be talking at a time.
 
@@ -178,7 +179,12 @@ Home Assistant's Meshtastic events do not say whether a packet was a PKI DM. So 
 
 While `require_pki` is on (the default) **every unicast we send** (text replies, `mesh.send`, `mesh_link_send`, reports) sets `pki_encrypted` on the ToRadio packet. Meshtastic's router honours it: a node that cannot PKI-encrypt (it has no key for the destination) answers with a routing error instead of falling back to the shared channel key. When the destination is on `allow`, its pinned `key` goes in `public_key` too, and the node refuses when its stored key differs (a NodeInfo that changed the key). A reply or a report therefore never leaves under the channel key, which anyone on the channel holds. A broadcast (to `!ffffffff`) never sets either.
 
-- **A refusal:** a ROUTING packet from our own node with error 34 (`PKI_FAILED`), 35 (`PKI_UNKNOWN_PUBKEY`) or 39 (`PKI_SEND_FAIL_PUBLIC_KEY`) for a packet we sent counts in `stats.pki_refused` and logs one WARN naming the destination, at most one a minute.
+- **A refusal:** a ROUTING packet with error 34 (`PKI_FAILED`), 35 (`PKI_UNKNOWN_PUBKEY`) or 39 (`PKI_SEND_FAIL_PUBLIC_KEY`) counts in `stats.pki_refused` and logs one WARN naming the destination, at most one a minute, **only when all of this holds** (review 2026-12-10; a look-alike is easy to forge: our packet id is in the clear header on the air, and a misaligned serial frame can fake one):
+  - it claims to come from our own node;
+  - its `request_id` is a PKI-only packet we sent (the id is recorded before the write, and forgotten again if the write fails);
+  - that send was at most 5 s ago;
+  - its `transport_mechanism` (MeshPacket field 21) is INTERNAL (0 or absent): the node marks everything it received (LORA, MQTT, API...), and only its own locally made NAKs are INTERNAL.
+  A rejected look-alike is dropped entirely: no counter, no report state change, never a NAK. (A refusal code from another node keeps the old NAK path.)
 - **A report** the node refused this way ends there: `reports_failed` +1, no retry (a retry would only repeat the refusal). Other NAKs keep the retry path.
 - Turn `require_pki` off to go back to the node's own choice (PKI when it holds the key, channel key otherwise).
 
@@ -260,6 +266,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_pb_wire.h` | the protobuf wire reader, shared by the pure decoders |
 | `mesh_link_pki.c` | PKI-only rules: which sends pin a key, the allow-key rule, refusal numbers, the sent-id ring, the warning limiter (pure) |
 | `mesh_link_nodecfg.c` | the node's Config / ModuleConfig / firmware out of the handshake frames, and the warning words (pure) |
+| `mesh_link_migrate.c` | the settings migration v1 to v2 (pure, cJSON only) |
 | `mesh_link_node.c` | the engine's state for the two above, and their log lines |
 | `tools/check_meshtastic_contract.py` | checks the C code's protobuf assumptions against the official `meshtastic` package |
 | `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
@@ -277,13 +284,13 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
   - the config (~0.3 KB, twice: applied + validate scratch).
 - **Internal:** the TCB, the queue control block, two mutexes.
 - **Stack peaks:** `parse_text` (~0.5 KB) and the status JSON.
-- **Node configuration and PKI (2026-12-10):** about 40 B for the handshake copy and 40 B for the published one, a 64 B sent-id ring, all internal RAM (estimated from the structs, not measured). The 6 KB task stack and the other buffers are unchanged.
+- **Node configuration and PKI (2026-12-10):** about 40 B for the handshake copy and 40 B for the published one, a sent-id ring with send times (about 136 B), all internal RAM (estimated from the structs, not measured). The 6 KB task stack and the other buffers are unchanged.
 - **Heap:** none per packet; cJSON only in the HTTP status.
 - **Flash writes:** none (settings are the manager's).
 
 ## Tests
 
-Host suite (`host_test/`, 48 tests, built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 58 tests, built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
@@ -314,12 +321,15 @@ Host suite (`host_test/`, 48 tests, built with AddressSanitizer + UBSan):
   - which sends are PKI (a unicast, with the pinned key; never a broadcast; nothing with `require_pki` off);
   - the exact refusal sentence for an `allow` item with no key while `require_pki` is on, and no refusal with it off;
   - the routing errors that count as a PKI refusal (34, 35, 39, and not 5, 6, 36, 38);
-  - the sent-id ring and its wrap; the one-WARN-a-minute limiter;
+  - the sent-id ring (time, drop, wrap); the one-WARN-a-minute limiter;
+  - the refusal predicate: each of the five conditions failing alone rejects (not a refusal error, not our node, unknown id, older than 5 s or a clock gone backwards, any non-INTERNAL transport, a dropped id), all true accepts; `transport_mechanism` decoded from real frames;
+  - `report_port` 257 refused with its sentence, 256, 258, 511 accepted;
+- **settings migration v1 to v2:** keyless items dropped and keyed kept, `require_pki` absent = on, `require_pki` false keeps keyless, `heartbeat_s` 900 and 601 to 600 and 600 / 300 untouched, a document without the keys, a bad item, the current version untouched, bad input;
 - **node configuration:**
   - every Config / ModuleConfig section and the firmware version, from frames made by the official Python protobufs;
   - each warning word, and "a section never received is never warned about";
   - the 24-character firmware cap, control bytes, unknown variants and fields, a wrong wire type, a group type, and every truncation of a frame;
-- **decoder fuzz:** every frame above, cut at every length and mutated 400 times (bit flips, random bytes, rewritten tags, random lengths, runs of continuation bytes), plus random garbage, through `ml_pb_decode`, `ml_pb_routing_error`, `ml_nodecfg_feed` and `ml_stream_byte`; fixed-seed xorshift, no libc `rand()`. No crash, no read outside the input (exact-size heap copies under AddressSanitizer), every payload pointer inside the input.
+- **decoder fuzz:** every frame above, cut at every length and mutated 400 times (bit flips, random bytes, rewritten tags, random lengths, runs of continuation bytes), plus random garbage, through `ml_pb_decode`, `ml_pb_routing_error`, `ml_nodecfg_feed` and `ml_stream_byte`, and mutated Routing payloads (ACK, NAKs, the PKI refusals) on their own through `ml_pb_routing_error`; fixed-seed xorshift, no libc `rand()`. No crash, no read outside the input (exact-size heap copies under AddressSanitizer), every payload pointer inside the input.
 
 Run: `~/wican/hosttest.sh mesh_link <tree>` on the build box.
 

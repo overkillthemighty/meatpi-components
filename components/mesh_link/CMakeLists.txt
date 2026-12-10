@@ -10,6 +10,7 @@ idf_component_register(
          "mesh_link_report_send.c"
          "mesh_link_nodecfg.c"
          "mesh_link_pki.c"
+         "mesh_link_migrate.c"
          "mesh_link_node.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
