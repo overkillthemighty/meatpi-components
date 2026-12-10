@@ -81,6 +81,7 @@ typedef struct
 {
     ml_reasm_t r;
     bool       synced;
+    uint32_t   epoch;            /* bumped on every loss of alignment     */
     uint32_t   desyncs;          /* times alignment was lost              */
     uint32_t   discarded;        /* bytes dropped while not synced        */
 } ml_stream_t;
@@ -91,6 +92,17 @@ void ml_stream_lost(ml_stream_t *s);           /* bytes were dropped    */
 
 /** Like ml_reasm_byte(), but only while synced; frame body in s->r.body. */
 size_t ml_stream_byte(ml_stream_t *s, uint8_t b);
+
+/* Confirm at the END too (re-review 2026-12-09): bytes can also be lost
+ * before they reach us, silently (a UART overrun during a flash stall), and
+ * a WiCAN-side quiet is not proof of a node-side boundary. A frame that
+ * came out of misaligned data is always followed by the rest of the real
+ * frame it sat in (the node writes id / rx_time after the payload), which
+ * breaks alignment before the line goes quiet. So a frame that matters is
+ * held, and trusted only if, at the next quiet gap and BEFORE
+ * ml_stream_gap(), the stream is still synced, between frames, and in the
+ * same epoch as when the frame came out. */
+bool ml_stream_confirm(const ml_stream_t *s, uint32_t epoch_at_frame);
 
 /* ---- FromRadio decode --------------------------------------------------- */
 
