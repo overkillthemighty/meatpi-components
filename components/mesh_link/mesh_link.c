@@ -69,42 +69,12 @@ static const char *TAG = "mesh_link";
 #define ML_HS_RETRY_US  (10LL * 1000 * 1000)
 #define ML_GAP_US       ((int64_t)ML_GAP_MS * 1000)
 #define ML_STEP_S       5    /* a wall-clock jump bigger than this = a step */
-
-typedef enum
-{
-    ST_OFF = 0,
-    ST_WAIT_PORT,
-    ST_HANDSHAKE,
-    ST_READY,
-} ml_state_t;
-
-typedef struct
-{
-    int64_t  at_us;
-    uint32_t from;
-    uint32_t id;
-    bool     pki;
-    uint8_t  key[32];
-    uint8_t  key_len;
-    char     cmd[ML_WORD_MAX];
-    uint8_t  verdict;
-} ml_recent_t;
-
-typedef struct
-{
-    uint32_t frames;
-    uint32_t decode_errors;
-    uint32_t packets;
-    uint32_t dms;
-    uint32_t accepted;
-    uint32_t refused;
-    uint32_t strangers;
-    uint32_t unproven;
-    uint32_t sent;
-    uint32_t send_errors;
-    uint32_t handshakes;
-    uint32_t heartbeats;
-} ml_stats_t;
+/* the session is gone when, while ready, the node sends its text log (it
+ * only does without an API client: it rebooted, e.g. a remote admin reboot,
+ * and the CP2102 kept the USB side up so no detach was seen; bench
+ * 2026-12-09) or nothing at all for a long time */
+#define ML_LOST_BYTES   1024
+#define ML_SILENT_US    (15LL * 60 * 1000 * 1000)
 
 static bool s_started;
 static volatile ml_state_t s_state;
@@ -113,6 +83,8 @@ static volatile uint32_t s_last_sender;
 static int64_t s_hs_at_us;
 static int64_t s_last_tx_us;
 static int64_t s_last_rx_us;
+static int64_t s_last_frame_us;     /* the last frame that decoded         */
+static uint32_t s_disc_at_frame;    /* s_stream.discarded at that frame    */
 static int64_t s_wall_off;          /* time(NULL) - uptime_s at the last check */
 static uint32_t s_rxq_full;         /* times the RX queue was found full      */
 
@@ -228,6 +200,8 @@ static void start_handshake(void)
 {
     s_state = ST_HANDSHAKE;
     s_hs_at_us = esp_timer_get_time();
+    s_last_frame_us = s_hs_at_us;
+    s_disc_at_frame = s_stream.discarded;
     s_stats.handshakes++;
     send_session_frame(true);
     ESP_LOGD(TAG, "want_config sent");
@@ -354,6 +328,8 @@ static void on_frame(const uint8_t *body, size_t len)
         ml_stream_lost(&s_stream);           /* a bad frame = bad alignment */
         return;
     }
+    s_last_frame_us = esp_timer_get_time();
+    s_disc_at_frame = s_stream.discarded;
 
     switch (s_fr.kind)
     {
@@ -441,6 +417,16 @@ static void task(void *arg)
             start_handshake();
         }
         else if (s_state == ST_READY &&
+                 (s_stream.discarded - s_disc_at_frame > ML_LOST_BYTES ||
+                  now - s_last_frame_us > ML_SILENT_US))
+        {
+            s_stats.sessions_lost++;
+            ESP_LOGI(TAG, "node session lost (%s): new handshake",
+                     now - s_last_frame_us > ML_SILENT_US ? "silent"
+                                                          : "text log on the port");
+            start_handshake();
+        }
+        else if (s_state == ST_READY &&
                  now - s_last_tx_us > (int64_t)cfg->heartbeat_s * 1000000LL)
         {
             send_session_frame(false);
@@ -525,80 +511,32 @@ esp_err_t mesh_link_send(const char *to, const char *text, bool want_ack,
     return send_text_to(node, text, want_ack, id_out);
 }
 
-static const char *state_word(ml_state_t s)
+/* everything GET /api/mesh shows, copied under the recent-ring lock
+ * (mesh_link_status.c builds the JSON) */
+void ml_snapshot(ml_snapshot_t *out)
 {
-    switch (s)
-    {
-        case ST_WAIT_PORT: return "wait_port";
-        case ST_HANDSHAKE: return "handshake";
-        case ST_READY:     return "ready";
-        default:           return "off";
-    }
-}
-
-void ml_status_json(cJSON *o)
-{
-    const ml_config_t *cfg = ml_settings_config();
-    char n[12];
-    char hex[65];
-
-    cJSON_AddBoolToObject(o, "enabled", cfg->enabled);
-    cJSON_AddStringToObject(o, "state", state_word(s_state));
-    ml_node_str(s_my_node, n, sizeof(n));
-    cJSON_AddStringToObject(o, "node", s_my_node ? n : "");
-    cJSON_AddBoolToObject(o, "clock_valid", rtc_manager_time_valid());
-    cJSON_AddNumberToObject(o, "boot_epoch", (double)s_auth.boot_epoch);
-    cJSON_AddNumberToObject(o, "allowed", cfg->auth.n_allow);
-
-    cJSON *st = cJSON_AddObjectToObject(o, "stats");
-    cJSON_AddNumberToObject(st, "frames", s_stats.frames);
-    cJSON_AddNumberToObject(st, "decode_errors", s_stats.decode_errors);
-    cJSON_AddBoolToObject(st, "synced", s_stream.synced);
-    cJSON_AddNumberToObject(st, "desyncs", s_stream.desyncs);
-    cJSON_AddNumberToObject(st, "discarded_bytes", s_stream.discarded);
-    cJSON_AddNumberToObject(st, "rxq_full", s_rxq_full);
-    cJSON_AddNumberToObject(st, "held_voided", s_voided);
-    cJSON_AddNumberToObject(st, "held_full", s_pending_full);
-    cJSON_AddNumberToObject(st, "packets", s_stats.packets);
-    cJSON_AddNumberToObject(st, "dms", s_stats.dms);
-    cJSON_AddNumberToObject(st, "accepted", s_stats.accepted);
-    cJSON_AddNumberToObject(st, "refused", s_stats.refused);
-    cJSON_AddNumberToObject(st, "strangers", s_stats.strangers);
-    cJSON_AddNumberToObject(st, "unproven", s_stats.unproven);
-    cJSON_AddNumberToObject(st, "sent", s_stats.sent);
-    cJSON_AddNumberToObject(st, "send_errors", s_stats.send_errors);
-    cJSON_AddNumberToObject(st, "handshakes", s_stats.handshakes);
-    cJSON_AddNumberToObject(st, "heartbeats", s_stats.heartbeats);
-
-    /* the last DMs to our node, newest first; the full sender key so it
-     * can be pinned in `allow` (public keys are not secret) */
-    cJSON *rec = cJSON_AddArrayToObject(o, "recent");
-    int64_t now = esp_timer_get_time();
+    out->state = (uint8_t)s_state;
+    out->node = s_my_node;
+    out->boot_epoch = s_auth.boot_epoch;
+    out->synced = s_stream.synced;
+    out->desyncs = s_stream.desyncs;
+    out->discarded = s_stream.discarded;
+    out->rxq_full = s_rxq_full;
+    out->voided = s_voided;
+    out->held_full = s_pending_full;
+    out->stats = s_stats;
+    out->now_us = esp_timer_get_time();
+    out->n_recent = 0;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (int k = 1; k <= ML_RECENT_MAX; k++)
     {
         const ml_recent_t *r =
             &s_recent[(s_recent_next + ML_RECENT_MAX - k) % ML_RECENT_MAX];
-        if (r->at_us == 0)
+        if (r->at_us != 0)
         {
-            continue;
+            out->recent[out->n_recent++] = *r;
         }
-        cJSON *e = cJSON_CreateObject();
-        ml_node_str(r->from, n, sizeof(n));
-        cJSON_AddNumberToObject(e, "age_s", (double)((now - r->at_us) / 1000000));
-        cJSON_AddStringToObject(e, "from", n);
-        cJSON_AddNumberToObject(e, "id", r->id);
-        cJSON_AddBoolToObject(e, "pki", r->pki);
-        hex[0] = '\0';
-        for (int i = 0; i < r->key_len && i < 32; i++)
-        {
-            snprintf(hex + 2 * i, 3, "%02x", r->key[i]);
-        }
-        cJSON_AddStringToObject(e, "key", hex);
-        cJSON_AddStringToObject(e, "cmd", r->cmd);
-        cJSON_AddStringToObject(e, "verdict", ml_verdict_word((ml_verdict_t)r->verdict));
-        cJSON_AddItemToArray(rec, e);
     }
     xSemaphoreGive(s_lock);
 }
