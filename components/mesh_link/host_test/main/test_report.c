@@ -187,8 +187,64 @@ static void test_routing_error_from_real_payloads(void)
     TEST_ASSERT_FALSE(ml_pb_routing_error(bad, sizeof(bad), &e));
 }
 
+/* PKI-only (2026-12-10): public_key (16) and pki_encrypted (17) after the
+ * existing fields, byte-exact against the official serializer */
+static void test_report_pki_byte_exact(void)
+{
+    static const uint8_t HA_KEY[32] =
+    {
+        0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
+        0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
+        0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+    };
+    uint8_t out[300];
+    ml_tx_t tx =
+    {
+        .to = 0x3e4f5038, .id = 0x0A0B0C0D, .channel = 0, .want_ack = true,
+        .hop_limit = 7, .portnum = ML_PORT_PRIVATE, .payload = REP_FRAME,
+        .len = sizeof(REP_FRAME), .pki = true, .pubkey = HA_KEY,
+    };
+
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO_PKI), ml_pb_frame_packet(&tx, out,
+                                                                       sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY(REP_TORADIO_PKI, out, sizeof(REP_TORADIO_PKI));
+
+    /* pki off, no key: the old frame, byte for byte */
+    tx.pki = false;
+    tx.pubkey = NULL;
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO_HOP7), ml_pb_frame_packet(&tx, out,
+                                                                        sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY(REP_TORADIO_HOP7, out, sizeof(REP_TORADIO_HOP7));
+
+    /* pki without a key: the old frame + field 17 (88 01 01), lengths +3 */
+    tx.pki = true;
+    size_t n = ml_pb_frame_packet(&tx, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO_HOP7) + 3, n);
+    TEST_ASSERT_EQUAL_HEX8(sizeof(REP_TORADIO_HOP7) - 4 + 3, out[3]);
+    TEST_ASSERT_EQUAL_HEX8(REP_TORADIO_HOP7[5] + 3, out[5]);
+    TEST_ASSERT_EQUAL_MEMORY(REP_TORADIO_HOP7 + 6, out + 6,
+                             sizeof(REP_TORADIO_HOP7) - 6);
+    TEST_ASSERT_EQUAL_HEX8(0x88, out[n - 3]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[n - 2]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, out[n - 1]);
+
+    /* a key without pki: the old frame + field 16 (82 01 20 + 32 bytes); the
+     * packet length passes 127, so its own varint grows by one byte */
+    tx.pki = false;
+    tx.pubkey = HA_KEY;
+    n = ml_pb_frame_packet(&tx, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT(sizeof(REP_TORADIO_HOP7) + 36, n);
+    TEST_ASSERT_EQUAL_MEMORY(HA_KEY, out + n - 32, 32);
+
+    /* no room: nothing half-written */
+    tx.pki = true;
+    TEST_ASSERT_EQUAL_UINT(0, ml_pb_frame_packet(&tx, out,
+                                                 sizeof(REP_TORADIO_PKI) - 1));
+}
+
 void run_report_tests_2(void)
 {
+    RUN_TEST(test_report_pki_byte_exact);
     RUN_TEST(test_report_hop_limit_7_byte_exact);
     RUN_TEST(test_routing_error_from_real_payloads);
 }

@@ -168,9 +168,11 @@ esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
         .payload = payload, .len = len,
     };
 
+    ml_pki_apply(&tx);                       /* PKI-only unicast, 2026-12-10 */
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
     size_t n = ml_pb_frame_packet(&tx, s_tx_frame, sizeof(s_tx_frame));
     esp_err_t err = write_frame(n);
+    ml_pki_sent(id, to);
     xSemaphoreGive(s_tx_lock);
 
     if (err == ESP_OK)
@@ -228,6 +230,7 @@ static void start_handshake(void)
     s_last_frame_us = s_hs_at_us;
     s_disc_at_frame = s_stream.discarded;
     s_stats.handshakes++;
+    ml_node_reset();
     send_session_frame(true);
     ESP_LOGD(TAG, "want_config sent");
 }
@@ -355,6 +358,10 @@ static void on_frame(const uint8_t *body, size_t len)
     }
     s_last_frame_us = esp_timer_get_time();
     s_disc_at_frame = s_stream.discarded;
+    if (s_state == ST_HANDSHAKE)
+    {
+        ml_node_feed(body, len);             /* config, modules, firmware */
+    }
 
     switch (s_fr.kind)
     {
@@ -371,6 +378,7 @@ static void on_frame(const uint8_t *body, size_t len)
                 ml_node_str(s_my_node, n, sizeof(n));
                 s_state = ST_READY;
                 ESP_LOGI(TAG, "node %s ready", n);
+                ml_node_ready();
             }
             break;
         case ML_FR_REBOOTED:
@@ -389,7 +397,8 @@ static void on_frame(const uint8_t *body, size_t len)
                 if (ml_pb_routing_error(s_fr.pkt.payload, s_fr.pkt.payload_len,
                                         &rerr))
                 {
-                    ml_report_on_routing(s_fr.pkt.from, s_fr.pkt.request_id, rerr);
+                    ml_routing_seen(s_my_node, s_fr.pkt.from,
+                                    s_fr.pkt.request_id, rerr);
                 }
             }
             /* only a READY session's packets reach the gate */
@@ -578,6 +587,7 @@ void ml_snapshot(ml_snapshot_t *out)
     out->held_full = s_pending_full;
     out->stats = s_stats;
     ml_report_counts(&out->stats);
+    ml_pki_counts(&out->stats);
     out->now_us = esp_timer_get_time();
     out->n_recent = 0;
 
@@ -651,16 +661,7 @@ esp_err_t mesh_link_start(void)
              (unsigned)cfg->auth.n_allow, cfg->auth.n_allow == 1 ? "" : "s",
              cfg->auth.require_pki ? "required" : "optional",
              (unsigned)cfg->auth.window_s);
-    for (int i = 0; i < cfg->auth.n_allow; i++)
-    {
-        if (!cfg->auth.allow[i].key_set)
-        {
-            /* PKI then proves only "the key the node stored for that number",
-             * which it learned from a NodeInfo, possibly a forged one */
-            ESP_LOGW(TAG, "allow '%s' has no pinned key: pin it (GET /api/mesh "
-                     "recent[].key)", cfg->auth.allow[i].name);
-        }
-    }
+    ml_log_start_warnings(cfg);
     if (usb_acm_cli_gps_enabled())
     {
         ESP_LOGI(TAG, "the USB GPS (NMEA) reader is paused while mesh_link "

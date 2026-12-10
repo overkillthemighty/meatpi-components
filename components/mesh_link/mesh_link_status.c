@@ -74,6 +74,27 @@ static void add_stats(cJSON *o, const ml_snapshot_t *sn)
     cJSON_AddNumberToObject(st, "reports_failed", sn->stats.reports_failed);
     cJSON_AddNumberToObject(st, "report_retries", sn->stats.report_retries);
     cJSON_AddNumberToObject(st, "reports_skipped", sn->stats.reports_skipped);
+    cJSON_AddNumberToObject(st, "pki_refused", sn->stats.pki_refused);
+}
+
+/* the node's firmware and the configuration warnings of its last handshake */
+static void add_node(cJSON *o)
+{
+    ml_nodecfg_t nc;
+    uint16_t warn = 0;
+
+    ml_node_info(&nc, &warn);
+    cJSON_AddStringToObject(o, "node_fw", nc.fw);
+
+    cJSON *arr = cJSON_AddArrayToObject(o, "node_warnings");
+
+    for (unsigned i = 0; i < ML_NW_COUNT; i++)
+    {
+        if (warn & (1u << i))
+        {
+            cJSON_AddItemToArray(arr, cJSON_CreateString(ml_nodecfg_word(i)));
+        }
+    }
 }
 
 void ml_status_json(cJSON *o)
@@ -98,6 +119,7 @@ void ml_status_json(cJSON *o)
     cJSON_AddNumberToObject(o, "boot_epoch", (double)sn->boot_epoch);
     cJSON_AddNumberToObject(o, "allowed", cfg->auth.n_allow);
     add_stats(o, sn);
+    add_node(o);
 
     /* the last DMs to our node, newest first; the full sender key so it
      * can be pinned in `allow` (public keys are not secret) */

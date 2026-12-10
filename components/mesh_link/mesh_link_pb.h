@@ -169,6 +169,12 @@ typedef struct
     uint32_t       portnum;
     const uint8_t *payload;
     size_t         len;
+    /* PKI-only send (2026-12-10): pki sets MeshPacket.pki_encrypted, so the
+     * node must PKI-encrypt or refuse (it never falls back to the channel
+     * key); pubkey (NULL or 32 bytes) is the destination's pinned key: the
+     * node refuses when its stored key differs. Never for a broadcast. */
+    bool           pki;
+    const uint8_t *pubkey;
 } ml_tx_t;
 
 size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap);

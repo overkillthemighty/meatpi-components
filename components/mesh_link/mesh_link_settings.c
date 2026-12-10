@@ -25,8 +25,9 @@
  * @brief The "mesh_link" settings (standard section 4.1), version 1.
  *
  * `allow` items: {name, node ("!1a2b3c9c" or decimal), key (64 hex digits
- * of the sender's public key, or "" = any key)}. Off by default and with
- * an empty allow-list: nothing is ever accepted until a sender is named.
+ * of the sender's public key; "" = any key only while require_pki is off)}.
+ * Off by default and with an empty allow-list: nothing is ever accepted
+ * until a sender is named.
  */
 #include <stdio.h>
 #include <string.h>
@@ -35,6 +36,7 @@
 
 #include "settings_manager.h"
 
+#include "mesh_link_pki.h"
 #include "mesh_link_private.h"
 
 static const settings_field_t ALLOW_ITEMS[] =
@@ -53,7 +55,9 @@ static const settings_field_t FIELDS[] =
     SETTINGS_STR_LEN("open_cmds", 0, 63, "S,STATUS,PING"),
     SETTINGS_STR_LEN("commands", 0, 127, ""),
     SETTINGS_BOOL   ("reply_refusals", true),
-    SETTINGS_INT    ("heartbeat_s", 60, 900, 300),
+    /* max 600: the node drops a serial client after 15 min of silence
+     * (SerialConsole SERIAL_CONNECTION_TIMEOUT), 2026-12-10 */
+    SETTINGS_INT    ("heartbeat_s", 60, 600, 300),
     /* telemetry over the mesh (2026-12-09): `NAME/res[/4]` list, one packet */
     SETTINGS_STR_LEN("report", 0, 600, ""),
     SETTINGS_STR_LEN("report_to", 0, 15, ""),
@@ -66,6 +70,9 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT    ("report_ack_s", 15, 300, 60),
     SETTINGS_INT    ("report_idle_s", 0, 86400, 0),
     SETTINGS_STR_LEN("report_active", 0, 31, ""),
+    /* 2026-12-10: PortNum of a report. 256 is the shared PRIVATE_APP; the
+     * private range is 256..511 */
+    SETTINGS_INT    ("report_port", 256, 511, 256),
 };
 
 static ml_config_t s_cfg EXT_RAM_BSS_ATTR;
@@ -89,8 +96,8 @@ static const char *str_of(const cJSON *o, const char *k)
 }
 
 /* one allow item -> sender; err names what is wrong */
-static esp_err_t parse_sender(const cJSON *item, ml_sender_t *out, char *err,
-                              size_t err_len)
+static esp_err_t parse_sender(const cJSON *item, bool require_pki,
+                              ml_sender_t *out, char *err, size_t err_len)
 {
     const char *name = str_of(item, "name");
     const char *node = str_of(item, "node");
@@ -113,6 +120,10 @@ static esp_err_t parse_sender(const cJSON *item, ml_sender_t *out, char *err,
                  "(!1a2b3c9c or 439041180)", name, node);
         return ESP_ERR_INVALID_ARG;
     }
+    if (ml_pki_key_refused(require_pki, name, key, err, err_len))
+    {
+        return ESP_ERR_INVALID_ARG;          /* 2026-12-10 */
+    }
     if (key[0] != '\0')
     {
         if (!ml_parse_key(key, out->key))
@@ -133,6 +144,8 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
     const cJSON *item = NULL;
 
     memset(cfg, 0, sizeof(*cfg));
+    const cJSON *rp = cJSON_GetObjectItemCaseSensitive(settings, "require_pki");
+    cfg->auth.require_pki = !cJSON_IsFalse(rp);
     cJSON_ArrayForEach(item, allow)
     {
         if (cfg->auth.n_allow >= ML_ALLOW_MAX)
@@ -140,7 +153,7 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
             break;                           /* the schema caps the array */
         }
         ml_sender_t *s = &cfg->auth.allow[cfg->auth.n_allow];
-        if (parse_sender(item, s, err, err_len) != ESP_OK)
+        if (parse_sender(item, cfg->auth.require_pki, s, err, err_len) != ESP_OK)
         {
             return ESP_ERR_INVALID_ARG;
         }
@@ -158,8 +171,6 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
 
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(settings, "enabled");
     cfg->enabled = cJSON_IsTrue(v);
-    v = cJSON_GetObjectItemCaseSensitive(settings, "require_pki");
-    cfg->auth.require_pki = !cJSON_IsFalse(v);
     v = cJSON_GetObjectItemCaseSensitive(settings, "reply_refusals");
     cfg->reply_refusals = !cJSON_IsFalse(v);
     v = cJSON_GetObjectItemCaseSensitive(settings, "window_s");
@@ -181,6 +192,8 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
     cfg->report_retries = cJSON_IsNumber(v) ? (uint8_t)v->valueint : 3;
     v = cJSON_GetObjectItemCaseSensitive(settings, "report_ack_s");
     cfg->report_ack_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 60;
+    v = cJSON_GetObjectItemCaseSensitive(settings, "report_port");
+    cfg->report_port = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 256;
     v = cJSON_GetObjectItemCaseSensitive(settings, "report_idle_s");
     cfg->report_idle_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 0;
     if (!ml_rep_parse(str_of(settings, "report"), ML_TEXT_MAX, &cfg->rep, err,

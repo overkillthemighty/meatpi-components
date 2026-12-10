@@ -8,6 +8,9 @@ idf_component_register(
          "mesh_link_status.c"
          "mesh_link_report.c"
          "mesh_link_report_send.c"
+         "mesh_link_nodecfg.c"
+         "mesh_link_pki.c"
+         "mesh_link_node.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Research (2026-12-09, not upstream): a stock Meshtastic node on the USB
