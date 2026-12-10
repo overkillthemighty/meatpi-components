@@ -156,3 +156,8 @@ size_t ml_pb_frame_heartbeat(uint8_t *out, size_t cap);
 size_t ml_pb_frame_text(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, const char *text, size_t len,
                         uint8_t *out, size_t cap);
+
+/** The same for any port (binary payload, e.g. a report on port 256). */
+size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
+                        bool want_ack, uint32_t portnum, const uint8_t *payload,
+                        size_t len, uint8_t *out, size_t cap);

@@ -7,8 +7,10 @@ idf_component_register(
     SRCS "test_main.c"
          "test_pb.c"
          "test_auth.c"
+         "test_report.c"
          "${comp_dir}/mesh_link_pb.c"
          "${comp_dir}/mesh_link_auth.c"
+         "${comp_dir}/mesh_link_report.c"
     INCLUDE_DIRS "${comp_dir}"
     REQUIRES unity
 )

@@ -571,13 +571,25 @@ size_t ml_pb_frame_text(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, const char *text, size_t len,
                         uint8_t *out, size_t cap)
 {
-    if (out == NULL || (text == NULL && len > 0) || len > ML_TEXT_MAX)
+    if (text == NULL && len > 0)
+    {
+        return 0;
+    }
+    return ml_pb_frame_data(to, id, channel, want_ack, ML_PORT_TEXT,
+                            (const uint8_t *)text, len, out, cap);
+}
+
+size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
+                        bool want_ack, uint32_t portnum, const uint8_t *payload,
+                        size_t len, uint8_t *out, size_t cap)
+{
+    if (out == NULL || (payload == NULL && len > 0) || len > ML_TEXT_MAX)
     {
         return 0;
     }
 
-    /* Data { portnum = 1, payload } */
-    size_t data = 2 + 1 + varint_size((uint32_t)len) + len;
+    /* Data { portnum, payload } */
+    size_t data = 1 + varint_size(portnum) + 1 + varint_size((uint32_t)len) + len;
     /* MeshPacket { to, [channel], decoded, id, [want_ack] } */
     size_t pkt = (1 + 4) + (1 + varint_size((uint32_t)data) + data) + (1 + 4);
     if (channel != 0)
@@ -610,12 +622,12 @@ size_t ml_pb_frame_text(uint32_t to, uint32_t id, uint8_t channel,
     wr_tag(&w, 4, WT_LEN);                   /* decoded */
     wr_varint(&w, (uint32_t)data);
     wr_tag(&w, 1, WT_VARINT);
-    wr_varint(&w, ML_PORT_TEXT);
+    wr_varint(&w, portnum);
     wr_tag(&w, 2, WT_LEN);
     wr_varint(&w, (uint32_t)len);
     for (size_t i = 0; i < len; i++)
     {
-        wr_byte(&w, (uint8_t)text[i]);
+        wr_byte(&w, payload[i]);
     }
     wr_tag(&w, 6, WT_I32);                   /* id */
     wr_fixed32(&w, id);
