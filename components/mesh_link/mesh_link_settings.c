@@ -57,6 +57,15 @@ static const settings_field_t FIELDS[] =
     /* telemetry over the mesh (2026-12-09): `NAME/res[/4]` list, one packet */
     SETTINGS_STR_LEN("report", 0, 600, ""),
     SETTINGS_STR_LEN("report_to", 0, 15, ""),
+    /* 2026-12-10: hops for every packet we send (0 = the node's own
+     * setting), report ACK + fresh retries, and a slower pace while the
+     * car is not active (`report_active` names a value, e.g. a power mode:
+     * > 0 and sampled within 5 min = active) */
+    SETTINGS_INT    ("hop_limit", 0, 7, 0),
+    SETTINGS_INT    ("report_retries", 0, 5, 3),
+    SETTINGS_INT    ("report_ack_s", 15, 300, 60),
+    SETTINGS_INT    ("report_idle_s", 0, 86400, 0),
+    SETTINGS_STR_LEN("report_active", 0, 31, ""),
 };
 
 static ml_config_t s_cfg EXT_RAM_BSS_ATTR;
@@ -164,6 +173,16 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
 
     snprintf(cfg->report_to, sizeof(cfg->report_to), "%s",
              str_of(settings, "report_to"));
+    snprintf(cfg->report_active, sizeof(cfg->report_active), "%s",
+             str_of(settings, "report_active"));
+    v = cJSON_GetObjectItemCaseSensitive(settings, "hop_limit");
+    cfg->hop_limit = cJSON_IsNumber(v) ? (uint8_t)v->valueint : 0;
+    v = cJSON_GetObjectItemCaseSensitive(settings, "report_retries");
+    cfg->report_retries = cJSON_IsNumber(v) ? (uint8_t)v->valueint : 3;
+    v = cJSON_GetObjectItemCaseSensitive(settings, "report_ack_s");
+    cfg->report_ack_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 60;
+    v = cJSON_GetObjectItemCaseSensitive(settings, "report_idle_s");
+    cfg->report_idle_s = cJSON_IsNumber(v) ? (uint32_t)v->valueint : 0;
     if (!ml_rep_parse(str_of(settings, "report"), ML_TEXT_MAX, &cfg->rep, err,
                       err_len))
     {

@@ -157,6 +157,26 @@ size_t ml_pb_frame_text(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, const char *text, size_t len,
                         uint8_t *out, size_t cap);
 
+/** One packet to send, all options (2026-12-10). hop_limit 0 = the node's
+ *  configured default; 1..7 asks for that many hops. */
+typedef struct
+{
+    uint32_t       to;
+    uint32_t       id;
+    uint8_t        channel;
+    bool           want_ack;
+    uint8_t        hop_limit;
+    uint32_t       portnum;
+    const uint8_t *payload;
+    size_t         len;
+} ml_tx_t;
+
+size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap);
+
+/** A ROUTING_APP payload's error_reason (Routing field 3; absent = 0 =
+ *  NONE, i.e. an ACK). false = malformed. */
+bool ml_pb_routing_error(const uint8_t *payload, size_t len, uint32_t *err);
+
 /** The same for any port (binary payload, e.g. a report on port 256). */
 size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, uint32_t portnum, const uint8_t *payload,

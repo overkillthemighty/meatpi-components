@@ -7,6 +7,7 @@
 void run_pb_tests(void);
 void run_auth_tests(void);
 void run_report_tests(void);
+void run_report_tests_2(void);
 
 void setUp(void)
 {
@@ -22,5 +23,6 @@ void app_main(void)
     run_pb_tests();
     run_auth_tests();
     run_report_tests();
+    run_report_tests_2();
     UNITY_END();
 }

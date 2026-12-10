@@ -583,20 +583,54 @@ size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, uint32_t portnum, const uint8_t *payload,
                         size_t len, uint8_t *out, size_t cap)
 {
-    if (out == NULL || (payload == NULL && len > 0) || len > ML_TEXT_MAX)
+    ml_tx_t tx = { to, id, channel, want_ack, 0, portnum, payload, len };
+
+    return ml_pb_frame_packet(&tx, out, cap);
+}
+
+bool ml_pb_routing_error(const uint8_t *payload, size_t len, uint32_t *err)
+{
+    rd_t r = { payload, payload + len, payload != NULL || len == 0 };
+    uint32_t f;
+    uint32_t wt;
+
+    *err = 0;
+    while (r.ok && r.p < r.end && rd_tag(&r, &f, &wt))
+    {
+        if (f == 3 && wt == WT_VARINT)
+        {
+            (void)rd_u32(&r, wt, err);
+        }
+        else
+        {
+            (void)rd_skip(&r, wt);
+        }
+    }
+    return r.ok;
+}
+
+size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap)
+{
+    if (tx == NULL || out == NULL || (tx->payload == NULL && tx->len > 0) ||
+        tx->len > ML_TEXT_MAX || tx->hop_limit > 7)
     {
         return 0;
     }
 
     /* Data { portnum, payload } */
-    size_t data = 1 + varint_size(portnum) + 1 + varint_size((uint32_t)len) + len;
-    /* MeshPacket { to, [channel], decoded, id, [want_ack] } */
+    size_t data = 1 + varint_size(tx->portnum) + 1 + varint_size((uint32_t)tx->len) +
+                  tx->len;
+    /* MeshPacket { to, [channel], decoded, id, [hop_limit], [want_ack] } */
     size_t pkt = (1 + 4) + (1 + varint_size((uint32_t)data) + data) + (1 + 4);
-    if (channel != 0)
+    if (tx->channel != 0)
     {
-        pkt += 1 + varint_size(channel);
+        pkt += 1 + varint_size(tx->channel);
     }
-    if (want_ack)
+    if (tx->hop_limit != 0)
+    {
+        pkt += 2;
+    }
+    if (tx->want_ack)
     {
         pkt += 2;
     }
@@ -613,25 +647,30 @@ size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
     wr_tag(&w, 1, WT_LEN);
     wr_varint(&w, (uint32_t)pkt);
     wr_tag(&w, 2, WT_I32);                   /* to */
-    wr_fixed32(&w, to);
-    if (channel != 0)
+    wr_fixed32(&w, tx->to);
+    if (tx->channel != 0)
     {
         wr_tag(&w, 3, WT_VARINT);
-        wr_varint(&w, channel);
+        wr_varint(&w, tx->channel);
     }
     wr_tag(&w, 4, WT_LEN);                   /* decoded */
     wr_varint(&w, (uint32_t)data);
     wr_tag(&w, 1, WT_VARINT);
-    wr_varint(&w, portnum);
+    wr_varint(&w, tx->portnum);
     wr_tag(&w, 2, WT_LEN);
-    wr_varint(&w, (uint32_t)len);
-    for (size_t i = 0; i < len; i++)
+    wr_varint(&w, (uint32_t)tx->len);
+    for (size_t i = 0; i < tx->len; i++)
     {
-        wr_byte(&w, payload[i]);
+        wr_byte(&w, tx->payload[i]);
     }
     wr_tag(&w, 6, WT_I32);                   /* id */
-    wr_fixed32(&w, id);
-    if (want_ack)
+    wr_fixed32(&w, tx->id);
+    if (tx->hop_limit != 0)
+    {
+        wr_tag(&w, 9, WT_VARINT);            /* hop_limit */
+        wr_varint(&w, tx->hop_limit);
+    }
+    if (tx->want_ack)
     {
         wr_tag(&w, 10, WT_VARINT);
         wr_varint(&w, 1);
