@@ -1,0 +1,205 @@
+blueprint:
+  name: WiCAN telemetry over Meshtastic
+  description: >-
+    Decodes the telemetry frames a WiCAN's mesh_link sends over Meshtastic
+    (private port 256, frame v1) when the WiCAN is away from Wi-Fi.
+    Every frame fires the event `wican_mesh_telemetry` with the decoded values.
+    With a webhook URL set, the frame also goes to the WiCAN integration's
+    webhook, so the WiCAN's usual sensors update over LoRa too. Sensors that
+    are not in the frame keep their last value.
+    Needs the Meshtastic integration (event `meshtastic_api_packet`). For the
+    webhook it also needs the `wican_mesh_forward` rest_command from the
+    component README. Make one automation per WiCAN.
+  domain: automation
+  input:
+    wican_node:
+      name: WiCAN's Meshtastic node
+      description: >-
+        The node number of the radio on the WiCAN's USB port, as `!2c3d4e5f`
+        or as a decimal number. The WiCAN shows it in `GET /api/mesh` (`node`).
+      selector:
+        text: {}
+    report_spec:
+      name: Report list
+      description: >-
+        A copy of the WiCAN's mesh_link `report` setting
+        (All Settings > Mesh Link > report), for example
+        `SOC/0.1,FUEL/0.5,battery.voltage/0.01,ODOMETER/1/4`. A frame made
+        from a different list is refused ("report list mismatch"), never
+        decoded wrong.
+      selector:
+        text:
+          multiline: true
+    webhook_url:
+      name: WiCAN integration webhook (optional)
+      description: >-
+        To update the WiCAN integration's sensors: the URL of its webhook,
+        reached on Home Assistant's own network address, for example
+        `http://192.0.2.10:8123/api/webhook/<id>`. The id is the end of the
+        `url` in the WiCAN's HA webhooks settings. Leave empty to only fire
+        the event.
+      default: ""
+      selector:
+        text: {}
+    device_ip:
+      name: WiCAN's address (optional)
+      description: >-
+        The address the WiCAN integration knows the device by. It goes out as
+        X-Forwarded-For with the webhook call, so the integration does not
+        see a new address. Home Assistant must trust its own network address
+        as a proxy (`http: use_x_forwarded_for` and `trusted_proxies`).
+      default: ""
+      selector:
+        text: {}
+    status_entity:
+      name: Status text (optional)
+      description: An input_text that shows the last frame, or why it was refused.
+      default: []
+      selector:
+        entity:
+          domain: input_text
+          multiple: false
+
+mode: queued
+max: 5
+
+triggers:
+  - trigger: event
+    event_type: meshtastic_api_packet
+
+variables:
+  node_in: !input wican_node
+  spec_in: !input report_spec
+  webhook_url: !input webhook_url
+  device_ip: !input device_ip
+  status_entity: !input status_entity
+  node_num: >-
+    {%- set n = node_in | string | trim -%}
+    {{ n[1:] | int(0, base=16) if n.startswith('!') else n | int(0) }}
+  pkt: "{{ trigger.event.data.data | default({}) }}"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ node_num > 0 and (pkt.get('from') | int(-1)) == node_num
+         and (pkt.get('decoded', {}).get('portnum') | default('') | string)
+             in ['PRIVATE_APP', '256']
+         and (pkt.get('decoded', {}).get('payload') | default('')) != '' }}
+
+actions:
+  - variables:
+      r_json: >-
+        {#- the report list: NAME/resolution[/4], spaces ignored; its
+            CRC-16/CCITT-FALSE is the frame's dictionary hash -#}
+        {%- set spec = spec_in | string | replace(' ', '') | replace('\n', '')
+                       | replace('\r', '') -%}
+        {%- set ns = namespace(c=65535, f=[], err='') -%}
+        {%- for ch in spec -%}
+          {%- set ns.c = ns.c | bitwise_xor((ch | ord) * 256) -%}
+          {%- for _ in range(8) -%}
+            {%- set ns.c = ((ns.c * 2) | bitwise_xor(4129) | bitwise_and(65535))
+                if ns.c | bitwise_and(32768) else ((ns.c * 2) | bitwise_and(65535)) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+        {%- for item in (spec.split(',') if spec else []) -%}
+          {%- set p = item.split('/') -%}
+          {%- if p | length < 2 or p[0] == '' or (p[1] | float(0)) <= 0 -%}
+            {%- set ns.err = 'report list: ' ~ item -%}
+          {%- else -%}
+            {%- set ns.f = ns.f + [[p[0], p[1] | float, 4 if (p | length > 2
+                                    and p[2] == '4') else 2]] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- set b = pkt.decoded.payload | base64_decode(None) -%}
+        {%- set n = b | length -%}
+        {%- set st_map = {'battery.voltage': 'batt_voltage'} -%}
+        {%- set d = namespace(at=11, pid={}, st={}, vals={}, ages={}) -%}
+        {%- if ns.err == '' and (n < 11 or unpack(b, '<B', 0) != 87
+                                 or unpack(b, '<B', 1) != 1) -%}
+          {%- set ns.err = 'not a v1 WiCAN frame' -%}
+        {%- elif ns.err == '' and unpack(b, '<H', 2) != ns.c -%}
+          {%- set ns.err = 'report list mismatch (frame %04x, list %04x)'
+                           | format(unpack(b, '<H', 2), ns.c) -%}
+        {%- endif -%}
+        {%- for _ in range(ns.f | length) if ns.err == '' and d.at + 2 <= n -%}
+          {%- set i = unpack(b, '<B', d.at) -%}
+          {%- if i >= ns.f | length -%}
+            {%- set ns.err = 'unknown field ' ~ i -%}
+          {%- else -%}
+            {%- set fld = ns.f[i] -%}
+            {%- if d.at + 2 + fld[2] > n -%}
+              {%- set ns.err = 'frame cut short' -%}
+            {%- else -%}
+              {%- set raw = unpack(b, '<h' if fld[2] == 2 else '<i', d.at + 2) -%}
+              {%- set v = (raw * fld[1]) | round(6) -%}
+              {%- set a = unpack(b, '<B', d.at + 1) -%}
+              {%- set d.vals = dict(d.vals, **{fld[0]: v}) -%}
+              {%- set d.ages = dict(d.ages, **{fld[0]: none if a == 255 else a}) -%}
+              {%- if fld[0] in st_map -%}
+                {%- set d.st = dict(d.st, **{st_map[fld[0]]: v}) -%}
+              {%- elif '.' not in fld[0] -%}
+                {%- set d.pid = dict(d.pid, **{fld[0]: v}) -%}
+              {%- endif -%}
+              {%- set d.at = d.at + 2 + fld[2] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if ns.err != '' -%}
+          {{ {'ok': false, 'error': ns.err} | to_json }}
+        {%- else -%}
+          {{ {'ok': true, 'seq': unpack(b, '<H', 4), 'epoch': unpack(b, '<I', 6),
+              'clock_valid': (unpack(b, '<B', 10) % 2) == 1,
+              'values': d.vals, 'ages_min': d.ages,
+              'post': {'schema': 1, 'autopid_data': d.pid, 'status': d.st}}
+             | to_json }}
+        {%- endif -%}
+  - variables:
+      r: "{{ r_json | string | from_json }}"
+  - if:
+      - condition: template
+        value_template: "{{ not (r.ok | default(false)) }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ status_entity | length > 0 }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ status_entity }}"
+            data:
+              value: "{{ ('lora frame refused: ' ~ (r.error | default('?')))[:250] }}"
+      - stop: "frame refused"
+  - event: wican_mesh_telemetry
+    event_data:
+      node: "{{ node_num }}"
+      seq: "{{ r.seq }}"
+      epoch: "{{ r.epoch }}"
+      clock_valid: "{{ r.clock_valid }}"
+      values: "{{ r['values'] }}"
+      ages_min: "{{ r.ages_min }}"
+  - variables:
+      fw: none
+  - if:
+      - condition: template
+        value_template: "{{ webhook_url | trim != '' }}"
+    then:
+      - action: rest_command.wican_mesh_forward
+        continue_on_error: true
+        data:
+          url: "{{ webhook_url | trim }}"
+          device_ip: "{{ device_ip | trim }}"
+          body: "{{ r.post | to_json }}"
+        response_variable: fw
+  - if:
+      - condition: template
+        value_template: "{{ status_entity | length > 0 }}"
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: "{{ status_entity }}"
+        data:
+          value: >-
+            {{ ({'pipe': 'lora', 'seq': r.seq, 'epoch': r.epoch,
+                 'values': r['values'] | length,
+                 'forward': (fw.status if fw is mapping else 'off')}
+                | to_json)[:250] }}

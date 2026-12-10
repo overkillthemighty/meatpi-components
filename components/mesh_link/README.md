@@ -132,7 +132,7 @@ Many values in ONE packet, for when the Wi-Fi pipe (the `ha_webhooks` push) is d
   - Refused when the frame could exceed 200 bytes.
 - `report_to`: an allow name or a node.
 
-**Frame** (`mesh_link_report.c`, pure; the Python reference is `volt_mesh_frame.py` in the research folder):
+**Frame** (`mesh_link_report.c`, pure; the Python reference is `tools/wican_mesh_frame.py`):
 - `'W' 1`, a CRC-16 of the dictionary, sequence, epoch, flags;
 - then per value: id + age in minutes + int16/int32 = round(value / resolution);
 - values with no reading are left out.
@@ -146,7 +146,29 @@ It goes out as a want_ack DM on Meshtastic's private port (256).
 
 **Status:** `stats.reports`, `report_errors`, `last_report_bytes`.
 
-**Home side:** HA decodes the frame and posts `{autopid_data, status}` to the `wican` integration's own webhook. Sensors not in the frame keep their last values.
+**Home side:** the Home Assistant blueprint `ha/wican_mesh_telemetry.yaml`.
+- It needs the Meshtastic integration, connected to a node on the same mesh.
+- It decodes the frame with the same report list (pasted into the blueprint) and fires the event `wican_mesh_telemetry` with `values` and `ages_min`.
+- It checks the frame's hash against the pasted list and refuses a frame made from another list ("report list mismatch").
+- With a webhook URL set, it posts `{autopid_data, status}` to the `wican` integration's own webhook, so the WiCAN's usual sensors update over LoRa too. Sensors not in the frame keep their last values. `battery.voltage` goes in as `status.batt_voltage`; other dotted names only reach the event.
+
+The webhook call needs this once in `configuration.yaml`:
+
+```yaml
+rest_command:
+  wican_mesh_forward:
+    url: "{{ url }}"
+    method: POST
+    content_type: "application/json"
+    headers:
+      X-Forwarded-For: "{{ device_ip }}"
+    payload: "{{ body }}"
+```
+
+- The URL must reach Home Assistant at its own network address, not `127.0.0.1`.
+- That address must be a trusted proxy (`http: use_x_forwarded_for: true`, `trusted_proxies`). Then the integration sees the WiCAN's address in X-Forwarded-For and does not take the post for a device that moved.
+
+Home Assistant's Meshtastic events do not say whether a packet was a PKI DM. So HA cannot prove a frame came from the WiCAN's node; anyone on the same channel who knows the node number could send fake telemetry. It is read-only data, never a command; the WiCAN's own command gate checks PKI and the pinned key.
 
 ### Single rules
 
@@ -187,6 +209,10 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_events.c` | the event source and action |
 | `mesh_link_http.c` | the HTTP routes |
 | `mesh_link_status.c` | the `GET /api/mesh` document, from an engine snapshot |
+| `mesh_link_report.c` | the telemetry frame and its report list (pure) |
+| `mesh_link_report_send.c` | a frame from live values, its ACK and retries |
+| `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
+| `ha/wican_mesh_telemetry.yaml` | the Home Assistant blueprint that decodes the frame |
 
 ## Memory footprint (estimated)
 

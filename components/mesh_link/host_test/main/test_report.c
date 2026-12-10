@@ -1,7 +1,7 @@
 /**
  * @file test_report.c
  * @brief mesh_link_report: the telemetry frame, byte-exact against the
- *        Python reference codec (volt_mesh_frame.py) and, framed on port
+ *        Python reference codec (tools/wican_mesh_frame.py) and, framed on port
  *        256, against the official protobuf serializer.
  */
 #include <stdint.h>
