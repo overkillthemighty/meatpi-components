@@ -1,0 +1,395 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file mesh_link_auth.c
+ * @brief The command gate (pure, host-tested).
+ */
+#include "mesh_link_auth.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+#define ML_EPOCH_MIN_DIGITS 9    /* an epoch, not a small argument */
+
+void ml_auth_state_init(ml_auth_state_t *st)
+{
+    memset(st, 0, sizeof(*st));
+}
+
+const char *ml_verdict_word(ml_verdict_t v)
+{
+    switch (v)
+    {
+        case ML_V_ACCEPT:      return "ok";
+        case ML_V_IGNORE:      return "ignored";
+        case ML_V_STRANGER:    return "stranger";
+        case ML_V_NOT_PKI:     return "not_pki";
+        case ML_V_KEY:         return "wrong_key";
+        case ML_V_FORMAT:      return "format";
+        case ML_V_UNKNOWN_CMD: return "unknown_cmd";
+        case ML_V_NO_CLOCK:    return "no_clock";
+        case ML_V_STALE:       return "stale";
+        case ML_V_FUTURE:      return "future";
+        case ML_V_BEFORE_BOOT: return "before_boot";
+        case ML_V_REPLAY:      return "replay";
+        default:               return "?";
+    }
+}
+
+void ml_node_str(uint32_t node, char *buf, size_t cap)
+{
+    snprintf(buf, cap, "!%08x", (unsigned)node);
+}
+
+bool ml_parse_node(const char *s, uint32_t *out)
+{
+    if (s == NULL || *s == '\0')
+    {
+        return false;
+    }
+
+    uint64_t v = 0;
+
+    if (s[0] == '!')
+    {
+        size_t n = strlen(s + 1);
+        if (n == 0 || n > 8)
+        {
+            return false;
+        }
+        for (const char *p = s + 1; *p; p++)
+        {
+            if (!isxdigit((unsigned char)*p))
+            {
+                return false;
+            }
+            v = (v << 4) | (uint64_t)(isdigit((unsigned char)*p)
+                                      ? *p - '0'
+                                      : (tolower((unsigned char)*p) - 'a' + 10));
+        }
+    }
+    else
+    {
+        if (strlen(s) > 10)
+        {
+            return false;
+        }
+        for (const char *p = s; *p; p++)
+        {
+            if (!isdigit((unsigned char)*p))
+            {
+                return false;
+            }
+            v = v * 10 + (uint64_t)(*p - '0');
+        }
+        if (v > 0xFFFFFFFFull)
+        {
+            return false;
+        }
+    }
+
+    /* 0 and broadcast are not senders or destinations of a DM */
+    if (v == 0 || v == ML_NODE_BCAST)
+    {
+        return false;
+    }
+    *out = (uint32_t)v;
+    return true;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9')
+    {
+        return c - '0';
+    }
+    c = (char)tolower((unsigned char)c);
+    if (c >= 'a' && c <= 'f')
+    {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+bool ml_parse_key(const char *hex, uint8_t out[32])
+{
+    if (hex == NULL || strlen(hex) != 64)
+    {
+        return false;
+    }
+    for (int i = 0; i < 32; i++)
+    {
+        int hi = hexval(hex[2 * i]);
+        int lo = hexval(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+        {
+            return false;
+        }
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
+/* is `word` (upper-case) an item of the comma list (any case, spaces ok)? */
+static bool in_list(const char *list, const char *word)
+{
+    size_t wl = strlen(word);
+    const char *p = list;
+
+    while (p != NULL && *p)
+    {
+        while (*p == ' ' || *p == ',')
+        {
+            p++;
+        }
+        const char *e = p;
+        while (*e && *e != ',')
+        {
+            e++;
+        }
+        const char *t = e;
+        while (t > p && t[-1] == ' ')
+        {
+            t--;
+        }
+        if ((size_t)(t - p) == wl && wl > 0)
+        {
+            bool same = true;
+            for (size_t i = 0; i < wl; i++)
+            {
+                if (toupper((unsigned char)p[i]) != word[i])
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same)
+            {
+                return true;
+            }
+        }
+        p = e;
+    }
+    return false;
+}
+
+static bool all_digits(const char *s, size_t n)
+{
+    if (n == 0)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        if (!isdigit((unsigned char)s[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* `WORD [args...] [epoch]` -> out->cmd / args / t. false = no usable word */
+static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
+{
+    char buf[ML_TEXT_MAX + 1];
+    const char *tok[24];
+    size_t tl[24];
+    int n = 0;
+
+    if (len > ML_TEXT_MAX)
+    {
+        len = ML_TEXT_MAX;
+    }
+    memcpy(buf, txt, len);
+    buf[len] = '\0';
+
+    for (size_t i = 0; i < len && n < 24;)
+    {
+        while (i < len && isspace((unsigned char)buf[i]))
+        {
+            i++;
+        }
+        if (i >= len)
+        {
+            break;
+        }
+        size_t s = i;
+        while (i < len && !isspace((unsigned char)buf[i]))
+        {
+            i++;
+        }
+        tok[n] = buf + s;
+        tl[n] = i - s;
+        n++;
+    }
+    if (n == 0 || tl[0] >= ML_WORD_MAX)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < tl[0]; i++)
+    {
+        char c = tok[0][i];
+        if (!isalnum((unsigned char)c) && c != '_')
+        {
+            return false;
+        }
+        out->cmd[i] = (char)toupper((unsigned char)c);
+    }
+    out->cmd[tl[0]] = '\0';
+
+    int last = n - 1;
+    if (n > 1 && tl[last] >= ML_EPOCH_MIN_DIGITS && tl[last] <= 12 &&
+        all_digits(tok[last], tl[last]))
+    {
+        int64_t t = 0;
+        for (size_t i = 0; i < tl[last]; i++)
+        {
+            t = t * 10 + (tok[last][i] - '0');
+        }
+        out->t = t;
+        last--;
+    }
+
+    size_t at = 0;
+    for (int k = 1; k <= last; k++)
+    {
+        size_t need = tl[k] + (at ? 1 : 0);
+        if (at + need >= sizeof(out->args))
+        {
+            break;                           /* args beyond 47 chars: cut */
+        }
+        if (at)
+        {
+            out->args[at++] = ' ';
+        }
+        memcpy(out->args + at, tok[k], tl[k]);
+        at += tl[k];
+    }
+    out->args[at] = '\0';
+    return true;
+}
+
+static bool seen_has(const ml_auth_state_t *st, uint32_t from, uint32_t id)
+{
+    for (int i = 0; i < ML_SEEN_MAX; i++)
+    {
+        if (st->seen[i].from == from && st->seen[i].id == id && id != 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
+                           const ml_packet_t *pkt, uint32_t my_node,
+                           int64_t now, bool clock_valid, ml_cmd_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->sender = -1;
+
+    if (pkt == NULL || !pkt->decoded || pkt->portnum != ML_PORT_TEXT ||
+        my_node == 0 || pkt->to != my_node || pkt->from == my_node)
+    {
+        return ML_V_IGNORE;
+    }
+
+    for (int i = 0; i < cfg->n_allow; i++)
+    {
+        if (cfg->allow[i].node == pkt->from)
+        {
+            out->sender = i;
+            break;
+        }
+    }
+    if (out->sender < 0)
+    {
+        return ML_V_STRANGER;
+    }
+
+    const ml_sender_t *s = &cfg->allow[out->sender];
+
+    if ((cfg->require_pki || s->key_set) && !pkt->pki)
+    {
+        return ML_V_NOT_PKI;
+    }
+    if (s->key_set && (pkt->pubkey_len != 32 ||
+                       memcmp(pkt->pubkey, s->key, 32) != 0))
+    {
+        return ML_V_KEY;
+    }
+
+    if (!parse_text(pkt->payload, pkt->payload_len, out))
+    {
+        return ML_V_FORMAT;
+    }
+
+    bool open = in_list(cfg->open_cmds, out->cmd);
+
+    if (!open && cfg->commands[0] != '\0' && !in_list(cfg->commands, out->cmd))
+    {
+        return ML_V_UNKNOWN_CMD;
+    }
+    if (seen_has(st, pkt->from, pkt->id))
+    {
+        return ML_V_REPLAY;
+    }
+
+    if (!open)
+    {
+        int64_t w = (int64_t)cfg->window_s;
+
+        if (out->t == 0)
+        {
+            return ML_V_FORMAT;              /* a timed command needs its time */
+        }
+        if (!clock_valid)
+        {
+            return ML_V_NO_CLOCK;
+        }
+        if (out->t < now - w)
+        {
+            return ML_V_STALE;
+        }
+        if (out->t > now + w)
+        {
+            return ML_V_FUTURE;
+        }
+        if (st->boot_epoch != 0 && out->t < st->boot_epoch)
+        {
+            return ML_V_BEFORE_BOOT;
+        }
+        if (out->t < st->last_t[out->sender])
+        {
+            return ML_V_REPLAY;
+        }
+        st->last_t[out->sender] = out->t;
+    }
+
+    st->seen[st->seen_next].from = pkt->from;
+    st->seen[st->seen_next].id = pkt->id;
+    st->seen_next = (uint8_t)((st->seen_next + 1) % ML_SEEN_MAX);
+    return ML_V_ACCEPT;
+}

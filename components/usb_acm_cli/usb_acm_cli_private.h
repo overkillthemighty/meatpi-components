@@ -47,6 +47,11 @@ bool usb_acm_cli_takes_poll(void);
 /** "cdc_acm" / "cp210x" for the bound device, NULL when none. */
 const char *usb_acm_cli_port(void);
 
+/* the port's subscriber slots (add/remove a bridge_chunk_t queue, a
+ * QueueHandle_t) and raw TX, behind the public tap (usb_acm_cli_tap.c) */
+esp_err_t usb_acm_cli_sub(void *queue, bool add);
+esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len);
+
 /* CP210x bulk transfers (usb_acm_cli_cp210x.c; -1 if built without it) */
 int usb_acm_cli_cp210x_in(void *dev, uint8_t *buf, uint32_t len,
                           uint32_t timeout_ms);

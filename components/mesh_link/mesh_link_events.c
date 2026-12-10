@@ -1,0 +1,140 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file mesh_link_events.c
+ * @brief event_manager glue: `mesh.cmd`, `mesh.refused` and `mesh.send`.
+ *
+ * A rule decides what a command does:
+ *   {"on":"mesh.cmd","match":{"cmd":"STATUS"},"do":"mesh.send",
+ *    "with":{"to":"${from}","text":"SOC ${autopid.SOC}%"}}
+ *   {"on":"mesh.cmd","match":{"cmd":"LOCK"},"script":"volt_lock"}
+ * A Berry script sees the fields as evt_from, evt_cmd, evt_args, ...; a
+ * rule on its `script.done` can answer with "to":"last" (the sender of the
+ * last accepted command).
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "event_manager.h"
+
+#include "mesh_link.h"
+#include "mesh_link_private.h"
+
+void ml_events_cmd(const char *from, const char *sender, const ml_cmd_t *cmd,
+                   bool pki)
+{
+    em_event_t ev = { 0 };
+
+    snprintf(ev.source, sizeof(ev.source), "mesh");
+    snprintf(ev.name, sizeof(ev.name), "cmd");
+    ev.kv[0] = em_kv_str("from", from);
+    ev.kv[1] = em_kv_str("sender", sender);
+    ev.kv[2] = em_kv_str("cmd", cmd->cmd);
+    ev.kv[3] = em_kv_str("args", cmd->args);
+    ev.kv[4] = em_kv_i64("t", cmd->t);
+    ev.kv[5] = em_kv_bool("pki", pki);
+    ev.n = 6;
+    (void)event_manager_publish(&ev);
+}
+
+void ml_events_refused(const char *from, const char *sender, const char *cmd,
+                       const char *reason)
+{
+    em_event_t ev = { 0 };
+
+    snprintf(ev.source, sizeof(ev.source), "mesh");
+    snprintf(ev.name, sizeof(ev.name), "refused");
+    ev.kv[0] = em_kv_str("from", from);
+    ev.kv[1] = em_kv_str("sender", sender);
+    ev.kv[2] = em_kv_str("cmd", cmd);
+    ev.kv[3] = em_kv_str("reason", reason);
+    ev.n = 4;
+    (void)event_manager_publish(&ev);
+}
+
+static esp_err_t act_send(const cJSON *with, const em_event_t *ev)
+{
+    (void)ev;
+
+    const cJSON *to = cJSON_GetObjectItemCaseSensitive(with, "to");
+    const cJSON *text = cJSON_GetObjectItemCaseSensitive(with, "text");
+    const cJSON *ack = cJSON_GetObjectItemCaseSensitive(with, "ack");
+
+    if (!cJSON_IsString(to) || !cJSON_IsString(text))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return mesh_link_send(to->valuestring, text->valuestring,
+                          cJSON_IsTrue(ack), NULL);
+}
+
+void ml_events_register(void)
+{
+    static const em_key_decl_t CMD_KEYS[] =
+    {
+        { "from", EM_VAL_STR },
+        { "sender", EM_VAL_STR },
+        { "cmd", EM_VAL_STR },
+        { "args", EM_VAL_STR },
+        { "t", EM_VAL_I64 },
+        { "pki", EM_VAL_BOOL },
+    };
+    static const em_key_decl_t REFUSED_KEYS[] =
+    {
+        { "from", EM_VAL_STR },
+        { "sender", EM_VAL_STR },
+        { "cmd", EM_VAL_STR },
+        { "reason", EM_VAL_STR },
+    };
+    static const em_source_decl_t CMD =
+    {
+        .source = "mesh", .name = "cmd",
+        .description = "an authenticated command DM from an allowed mesh "
+                       "sender (cmd upper-case, args, t = its epoch or 0)",
+        .keys = CMD_KEYS, .n_keys = 6,
+    };
+    static const em_source_decl_t REFUSED =
+    {
+        .source = "mesh", .name = "refused",
+        .description = "an allowed sender's DM the gate refused (reason: "
+                       "not_pki, wrong_key, stale, replay, ...)",
+        .keys = REFUSED_KEYS, .n_keys = 4,
+    };
+    static const em_action_t SEND =
+    {
+        .name = "mesh.send",
+        .params_schema =
+            "{\"type\":\"object\",\"properties\":{"
+            "\"to\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":15},"
+            "\"text\":{\"type\":\"string\",\"minLength\":1},"
+            "\"ack\":{\"type\":\"boolean\"}},"
+            "\"required\":[\"to\",\"text\"]}",
+        .run = act_send,
+        .blocking = true,              /* USB write under a lock: off the
+                                          dispatcher */
+    };
+
+    (void)event_manager_declare_source(&CMD);
+    (void)event_manager_declare_source(&REFUSED);
+    (void)event_manager_register_action(&SEND);
+}
