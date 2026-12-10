@@ -8,6 +8,9 @@ void run_pb_tests(void);
 void run_auth_tests(void);
 void run_report_tests(void);
 void run_report_tests_2(void);
+void run_pki_tests(void);
+void run_nodecfg_tests(void);
+void run_fuzz_tests(void);
 
 void setUp(void)
 {
@@ -24,5 +27,8 @@ void app_main(void)
     run_auth_tests();
     run_report_tests();
     run_report_tests_2();
+    run_pki_tests();
+    run_nodecfg_tests();
+    run_fuzz_tests();
     UNITY_END();
 }

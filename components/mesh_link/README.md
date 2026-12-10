@@ -71,15 +71,17 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | start the task |
-| `allow` | `[]` | up to 4 `{name, node ("!1a2b3c9c" or decimal), key (64 hex digits, or "")}` |
-| `require_pki` | `true` | refuse DMs that are not PKI |
+| `allow` | `[]` | up to 4 `{name, node ("!1a2b3c9c" or decimal), key (64 hex digits)}`; **`key` is required while `require_pki` is on** (an empty key means "any key" only with `require_pki` off) |
+| `require_pki` | `true` | refuse DMs that are not PKI, and send every unicast PKI-only (see "PKI-only sends") |
 | `window_s` | `180` | 30 to 900 |
 | `open_cmds` | `"S,STATUS,PING"` | words that need no time |
 | `commands` | `""` | allowed words (`""` = any) |
 | `reply_refusals` | `true` | answer a refused allowed sender |
-| `heartbeat_s` | `300` | 60 to 900 |
+| `heartbeat_s` | `300` | 60 to 600 (the node drops a serial client after 15 min of silence) |
+| `report_port` | `256` | 256 to 511: the PortNum of a report (2026-12-10) |
 
 - **The sender's key:** `GET /api/mesh` `recent[].key` shows the full public key of each recent DM, ready to paste into `key`.
+- **Key required (2026-12-10):** with `require_pki` on, an `allow` item with an empty `key` is refused when the settings are saved: `allow "<name>": key is required while require_pki is on (64 hex digits; GET /api/mesh lists a sender's key under recent)`. A device that already has such an item saved needs the key added (or `require_pki` off) before the settings apply again.
 - **Needs** `usb_acm_cli` `gps` or `console` on: that is what runs the port's RX task. `gps` is on by default.
 - **The tap** takes one of the port's 2 subscriber slots. The other can be the `acm` bridge (a TCP route for the `meshtastic` CLI while testing), but only one API client should be talking at a time.
 
@@ -137,14 +139,16 @@ Many values in ONE packet, for when the Wi-Fi pipe (the `ha_webhooks` push) is d
 - then per value: id + age in minutes + int16/int32 = round(value / resolution);
 - values with no reading are left out.
 
-It goes out as a want_ack DM on Meshtastic's private port (256).
+It goes out as a want_ack, PKI-only DM on the port `report_port` names (default 256).
+
+**The report port (2026-12-10):** 256 is Meshtastic's shared `PRIVATE_APP` port, used by anyone's private payloads. A deployment that shares its mesh can set `report_port` (256 to 511) to another number in the private range; the blueprint has the same `port` input. An official number can be requested from meshtastic/protobufs (`portnums.proto`).
 
 **Triggers:**
 - the action `mesh.report {to?}`, e.g. a rule on a timer while `${wifi.connected}` is false;
 - the Berry `mesh_report([to])`, which returns `"sent 77 B seq 12"` (so a `REPORT` command is a 1-line script);
 - `POST /api/mesh/report {to?}`.
 
-**Status:** `stats.reports`, `report_errors`, `last_report_bytes`.
+**Status:** `stats.reports`, `report_errors`, `last_report_bytes`, `pki_refused`.
 
 **Home side:** the Home Assistant blueprint `ha/wican_mesh_telemetry.yaml`.
 - It needs the Meshtastic integration, connected to a node on the same mesh.
@@ -170,6 +174,47 @@ rest_command:
 
 Home Assistant's Meshtastic events do not say whether a packet was a PKI DM. So HA cannot prove a frame came from the WiCAN's node; anyone on the same channel who knows the node number could send fake telemetry. It is read-only data, never a command; the WiCAN's own command gate checks PKI and the pinned key.
 
+### PKI-only sends (2026-12-10)
+
+While `require_pki` is on (the default) **every unicast we send** (text replies, `mesh.send`, `mesh_link_send`, reports) sets `pki_encrypted` on the ToRadio packet. Meshtastic's router honours it: a node that cannot PKI-encrypt (it has no key for the destination) answers with a routing error instead of falling back to the shared channel key. When the destination is on `allow`, its pinned `key` goes in `public_key` too, and the node refuses when its stored key differs (a NodeInfo that changed the key). A reply or a report therefore never leaves under the channel key, which anyone on the channel holds. A broadcast (to `!ffffffff`) never sets either.
+
+- **A refusal:** a ROUTING packet from our own node with error 34 (`PKI_FAILED`), 35 (`PKI_UNKNOWN_PUBKEY`) or 39 (`PKI_SEND_FAIL_PUBLIC_KEY`) for a packet we sent counts in `stats.pki_refused` and logs one WARN naming the destination, at most one a minute.
+- **A report** the node refused this way ends there: `reports_failed` +1, no retry (a retry would only repeat the refusal). Other NAKs keep the retry path.
+- Turn `require_pki` off to go back to the node's own choice (PKI when it holds the key, channel key otherwise).
+
+### The node's own configuration (2026-12-10)
+
+During the handshake the node also sends its Config, ModuleConfig and DeviceMetadata. mesh_link keeps a few fields (nothing is stored on flash, about 40 B of RAM) and `GET /api/mesh` shows them:
+
+- `node_fw`: the node's firmware version ("" before the first handshake);
+- `node_warnings`: words for settings that work against a command link. A section the node did not send is never warned about.
+
+| Word | Meaning |
+|---|---|
+| `bluetooth_on` | a paired phone controls the node and competes for packets with this client |
+| `bluetooth_no_pin` | Bluetooth with no PIN at all |
+| `store_forward_server` | the node keeps incoming texts and never passes them to the client |
+| `admin_channel` | the legacy admin channel is on |
+| `mqtt_on` | the node bridges the mesh to MQTT |
+| `wifi_on` | the node's own Wi-Fi is on |
+| `power_saving` | the node sleeps and may miss packets and the heartbeat |
+| `no_rebroadcast` | informational: role CLIENT_MUTE or rebroadcast NONE, the car node relays nothing |
+
+One INFO line per handshake lists the version and the warnings.
+
+### Recommended node setup
+
+Set on the node (Meshtastic app or CLI) before using it with mesh_link:
+
+- **Bluetooth off.**
+- **No Store & Forward server.**
+- **No legacy admin channel.**
+- **MQTT off.**
+- **Wi-Fi off.**
+- **Role `CLIENT`** (not `CLIENT_MUTE`: it relays nothing), **rebroadcast `ALL` or `CORE_PORTNUMS_ONLY`.**
+- **Back up the node's private key** before a full-erase reflash. A new key pair breaks every peer's pinned key: each `allow` `key` (and the home side's) has to be re-pinned.
+- **Lockdown mode:** Meshtastic's lockdown mode (nRF52 builds such as the RAK4631, opt-in with a passphrase) blocks non-admin packets from an unauthenticated client. mesh_link does not support it yet, so leave it off.
+
 ### Single rules
 
 Examples:
@@ -194,7 +239,8 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 - **`GET /api/mesh`:**
   - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
-  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats, sessions_lost};
+  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, sent, send_errors, handshakes, heartbeats, sessions_lost, reports, report_errors, last_report_bytes, reports_delivered, reports_failed, report_retries, reports_skipped, pki_refused};
+  - `node_fw` and `node_warnings` (see "The node's own configuration");
   - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
 - **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
 
@@ -211,6 +257,11 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_status.c` | the `GET /api/mesh` document, from an engine snapshot |
 | `mesh_link_report.c` | the telemetry frame and its report list (pure) |
 | `mesh_link_report_send.c` | a frame from live values, its ACK and retries |
+| `mesh_link_pb_wire.h` | the protobuf wire reader, shared by the pure decoders |
+| `mesh_link_pki.c` | PKI-only rules: which sends pin a key, the allow-key rule, refusal numbers, the sent-id ring, the warning limiter (pure) |
+| `mesh_link_nodecfg.c` | the node's Config / ModuleConfig / firmware out of the handshake frames, and the warning words (pure) |
+| `mesh_link_node.c` | the engine's state for the two above, and their log lines |
+| `tools/check_meshtastic_contract.py` | checks the C code's protobuf assumptions against the official `meshtastic` package |
 | `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
 | `ha/wican_mesh_telemetry.yaml` | the Home Assistant blueprint that decodes the frame |
 
@@ -226,12 +277,13 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
   - the config (~0.3 KB, twice: applied + validate scratch).
 - **Internal:** the TCB, the queue control block, two mutexes.
 - **Stack peaks:** `parse_text` (~0.5 KB) and the status JSON.
+- **Node configuration and PKI (2026-12-10):** about 40 B for the handshake copy and 40 B for the published one, a 64 B sent-id ring, all internal RAM (estimated from the structs, not measured). The 6 KB task stack and the other buffers are unchanged.
 - **Heap:** none per packet; cJSON only in the HTTP status.
 - **Flash writes:** none (settings are the manager's).
 
 ## Tests
 
-Host suite (`host_test/`, 24 tests):
+Host suite (`host_test/`, 48 tests, built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
@@ -256,6 +308,28 @@ Host suite (`host_test/`, 24 tests):
   - a replay after its id left the seen ring;
   - commands that would be cut (args over 47 characters, 25 words, over 200 bytes);
   - the seen ring wrapping;
-- **node / key parsing.**
+- **node / key parsing;**
+- **PKI-only sends (2026-12-10):**
+  - the ToRadio packet with `public_key` (16) and `pki_encrypted` (17), byte-exact against the official Python protobufs; without them the existing vectors are unchanged;
+  - which sends are PKI (a unicast, with the pinned key; never a broadcast; nothing with `require_pki` off);
+  - the exact refusal sentence for an `allow` item with no key while `require_pki` is on, and no refusal with it off;
+  - the routing errors that count as a PKI refusal (34, 35, 39, and not 5, 6, 36, 38);
+  - the sent-id ring and its wrap; the one-WARN-a-minute limiter;
+- **node configuration:**
+  - every Config / ModuleConfig section and the firmware version, from frames made by the official Python protobufs;
+  - each warning word, and "a section never received is never warned about";
+  - the 24-character firmware cap, control bytes, unknown variants and fields, a wrong wire type, a group type, and every truncation of a frame;
+- **decoder fuzz:** every frame above, cut at every length and mutated 400 times (bit flips, random bytes, rewritten tags, random lengths, runs of continuation bytes), plus random garbage, through `ml_pb_decode`, `ml_pb_routing_error`, `ml_nodecfg_feed` and `ml_stream_byte`; fixed-seed xorshift, no libc `rand()`. No crash, no read outside the input (exact-size heap copies under AddressSanitizer), every payload pointer inside the input.
 
 Run: `~/wican/hosttest.sh mesh_link <tree>` on the build box.
+
+### The Meshtastic contract check (2026-12-10)
+
+`tools/check_meshtastic_contract.py` imports the official `meshtastic` Python package and asserts, from one table, every field number and wire type, oneof member, enum value, routing error number and stream constant the C code relies on (each row names the C file it backs). It prints the package version and exits 0 when all match, and exits 1 with one `MISMATCH` line per difference.
+
+```
+pip install meshtastic==2.7.9      # or: pip install --upgrade meshtastic
+python components/mesh_link/tools/check_meshtastic_contract.py
+```
+
+Run it when a new Meshtastic release comes out, before trusting the new firmware on the car's node.

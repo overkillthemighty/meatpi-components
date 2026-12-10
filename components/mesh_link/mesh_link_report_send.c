@@ -123,7 +123,7 @@ static esp_err_t send_frame(const ml_config_t *cfg, uint32_t node, uint32_t *id,
     uint8_t flags = rtc_manager_time_valid() ? 1 : 0;
     size_t n = ml_rep_build(&cfg->rep, seq, (uint32_t)time(NULL), flags,
                             get_value, NULL, s_frame, sizeof(s_frame));
-    esp_err_t err = (n > 0) ? ml_send_payload(node, ML_PORT_PRIVATE, s_frame, n,
+    esp_err_t err = (n > 0) ? ml_send_payload(node, cfg->report_port, s_frame, n,
                                               true, id)
                             : ESP_ERR_NO_MEM;
 
@@ -211,6 +211,22 @@ void ml_report_on_routing(uint32_t from, uint32_t request_id, uint32_t error)
         }
         /* error 0 from anyone else (our node's own bookkeeping, a relay):
          * not a delivery, keep waiting */
+    }
+    xSemaphoreGive(s_lock);
+}
+
+void ml_report_on_pki_refused(uint32_t request_id)
+{
+    if (s_lock == NULL)
+    {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_pend.active && request_id == s_pend.id)
+    {
+        s_failed++;                           /* the node will not send it PKI:
+                                               * a retry only repeats that */
+        s_pend.active = false;
     }
     xSemaphoreGive(s_lock);
 }

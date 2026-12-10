@@ -25,16 +25,11 @@
  * @brief Stream framing + a minimal protobuf wire walker (pure).
  */
 #include "mesh_link_pb.h"
+#include "mesh_link_pb_wire.h"
 
 #include <string.h>
 
-#define ML_START1 0x94
-#define ML_START2 0xC3
-
 enum { RS_WAIT1 = 0, RS_WAIT2, RS_LEN1, RS_LEN2, RS_BODY };
-
-/* wire types */
-enum { WT_VARINT = 0, WT_I64 = 1, WT_LEN = 2, WT_I32 = 5 };
 
 /* ---- framing ------------------------------------------------------------ */
 
@@ -161,144 +156,6 @@ size_t ml_stream_byte(ml_stream_t *s, uint8_t b)
         return 0;
     }
     return n;
-}
-
-/* ---- the wire walker ---------------------------------------------------- */
-
-typedef struct
-{
-    const uint8_t *p;
-    const uint8_t *end;
-    bool ok;
-} rd_t;
-
-static bool rd_varint(rd_t *r, uint64_t *v)
-{
-    uint64_t out = 0;
-
-    for (int shift = 0; shift < 64; shift += 7)
-    {
-        if (r->p >= r->end)
-        {
-            r->ok = false;
-            return false;
-        }
-        uint8_t b = *r->p++;
-        out |= (uint64_t)(b & 0x7F) << shift;
-        if ((b & 0x80) == 0)
-        {
-            *v = out;
-            return true;
-        }
-    }
-    r->ok = false;                           /* more than 10 bytes */
-    return false;
-}
-
-static bool rd_fixed32(rd_t *r, uint32_t *v)
-{
-    if (r->end - r->p < 4)
-    {
-        r->ok = false;
-        return false;
-    }
-    *v = (uint32_t)r->p[0] | ((uint32_t)r->p[1] << 8) |
-         ((uint32_t)r->p[2] << 16) | ((uint32_t)r->p[3] << 24);
-    r->p += 4;
-    return true;
-}
-
-/* a length-delimited field: its bytes as a sub-reader */
-static bool rd_len(rd_t *r, rd_t *sub)
-{
-    uint64_t n;
-
-    if (!rd_varint(r, &n))
-    {
-        return false;
-    }
-    if (n > (uint64_t)(r->end - r->p))
-    {
-        r->ok = false;
-        return false;
-    }
-    sub->p = r->p;
-    sub->end = r->p + n;
-    sub->ok = true;
-    r->p += n;
-    return true;
-}
-
-static bool rd_skip(rd_t *r, uint32_t wt)
-{
-    uint64_t v;
-    rd_t sub;
-
-    switch (wt)
-    {
-        case WT_VARINT:
-            return rd_varint(r, &v);
-        case WT_I64:
-            if (r->end - r->p < 8)
-            {
-                r->ok = false;
-                return false;
-            }
-            r->p += 8;
-            return true;
-        case WT_LEN:
-            return rd_len(r, &sub);
-        case WT_I32:
-            if (r->end - r->p < 4)
-            {
-                r->ok = false;
-                return false;
-            }
-            r->p += 4;
-            return true;
-        default:
-            r->ok = false;                   /* groups and the rest: never */
-            return false;
-    }
-}
-
-/* a scalar uint32 whatever its wire type (fixed32 or varint) */
-static bool rd_u32(rd_t *r, uint32_t wt, uint32_t *v)
-{
-    uint64_t x;
-
-    if (wt == WT_I32)
-    {
-        return rd_fixed32(r, v);
-    }
-    if (wt == WT_VARINT && rd_varint(r, &x))
-    {
-        *v = (uint32_t)x;
-        return true;
-    }
-    if (wt != WT_VARINT)
-    {
-        r->ok = false;
-    }
-    return false;
-}
-
-static bool rd_tag(rd_t *r, uint32_t *field, uint32_t *wt)
-{
-    uint64_t t;
-
-    if (!rd_varint(r, &t))
-    {
-        return false;
-    }
-    *field = (uint32_t)(t >> 3);
-    *wt = (uint32_t)(t & 7);
-    if (*field == 0)
-    {
-        r->ok = false;                       /* field 0 does not exist */
-        return false;
-    }
-    return true;
 }
 
 static bool decode_data(rd_t *r, ml_packet_t *pkt)
@@ -583,7 +440,11 @@ size_t ml_pb_frame_data(uint32_t to, uint32_t id, uint8_t channel,
                         bool want_ack, uint32_t portnum, const uint8_t *payload,
                         size_t len, uint8_t *out, size_t cap)
 {
-    ml_tx_t tx = { to, id, channel, want_ack, 0, portnum, payload, len };
+    ml_tx_t tx =
+    {
+        .to = to, .id = id, .channel = channel, .want_ack = want_ack,
+        .portnum = portnum, .payload = payload, .len = len,
+    };
 
     return ml_pb_frame_packet(&tx, out, cap);
 }
@@ -620,7 +481,8 @@ size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap)
     /* Data { portnum, payload } */
     size_t data = 1 + varint_size(tx->portnum) + 1 + varint_size((uint32_t)tx->len) +
                   tx->len;
-    /* MeshPacket { to, [channel], decoded, id, [hop_limit], [want_ack] } */
+    /* MeshPacket { to, [channel], decoded, id, [hop_limit], [want_ack],
+     * [public_key], [pki_encrypted] } */
     size_t pkt = (1 + 4) + (1 + varint_size((uint32_t)data) + data) + (1 + 4);
     if (tx->channel != 0)
     {
@@ -633,6 +495,14 @@ size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap)
     if (tx->want_ack)
     {
         pkt += 2;
+    }
+    if (tx->pubkey != NULL)
+    {
+        pkt += 2 + 1 + 32;                   /* public_key (16), 32 bytes */
+    }
+    if (tx->pki)
+    {
+        pkt += 3;                            /* pki_encrypted (17) */
     }
     size_t body = 1 + varint_size((uint32_t)pkt) + pkt;   /* ToRadio.packet */
 
@@ -673,6 +543,20 @@ size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap)
     if (tx->want_ack)
     {
         wr_tag(&w, 10, WT_VARINT);
+        wr_varint(&w, 1);
+    }
+    if (tx->pubkey != NULL)
+    {
+        wr_tag(&w, 16, WT_LEN);              /* public_key */
+        wr_varint(&w, 32);
+        for (size_t i = 0; i < 32; i++)
+        {
+            wr_byte(&w, tx->pubkey[i]);
+        }
+    }
+    if (tx->pki)
+    {
+        wr_tag(&w, 17, WT_VARINT);           /* pki_encrypted */
         wr_varint(&w, 1);
     }
     return wr_done(&w, out);
