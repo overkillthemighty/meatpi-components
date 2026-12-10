@@ -2126,6 +2126,15 @@ const LABELS={
   uart:"UART console","usb_acm_cli.gps":"USB GPS receiver","usb_acm_cli.console":"ESPNetLink console over USB",
   /* config_backup (issue #979, 2026-10-11) */
   "config_backup.auto_copy":"Keep the copies up to date",
+  /* mesh_link (research, 2026-12-10): a Meshtastic radio on the USB port */
+  "mesh_link.enabled":"Use a Meshtastic radio on the USB port","mesh_link.allow":"Trusted senders",
+  "mesh_link.require_pki":"Require PKI (encrypted, signed DMs)","mesh_link.window_s":"Command time window (s)",
+  "mesh_link.open_cmds":"Commands that need no time","mesh_link.commands":"Other allowed commands",
+  "mesh_link.reply_refusals":"Say why a command was refused","mesh_link.heartbeat_s":"Keep-alive to the radio (s)",
+  "mesh_link.report":"Telemetry values","mesh_link.report_to":"Send telemetry to","mesh_link.report_port":"Telemetry port",
+  "mesh_link.hop_limit":"Hops","mesh_link.report_retries":"Retries when not delivered",
+  "mesh_link.report_ack_s":"Wait for delivery (s)","mesh_link.report_idle_s":"Slower pace while parked (s)",
+  "mesh_link.report_active":"Value that means the car is on",
 };
 const HELP={
   cli:"Register this component's commands on the serial console.",
@@ -2233,6 +2242,23 @@ const HELP={
   security_request:"The device asks the phone to pair the moment it connects, as firmware 4.x did, so an app's first command already goes over a paired link. Switch off only for a Windows app that runs its own pairing dialog.",
   ip_mode:"Automatic (DHCP) works for almost every network.",
   sta_ip_mode:"Automatic (DHCP) works for almost every network.",
+  /* mesh_link (research, 2026-12-10) */
+  "mesh_link.enabled":"Talk to a Meshtastic node (stock firmware) plugged into the USB port, over its serial API. Commands arrive as direct messages and the device can send telemetry over the mesh. Needs USB GPS receiver or the ESPNetLink console on (either runs the USB port). Restart to apply.",
+  "mesh_link.allow":"Up to 4 radios that may send commands, and the names you can send to. name: a short word (not \"last\" and not a node id). node: the radio's id, like !1a2b3c9c, or its number. key: the radio's 64-hex-digit public key; GET /api/mesh lists the key of each recent sender under recent. The key is checked on every command, so another radio cannot pose as this one.",
+  "mesh_link.require_pki":"On (recommended): only direct messages encrypted with the sender's own key are accepted, every trusted sender needs its key, and everything sent goes out PKI-encrypted to the pinned key or not at all. Off: the channel key is enough, which everyone on the channel holds.",
+  "mesh_link.window_s":"A command other than the ones that need no time must end with the sender's clock as a Unix time (e.g. LOCK 1796871725). It is accepted only within this many seconds of the device's clock, and each time only once: a recorded message cannot be played again later.",
+  "mesh_link.open_cmds":"Comma-separated command words that work without a time, for harmless reads such as STATUS or HELP. A command raises the automation event mesh.cmd; with the standard rule it runs the script mesh_<WORD>.",
+  "mesh_link.commands":"Comma-separated words for commands that need the time, e.g. LOCK,UNLOCK. Empty: any word is accepted (each still needs its script mesh_<WORD> to do anything).",
+  "mesh_link.reply_refusals":"A trusted sender whose command was refused gets a one-line reply saying why (unknown word, wrong format, no clock yet, time in the future). Too-old and replayed messages get no reply, so a recorded packet cannot make the car transmit; senders that are not trusted or not proven never get one.",
+  "mesh_link.heartbeat_s":"How often the device tells the radio it is still there when nothing else is sent. The radio drops a silent client after 15 minutes, so keep this at 600 s or less.",
+  "mesh_link.report":"The values to send in one telemetry packet, comma-separated as NAME/resolution, with /4 for a value that needs 4 bytes: e.g. SOC/0.1,FUEL/0.5,battery.voltage/0.01,ODOMETER/1/4. A plain name is an AutoPID parameter; a dotted name is any automation value. Home Assistant needs the same list. Empty: no telemetry.",
+  "mesh_link.report_to":"Who receives the telemetry: the name of a trusted sender (e.g. ha, your Home Assistant's radio) or a node id.",
+  "mesh_link.report_port":"The Meshtastic port number the telemetry uses: 256 (private apps) unless another app on your mesh already uses it; 257 is taken. The Home Assistant blueprint must use the same port.",
+  "mesh_link.hop_limit":"How many times other radios may pass each packet on (1 to 7). 0 uses the radio's own setting. More hops reach further but use more airtime.",
+  "mesh_link.report_retries":"When a telemetry packet is not confirmed, it is sent again with fresh values, up to this many times.",
+  "mesh_link.report_ack_s":"How long to wait for the receiving radio's delivery confirmation before a retry.",
+  "mesh_link.report_idle_s":"While the car is off, telemetry is sent at most this often, whatever the automation timer says (e.g. 900 for every 15 minutes). 0: no slowdown.",
+  "mesh_link.report_active":"The value that tells the car is on: above 0 and read within the last 5 minutes means on (e.g. a power-mode parameter). Empty: always counted as on.",
 };
 const ENUMS={
   "http_server_manager.plain_http":{serve:"Answered",redirect:"Sent on to https"},
@@ -2273,6 +2299,8 @@ const PLACEHOLDER={
   udp_host:"192.168.1.10",vehicle:"No profile loaded",std_init:"ATSP6;",custom_init:"optional AT chain",specific_init:"optional AT chain",
   dtc_init:"optional AT chain",dtc_rxheader:"7E8",dtc_uds_txid:"7E0",dtc_uds_rxid:"7E8",pub_topic:"~/can/rx",sub_topic:"~/can/tx",
   ca_file:"optional",
+  "mesh_link.report":"SOC/0.1,FUEL/0.5,battery.voltage/0.01","mesh_link.report_to":"ha","mesh_link.report_active":"optional, e.g. a power-mode parameter",
+  "mesh_link.open_cmds":"STATUS,HELP","mesh_link.commands":"e.g. LOCK,UNLOCK",
 };
 const dictGet=(m,comp,key)=>(comp?m[comp+"."+key]:undefined)??m[key];
 const fieldLabel=(key,comp)=>dictGet(LABELS,comp,key)||flabel(key);
@@ -7619,7 +7647,7 @@ PAGES.allsettings=async(view)=>{
   return null;
 };
 /* ============================================================ BOOT */
-const NICE={fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
+const NICE={mesh_link:"Meshtastic radio",fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
 const HIDE=new Set(["main_bench"]);
 function niceName(n){return NICE[n]||n.replace(/_manager$/,"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());}
 async function boot(){

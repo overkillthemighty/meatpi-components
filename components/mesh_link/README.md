@@ -1,6 +1,11 @@
 # mesh_link
 
-**Research component (2026-12-09), private builds only, not upstream.** A
+> **Using it (flash, set up the radio, configure, Home Assistant):** see
+> `MESH_LINK.md` in the wican-fw fork
+> (https://github.com/overkillthemighty/wican-fw/blob/mesh-link/MESH_LINK.md).
+> This README is the technical reference.
+
+**Research component (2026-12-09), not MeatPi firmware and not upstream.** A
 stock-firmware Meshtastic node on the WiCAN's USB host port becomes the
 device's mesh radio. mesh_link speaks the node's protobuf stream API over
 `usb_acm_cli`'s raw tap, authenticates text DMs, and hands accepted commands
@@ -66,7 +71,7 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 
 **Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`.
 
-## Settings (`"mesh_link"`, version 1; reboot to apply)
+## Settings (`"mesh_link"`, version 2; reboot to apply)
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -273,6 +278,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `tools/check_meshtastic_contract.py` | checks the C code's protobuf assumptions against the official `meshtastic` package |
 | `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
 | `ha/wican_mesh_telemetry.yaml` | the Home Assistant blueprint that decodes the frame |
+| `examples/` | the scripts `mesh_STATUS/HELP/ECHO/REPORT.be` and the rules `mesh_dispatch`, `mesh_report_offline` (JSON) the user guide uses |
 
 ## Memory footprint (estimated)
 
@@ -292,7 +298,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 58 tests, built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 59 tests, built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;

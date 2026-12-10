@@ -1,0 +1,1 @@
+{"name": "mesh_dispatch", "enabled": true, "on": "mesh.cmd", "do": "script.run", "with": {"name": "mesh_${cmd}"}}
