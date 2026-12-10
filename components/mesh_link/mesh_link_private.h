@@ -42,6 +42,11 @@ typedef struct
     uint32_t      heartbeat_s;
     ml_auth_cfg_t auth;
     char          report_to[16];     /* default destination of a report    */
+    uint8_t       hop_limit;         /* 0 = node default, 1..7               */
+    uint8_t       report_retries;    /* fresh re-sends of an un-ACKed report */
+    uint32_t      report_ack_s;      /* wait this long for the ACK           */
+    uint32_t      report_idle_s;     /* scheduled reports while not active   */
+    char          report_active[32]; /* value: > 0 and fresh = car active    */
     ml_rep_dict_t rep;               /* the parsed `report` dictionary      */
 } ml_config_t;
 
@@ -100,7 +105,11 @@ typedef struct
     uint32_t handshakes;
     uint32_t heartbeats;
     uint32_t sessions_lost;      /* the node fell back to its text log      */
-    uint32_t reports;            /* telemetry frames sent                   */
+    uint32_t reports;            /* telemetry frames sent (retries incl.)   */
+    uint32_t reports_delivered;  /* ACKed by the destination                */
+    uint32_t reports_failed;     /* not ACKed after every retry             */
+    uint32_t report_retries;     /* fresh re-sends                          */
+    uint32_t reports_skipped;    /* scheduled, but idle and not due         */
     uint32_t report_errors;
     uint32_t last_report_len;
 } ml_stats_t;
@@ -138,6 +147,16 @@ void ml_stats_report(bool ok, size_t len);
  *  or "" = the `report_to` setting). @p len_out / @p seq_out may be NULL. */
 esp_err_t ml_report_send(const char *to, size_t *len_out, uint16_t *seq_out);
 void ml_report_init(void);   /* its lock, from mesh_link_init */
+
+/** A scheduled report (the mesh.report action): skipped while the car is
+ *  not active and the last report is younger than report_idle_s. */
+esp_err_t ml_report_scheduled(const char *to);
+
+/** From the task: a ROUTING_APP packet to us (ACK/NAK of a report), and
+ *  the once-per-loop tick (the ACK timeout -> a fresh retry). */
+void ml_report_on_routing(uint32_t from, uint32_t request_id, uint32_t error);
+void ml_report_tick(int64_t now_us);
+void ml_report_counts(ml_stats_t *st);   /* adds its counters to a snapshot */
 
 /** "!hex" / decimal / allow-list name / "last" -> node. */
 bool ml_resolve_to(const char *s, uint32_t *node);

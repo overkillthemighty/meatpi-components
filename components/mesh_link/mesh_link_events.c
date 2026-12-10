@@ -129,8 +129,8 @@ static esp_err_t act_report(const cJSON *with, const em_event_t *ev)
     (void)ev;
     const cJSON *to = cJSON_GetObjectItemCaseSensitive(with, "to");
 
-    return ml_report_send(cJSON_IsString(to) ? to->valuestring : NULL, NULL,
-                          NULL);
+    /* the scheduled path: paced by report_idle_s while the car is idle */
+    return ml_report_scheduled(cJSON_IsString(to) ? to->valuestring : NULL);
 }
 
 static esp_err_t bind_send(const char *to, const char *text, char *out,
