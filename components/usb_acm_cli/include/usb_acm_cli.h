@@ -135,6 +135,21 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
 
 esp_err_t usb_acm_cli_register_http(void); /* /api/usb/acm, /api/usb/acm/cmd, /api/gps */
 
+/**
+ * A raw tap on the port for another component (2026-12-09, mesh_link):
+ * @p queue (a FreeRTOS QueueHandle_t of bridge_chunk_t, bridge_manager.h)
+ * receives a copy of every RX chunk, exactly as the `acm` bridge endpoint's
+ * subscribers do; a full queue drops the chunk. Taps and bridge
+ * subscribers share 2 slots: ESP_ERR_NO_MEM when both are taken. The RX
+ * task runs only while `gps` or `console` is on.
+ */
+esp_err_t usb_acm_cli_tap(void *queue);
+esp_err_t usb_acm_cli_untap(void *queue);
+
+/** Raw write to the bound device through the shared TX lock (no CR added,
+ *  works with the console switch off). ESP_ERR_INVALID_STATE: none bound. */
+esp_err_t usb_acm_cli_write(const uint8_t *data, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

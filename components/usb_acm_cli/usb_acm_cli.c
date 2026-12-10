@@ -599,6 +599,22 @@ static esp_err_t ep_unsubscribe(QueueHandle_t q)
     return ESP_OK;
 }
 
+/* the subscriber slots and the TX lock, for the public tap (usb_acm_cli_tap.c) */
+esp_err_t usb_acm_cli_sub(void *queue, bool add)
+{
+    if (s_subs_lock == NULL || queue == NULL)
+    {
+        return ESP_ERR_INVALID_STATE;        /* before init */
+    }
+    return add ? ep_subscribe((QueueHandle_t)queue)
+               : ep_unsubscribe((QueueHandle_t)queue);
+}
+
+esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len)
+{
+    return (s_tx_lock != NULL) ? acm_write(data, len) : ESP_ERR_INVALID_STATE;
+}
+
 /* ---- lifecycle -------------------------------------------------------------- */
 
 esp_err_t usb_acm_cli_init(void)

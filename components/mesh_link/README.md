@@ -1,0 +1,142 @@
+# mesh_link
+
+**Research component (2026-12-09), private builds only, not upstream.** A
+stock-firmware Meshtastic node on the WiCAN's USB host port becomes the
+device's mesh radio. mesh_link speaks the node's protobuf stream API over
+`usb_acm_cli`'s raw tap, authenticates text DMs, and hands accepted commands
+to the rule engine as `mesh.cmd` events. Rules decide what a command does
+(`script.run`, `mqtt.publish`, ...) and answer with the `mesh.send` action.
+Nothing in it is specific to a car or a make.
+
+Tested against: Heltec LoRa 32 V3 (CP2102, `usb_acm_cli`'s CP210x back-end)
+running Meshtastic **2.8.1**. A RAK4631 (nRF52840) binds as CDC-ACM and
+needs nothing more.
+
+## Session with the node
+
+| Step | What happens |
+|---|---|
+| port bound | `want_config_id = 69420`: config and channels **without the NodeDB** (~1.7 KB, 0.6 to 1.4 s on 2.8.1) |
+| `my_info` | our node number |
+| `config_complete_id == 69420` | state `ready` |
+| `rebooted`, a re-attach, or 10 s without `config_complete` | a new handshake |
+| ready, no TX for `heartbeat_s` | `ToRadio.heartbeat` |
+
+- **Queued packets:** the node keeps packets for a client that connects late, and they arrive right after the handshake.
+- **All mesh traffic reaches the client** (30-45 packets / 90 s on the bench). The decoder skips everything but the few fields it needs, by protobuf tag, including FromRadio variants newer than the protobufs it was written against (2.8.1 sends field 19).
+
+## The gate (`mesh_link_auth.c`, pure)
+
+A text DM to our node becomes a command only if:
+
+1. **The sender is on `allow`.** Otherwise it is dropped silently: no reply, counted as `strangers`.
+2. **It arrived PKI-encrypted** (`require_pki`, default on), and **with the pinned public key** when the sender has `key` set. A channel key proves nothing about the sender: anyone holding it can forge `from`, and channel encryption (AES-CTR) has no integrity check. A PKI DM is bound to the sender's key, and the node hands its client `pki_encrypted` and the sender's `public_key`.
+3. **It parses as `WORD [args...] [epoch]`.** WORD is upper-cased; args are up to 47 characters. A last token of 9 or more digits is the epoch.
+4. **WORD is in `open_cmds`** (no time needed; default `S,STATUS,PING`), **or it carries an epoch** that is:
+   - within ±`window_s` of the WiCAN's clock;
+   - not before this boot's first valid clock. A reboot empties the replay memory, and anything queued before it is stale. A command sent while the WiCAN slept is refused (`before_boot`), by design for now.
+   - not older than that sender's last accepted command.
+5. **(sender, packet id) has not been seen** (the last 16). The packet id is part of the PKI nonce, so a replay always carries the same id: the seen-list catches it inside the window, and the time catches it outside.
+6. **WORD is in `commands`**, when that list is set (otherwise any word passes).
+
+**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back: `LOCK refused: stale`.
+
+**Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`.
+
+## Settings (`"mesh_link"`, version 1; reboot to apply)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | start the task |
+| `allow` | `[]` | up to 4 `{name, node ("!1a2b3c9c" or decimal), key (64 hex digits, or "")}` |
+| `require_pki` | `true` | refuse DMs that are not PKI |
+| `window_s` | `180` | 30 to 900 |
+| `open_cmds` | `"S,STATUS,PING"` | words that need no time |
+| `commands` | `""` | allowed words (`""` = any) |
+| `reply_refusals` | `true` | answer a refused allowed sender |
+| `heartbeat_s` | `300` | 60 to 900 |
+
+- **The sender's key:** `GET /api/mesh` `recent[].key` shows the full public key of each recent DM, ready to paste into `key`.
+- **Needs** `usb_acm_cli` `gps` or `console` on: that is what runs the port's RX task. `gps` is on by default.
+- **The tap** takes one of the port's 2 subscriber slots. The other can be the `acm` bridge (a TCP route for the `meshtastic` CLI while testing), but only one API client should be talking at a time.
+
+## Rule engine
+
+- **`mesh.cmd`:** `from` ("!1a2b3c9c"), `sender` (its `allow` name), `cmd`, `args`, `t` (the epoch, 0 for an open command), `pki`.
+- **`mesh.refused`:** `from`, `sender`, `cmd`, `reason`.
+- **`mesh.send {to, text, ack?}`** (blocking worker):
+  - `to` is "!hex", a decimal node number, an `allow` name, or `"last"` (the sender of the last accepted command);
+  - `text` is template-expanded by the rule engine and cut to 200 bytes on a UTF-8 boundary.
+
+Examples:
+
+```json
+{"name":"mesh_status","on":"mesh.cmd","match":{"cmd":"STATUS"},"do":"mesh.send",
+ "with":{"to":"${from}","text":"SOC ${autopid.SOC}% 12V ${battery.voltage}"}}
+{"name":"mesh_lock","on":"mesh.cmd","match":{"cmd":"LOCK"},"script":"volt_lock"}
+{"name":"mesh_lock_done","on":"script.done","match":{"name":"volt_lock"},
+ "do":"mesh.send","with":{"to":"last","text":"LOCK ${value}"}}
+```
+
+A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_args`, `evt_t`.
+
+## HTTP
+
+- **`GET /api/mesh`:**
+  - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
+  - `stats` {frames, decode_errors, loose_bytes, bad_lengths, packets, dms, accepted, refused, strangers, sent, send_errors, handshakes, heartbeats};
+  - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
+- **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `mesh_link.c` | the task, the session, the gate's glue, sends, status |
+| `mesh_link_pb.c` | framing and the minimal protobuf walker (pure) |
+| `mesh_link_auth.c` | the gate (pure) |
+| `mesh_link_settings.c` | the settings |
+| `mesh_link_events.c` | the event source and action |
+| `mesh_link_http.c` | the HTTP routes |
+
+## Memory footprint (estimated)
+
+- **PSRAM:**
+  - the 6 KB task stack;
+  - the 512 B frame reassembly buffer;
+  - the 516 B TX frame;
+  - the 12 × 130 B RX queue store;
+  - the auth state (16-entry seen ring), the decoded frame, the 8-entry recent ring (~0.4 KB);
+  - the config (~0.3 KB, twice: applied + validate scratch).
+- **Internal:** the TCB, the queue control block, two mutexes.
+- **Stack peaks:** `parse_text` (~0.5 KB) and the status JSON.
+- **Heap:** none per packet; cJSON only in the HTTP status.
+- **Flash writes:** none (settings are the manager's).
+
+## Tests
+
+Host suite (`host_test/`, 17 tests):
+
+- **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
+- **decode of real 2.8.1 frames:**
+  - a PKI DM with its key;
+  - HA's DM;
+  - a routing ACK;
+  - `my_info`, `config_complete`, `rebooted`, `queueStatus`;
+  - FromRadio field 19, unknown to the protobufs: skipped;
+  - every prefix of a truncated frame, with the payload pointer kept inside the buffer;
+  - a group wire type refused;
+- **encoders byte-exact against the official Python protobufs:** `want_config`, heartbeat, a text DM with ACK, a 200-byte broadcast on channel 2; the length and capacity refusals;
+- **the gate:**
+  - timed and open commands;
+  - args;
+  - not-for-us cases;
+  - stranger, not PKI, wrong key, short key, PKI optional;
+  - format;
+  - unknown word, and an empty list = any word;
+  - no clock, the window edges (±180 s accepted, ±181 s refused);
+  - before boot, same-id replay, an older time under a new id, the same second, per-sender times;
+  - the seen ring wrapping;
+- **node / key parsing.**
+
+Run: `~/wican/hosttest.sh mesh_link <tree>` on the build box.

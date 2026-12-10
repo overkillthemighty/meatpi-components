@@ -1,0 +1,16 @@
+idf_component_register(
+    SRCS "mesh_link.c"
+         "mesh_link_pb.c"
+         "mesh_link_auth.c"
+         "mesh_link_settings.c"
+         "mesh_link_events.c"
+         "mesh_link_http.c"
+    INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "."
+    # Research (2026-12-09, not upstream): a stock Meshtastic node on the USB
+    # port as the device's mesh radio, over usb_acm_cli's raw tap; commands
+    # authenticated here, acted on by event_manager rules.
+    PRIV_REQUIRES usb_acm_cli bridge_manager event_manager settings_manager
+                  log_manager http_server_manager esp_http_server rtc_manager
+                  esp_timer esp_hw_support espressif__cjson
+)
