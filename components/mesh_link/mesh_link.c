@@ -137,21 +137,6 @@ static esp_err_t write_frame(size_t n)
     return err;
 }
 
-/* cut at <= ML_TEXT_MAX bytes without splitting a UTF-8 sequence */
-static size_t utf8_cut(const char *s, size_t len)
-{
-    if (len <= ML_TEXT_MAX)
-    {
-        return len;
-    }
-    len = ML_TEXT_MAX;
-    while (len > 0 && ((uint8_t)s[len] & 0xC0) == 0x80)
-    {
-        len--;
-    }
-    return len;
-}
-
 esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
                           size_t len, bool want_ack, uint32_t *id_out)
 {
@@ -195,7 +180,7 @@ static esp_err_t send_text_to(uint32_t to, const char *text, bool want_ack,
                               uint32_t *id_out)
 {
     return ml_send_payload(to, ML_PORT_TEXT, (const uint8_t *)text,
-                           utf8_cut(text, strlen(text)), want_ack, id_out);
+                           ml_utf8_cut(text, strlen(text)), want_ack, id_out);
 }
 
 /* the report sender (mesh_link_report_send.c) counts in the same stats */
@@ -260,7 +245,8 @@ static void on_dm(const ml_packet_t *p)
     ml_cmd_t cmd;
     bool clock_ok = rtc_manager_time_valid();
     ml_verdict_t v = ml_auth_check(&cfg->auth, &s_auth, p, s_my_node,
-                                   (int64_t)time(NULL), clock_ok, &cmd);
+                                   (int64_t)time(NULL), clock_ok,
+                                   esp_timer_get_time(), esp_random, &cmd);
 
     if (v == ML_V_IGNORE)
     {
@@ -300,19 +286,25 @@ static void on_dm(const ml_packet_t *p)
         return;
     }
 
-    s_stats.refused++;
-    ESP_LOGW(TAG, "%s from %s refused: %s", cmd.cmd[0] ? cmd.cmd : "?", sender,
-             ml_verdict_word(v));
-    ml_events_refused(from, sender, cmd.cmd, ml_verdict_word(v));
-    /* stale / replay / before_boot are what a rebroadcast of a captured
-     * genuine packet produces: answering would let anyone make the car
-     * transmit on demand, so those stay silent (re-review 2026-12-09) */
-    if (cfg->reply_refusals && v != ML_V_STALE && v != ML_V_REPLAY &&
-        v != ML_V_BEFORE_BOOT)
+    if (v == ML_V_CHAL_LIMIT)            /* 2026-12-10: silent, counted */
     {
-        char reply[64];
-        snprintf(reply, sizeof(reply), "%s refused: %s",
-                 cmd.cmd[0] ? cmd.cmd : "?", ml_verdict_word(v));
+        s_stats.challenges_limited++;
+        return;
+    }
+    if (v == ML_V_CHALLENGE)             /* a code goes back; no mesh.cmd */
+    {
+        s_stats.challenges++;
+    }
+    else
+    {
+        s_stats.refused++;
+        ESP_LOGW(TAG, "%s from %s refused: %s", cmd.cmd[0] ? cmd.cmd : "?", sender,
+                 ml_verdict_word(v));
+        ml_events_refused(from, sender, cmd.cmd, ml_verdict_word(v));
+    }
+    char reply[64];
+    if (ml_reply_text(v, cfg->reply_refusals, &cmd, reply, sizeof(reply)))
+    {
         (void)send_text_to(p->from, reply, false, NULL);
     }
 }

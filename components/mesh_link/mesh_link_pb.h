@@ -153,6 +153,10 @@ bool ml_pb_decode(const uint8_t *buf, size_t len, ml_fromradio_t *out);
 size_t ml_pb_frame_want_config(uint32_t config_id, uint8_t *out, size_t cap);
 size_t ml_pb_frame_heartbeat(uint8_t *out, size_t cap);
 
+/** Length to cut `s` (len bytes) to: <= ML_TEXT_MAX, never inside a UTF-8
+ *  sequence. */
+size_t ml_utf8_cut(const char *s, size_t len);
+
 /** A text DM (or broadcast with to = ML_NODE_BCAST). `len` <= ML_TEXT_MAX.
  *  The node picks PKI by itself when it holds the destination's key. */
 size_t ml_pb_frame_text(uint32_t to, uint32_t id, uint8_t channel,

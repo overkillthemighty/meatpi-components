@@ -562,3 +562,17 @@ size_t ml_pb_frame_packet(const ml_tx_t *tx, uint8_t *out, size_t cap)
     }
     return wr_done(&w, out);
 }
+
+size_t ml_utf8_cut(const char *s, size_t len)
+{
+    if (len <= ML_TEXT_MAX)
+    {
+        return len;
+    }
+    len = ML_TEXT_MAX;
+    while (len > 0 && ((uint8_t)s[len] & 0xC0) == 0x80)
+    {
+        len--;
+    }
+    return len;
+}

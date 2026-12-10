@@ -53,8 +53,33 @@ const char *ml_verdict_word(ml_verdict_t v)
         case ML_V_FUTURE:      return "future";
         case ML_V_BEFORE_BOOT: return "before_boot";
         case ML_V_REPLAY:      return "replay";
+        case ML_V_CHALLENGE:   return "challenge";
+        case ML_V_CHAL_LIMIT:  return "rate_limited";
+        case ML_V_BAD_CODE:    return "bad_code";
         default:               return "?";
     }
+}
+
+bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
+                   char *buf, size_t cap)
+{
+    if (v == ML_V_CHALLENGE)
+    {
+        snprintf(buf, cap, "%s code %04u (%d min)", c->cmd, (unsigned)c->code,
+                 ML_CHAL_TTL_S / 60);
+        return true;
+    }
+    /* stale / replay / before_boot are what a rebroadcast of a captured
+     * genuine packet produces: answering would let anyone make the car
+     * transmit on demand (re-review 2026-12-09) */
+    if (!reply_refusals || v == ML_V_STALE || v == ML_V_REPLAY ||
+        v == ML_V_BEFORE_BOOT || v == ML_V_CHAL_LIMIT)
+    {
+        return false;
+    }
+    snprintf(buf, cap, "%s refused: %s", c->cmd[0] ? c->cmd : "?",
+             ml_verdict_word(v));
+    return true;
 }
 
 void ml_node_str(uint32_t node, char *buf, size_t cap)
@@ -298,6 +323,62 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
     return true;
 }
 
+/* a last token of exactly 4 digits is a challenge code: split it off the
+ * args (an epoch has 9+ digits and was taken before) */
+static bool split_code(ml_cmd_t *c, uint16_t *code)
+{
+    size_t n = strlen(c->args);
+    size_t at = n;
+
+    while (at > 0 && c->args[at - 1] != ' ')
+    {
+        at--;
+    }
+    if (n - at != 4 || !all_digits(c->args + at, 4))
+    {
+        return false;
+    }
+    *code = (uint16_t)((c->args[at] - '0') * 1000 + (c->args[at + 1] - '0') * 100 +
+                       (c->args[at + 2] - '0') * 10 + (c->args[at + 3] - '0'));
+    c->args[at > 0 ? at - 1 : 0] = '\0';
+    return true;
+}
+
+static void seen_add(ml_auth_state_t *st, const ml_packet_t *pkt)
+{
+    st->seen[st->seen_next].from = pkt->from;
+    st->seen[st->seen_next].id = pkt->id;
+    st->seen_next = (uint8_t)((st->seen_next + 1) % ML_SEEN_MAX);
+}
+
+/* a timed word without an epoch (2026-12-10): ask for a code, or answer
+ * one. No wall clock needed: the expiry runs on the monotonic now_us. */
+static ml_verdict_t challenge_path(ml_auth_state_t *st, const ml_packet_t *pkt,
+                                   int64_t now_us, ml_rng_fn rng, ml_cmd_t *out)
+{
+    ml_chal_t *ch = &st->chal[out->sender];
+    uint16_t code = 0;
+    ml_verdict_t v;
+
+    if (split_code(out, &code))
+    {
+        out->code = code;
+        v = ml_chal_answer(ch, out->cmd, out->args, code, now_us)
+            ? ML_V_ACCEPT : ML_V_BAD_CODE;
+    }
+    else if (ml_chal_request(ch, out->cmd, out->args, now_us, rng, &code))
+    {
+        out->code = code;
+        v = ML_V_CHALLENGE;
+    }
+    else
+    {
+        v = ML_V_CHAL_LIMIT;
+    }
+    seen_add(st, pkt);
+    return v;
+}
+
 static bool seen_has(const ml_auth_state_t *st, uint32_t from, uint32_t id)
 {
     for (int i = 0; i < ML_SEEN_MAX; i++)
@@ -312,7 +393,8 @@ static bool seen_has(const ml_auth_state_t *st, uint32_t from, uint32_t id)
 
 ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
                            const ml_packet_t *pkt, uint32_t my_node,
-                           int64_t now, bool clock_valid, ml_cmd_t *out)
+                           int64_t now, bool clock_valid, int64_t now_us,
+                           ml_rng_fn rng, ml_cmd_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->sender = -1;
@@ -370,7 +452,7 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
 
         if (out->t == 0)
         {
-            return ML_V_FORMAT;              /* a timed command needs its time */
+            return challenge_path(st, pkt, now_us, rng, out);
         }
         if (!clock_valid)
         {
@@ -398,8 +480,6 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
         st->last_t[out->sender] = out->t;
     }
 
-    st->seen[st->seen_next].from = pkt->from;
-    st->seen[st->seen_next].id = pkt->id;
-    st->seen_next = (uint8_t)((st->seen_next + 1) % ML_SEEN_MAX);
+    seen_add(st, pkt);
     return ML_V_ACCEPT;
 }

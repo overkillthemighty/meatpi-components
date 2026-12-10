@@ -1,4 +1,5 @@
-# mesh_ECHO: proves the whole path (a timed command: ECHO <words> <unix time>).
+# mesh_ECHO: proves the whole path (a timed command: ECHO <words>, then the code it replies;
+# or ECHO <words> <unix time> from an automation).
 # Event fields via `global`, so the script also compiles (and runs) without
 # a triggering event, e.g. the editor's check.
 import global

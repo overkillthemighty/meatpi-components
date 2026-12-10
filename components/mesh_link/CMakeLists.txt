@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "mesh_link.c"
          "mesh_link_pb.c"
          "mesh_link_auth.c"
+         "mesh_link_chal.c"
          "mesh_link_settings.c"
          "mesh_link_events.c"
          "mesh_link_http.c"
