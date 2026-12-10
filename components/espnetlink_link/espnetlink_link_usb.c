@@ -714,6 +714,14 @@ static bool usb_mode_kick(const usb_host_manager_status_t *st, bool up)
     const espnl_config_t *cfg = espnl_config();
     bool usb_mode = cfg->mode != ESPNETLINK_MODE_WIFI_MODEM;
 
+    /* another vendor's device enumerated on the port (a USB serial radio,
+     * a GNSS receiver, 2026-12-09): it is not a dongle with its data lines
+     * cut, so it never earns the dongle's VBUS cycle */
+    if (st->dev_present && !espnl_core_is_espnetlink(st->dev_vid, st->dev_pid))
+    {
+        up = true;
+    }
+
     if (!st->device_present || up)
     {
         s_present_ticks = 0;
