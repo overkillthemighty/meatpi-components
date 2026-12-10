@@ -81,9 +81,11 @@ bool ml_sent_find(const ml_sent_t *s, uint32_t id, uint32_t *to,
  *  in the clear header; a misaligned serial frame can fake one), so ALL
  *  must hold: a refusal error (34/35/39), from our own node, a request_id
  *  we sent PKI-only no more than ML_REFUSAL_WINDOW_US ago, and
- *  transport_mechanism INTERNAL (0): the node marks everything it received
- *  (LORA, MQTT...) and only its own locally generated NAKs are INTERNAL.
- *  *to gets the destination when true. */
+ *  transport_mechanism INTERNAL (0): the node marks what it receives over
+ *  the air or from MQTT; its own NAKs are INTERNAL. NOT proof against
+ *  another client of the same node (the node keeps a client's transport
+ *  value as sent); that client controls the node anyway. *to gets the
+ *  destination when true. */
 bool ml_pki_refusal_accept(const ml_sent_t *s, uint32_t my_node, uint32_t from,
                            uint32_t request_id, uint32_t error,
                            uint32_t transport, int64_t now_us, uint32_t *to);

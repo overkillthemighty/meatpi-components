@@ -213,10 +213,10 @@ static esp_err_t parse_all(const cJSON *settings, ml_config_t *cfg, char *err,
 
 /* v1 -> v2 (2026-12-10): the stricter rules would fail validation at boot
  * and the manager would answer with the defaults, wiping the section */
-static void log_dropped(const char *name)
+static void log_dropped(const char *name, const char *why)
 {
-    ESP_LOGW("mesh_link", "allow \"%s\" dropped: no key while require_pki is "
-             "on; GET /api/mesh lists a sender's key under recent", name);
+    ESP_LOGW("mesh_link", "allow \"%s\" dropped at the upgrade: %s; GET "
+             "/api/mesh lists a sender's key under recent", name, why);
 }
 
 static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
