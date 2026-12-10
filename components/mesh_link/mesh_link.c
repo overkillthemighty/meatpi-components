@@ -152,8 +152,8 @@ static size_t utf8_cut(const char *s, size_t len)
     return len;
 }
 
-static esp_err_t send_text_to(uint32_t to, const char *text, bool want_ack,
-                              uint32_t *id_out)
+esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
+                          size_t len, bool want_ack, uint32_t *id_out)
 {
     if (s_state != ST_READY || s_tx_lock == NULL)
     {
@@ -161,11 +161,10 @@ static esp_err_t send_text_to(uint32_t to, const char *text, bool want_ack,
     }
 
     uint32_t id = (esp_random() & 0x7FFFFFFFu) | 1u;
-    size_t len = utf8_cut(text, strlen(text));
 
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-    size_t n = ml_pb_frame_text(to, id, 0, want_ack, text, len, s_tx_frame,
-                                sizeof(s_tx_frame));
+    size_t n = ml_pb_frame_data(to, id, 0, want_ack, portnum, payload, len,
+                                s_tx_frame, sizeof(s_tx_frame));
     esp_err_t err = write_frame(n);
     xSemaphoreGive(s_tx_lock);
 
@@ -182,6 +181,27 @@ static esp_err_t send_text_to(uint32_t to, const char *text, bool want_ack,
         s_stats.send_errors++;
     }
     return err;
+}
+
+static esp_err_t send_text_to(uint32_t to, const char *text, bool want_ack,
+                              uint32_t *id_out)
+{
+    return ml_send_payload(to, ML_PORT_TEXT, (const uint8_t *)text,
+                           utf8_cut(text, strlen(text)), want_ack, id_out);
+}
+
+/* the report sender (mesh_link_report_send.c) counts in the same stats */
+void ml_stats_report(bool ok, size_t len)
+{
+    if (ok)
+    {
+        s_stats.reports++;
+        s_stats.last_report_len = (uint32_t)len;
+    }
+    else
+    {
+        s_stats.report_errors++;
+    }
 }
 
 static void send_session_frame(bool want_config)
@@ -554,6 +574,7 @@ esp_err_t mesh_link_init(void)
                                &s_rxq_buf);
     ml_auth_state_init(&s_auth);
     ml_stream_init(&s_stream);
+    ml_report_init();
     ml_events_register();
     (void)ml_http_register();
     return ml_settings_register();

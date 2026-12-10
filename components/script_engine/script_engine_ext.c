@@ -73,23 +73,23 @@ esp_err_t script_engine_register_text_binding(const char *name,
     return ESP_OK;
 }
 
-/* name(a [, b]) -> the answer string, true when the answer is empty, nil on
- * an error */
+/* name([a [, b]]) -> the answer string, true when the answer is empty, nil
+ * on an error; a missing argument reaches the function as NULL */
 static int call_ext(bvm *vm, int i)
 {
     se_check_budget(vm);
 
     int top = be_top(vm);
 
-    if (i >= s_n_ext || top < 1 || !be_isstring(vm, 1) ||
+    if (i >= s_n_ext || (top >= 1 && !be_isstring(vm, 1)) ||
         (top >= 2 && !be_isstring(vm, 2)))
     {
-        be_raise(vm, "type_error", "expects (text) or (text, text)");
+        be_raise(vm, "type_error", "expects (), (text) or (text, text)");
     }
 
     char out[SE_EXT_OUT];
     out[0] = '\0';
-    esp_err_t err = s_ext[i].fn(be_tostring(vm, 1),
+    esp_err_t err = s_ext[i].fn(top >= 1 ? be_tostring(vm, 1) : NULL,
                                 top >= 2 ? be_tostring(vm, 2) : NULL,
                                 out, sizeof(out));
     if (err != ESP_OK)

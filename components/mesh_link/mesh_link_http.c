@@ -116,12 +116,44 @@ static esp_err_t send_handler(httpd_req_t *req)
                                                           : "400 Bad Request");
 }
 
+/* POST /api/mesh/report {to?} -> one telemetry frame now (a test or a
+ * manual push) */
+static esp_err_t report_handler(httpd_req_t *req)
+{
+    char body[64] = "";
+    int r = (req->content_len > 0 && req->content_len < sizeof(body))
+            ? httpd_req_recv(req, body, req->content_len) : 0;
+    body[r > 0 ? r : 0] = 0;
+
+    cJSON *in = cJSON_Parse(body);
+    const cJSON *to = cJSON_GetObjectItemCaseSensitive(in, "to");
+    size_t len = 0;
+    uint16_t seq = 0;
+    esp_err_t err = ml_report_send(cJSON_IsString(to) ? to->valuestring : NULL,
+                                   &len, &seq);
+    cJSON_Delete(in);
+
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", err == ESP_OK);
+    cJSON_AddNumberToObject(o, "bytes", (double)len);
+    cJSON_AddNumberToObject(o, "seq", seq);
+    if (err != ESP_OK)
+    {
+        cJSON_AddStringToObject(o, "error",
+                                err == ESP_ERR_NOT_SUPPORTED ? "no report list set"
+                                : err == ESP_ERR_INVALID_ARG ? "no destination"
+                                : "no node session");
+    }
+    return send_json(req, o, err == ESP_OK ? NULL : "409 Conflict");
+}
+
 esp_err_t ml_http_register(void)
 {
     static const httpd_uri_t URIS[] =
     {
         { .uri = "/api/mesh", .method = HTTP_GET, .handler = status_handler },
         { .uri = "/api/mesh/send", .method = HTTP_POST, .handler = send_handler },
+        { .uri = "/api/mesh/report", .method = HTTP_POST, .handler = report_handler },
     };
 
     return http_server_manager_register_handlers(URIS,

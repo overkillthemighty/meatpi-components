@@ -67,6 +67,9 @@ static void add_stats(cJSON *o, const ml_snapshot_t *sn)
     cJSON_AddNumberToObject(st, "handshakes", sn->stats.handshakes);
     cJSON_AddNumberToObject(st, "heartbeats", sn->stats.heartbeats);
     cJSON_AddNumberToObject(st, "sessions_lost", sn->stats.sessions_lost);
+    cJSON_AddNumberToObject(st, "reports", sn->stats.reports);
+    cJSON_AddNumberToObject(st, "report_errors", sn->stats.report_errors);
+    cJSON_AddNumberToObject(st, "last_report_bytes", sn->stats.last_report_len);
 }
 
 void ml_status_json(cJSON *o)

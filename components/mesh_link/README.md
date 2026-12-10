@@ -121,6 +121,33 @@ end
 mesh_reply('SOC ' + v('autopid.SOC', '%') + ' 12V ' + v('battery.voltage', 'V'))
 ```
 
+### Telemetry over the mesh (`report`, 2026-12-09)
+
+Many values in ONE packet, for when the Wi-Fi pipe (the `ha_webhooks` push) is down.
+
+**Settings:**
+- `report`: a dictionary, comma-separated `NAME/resolution[/4]`; ids are the positions.
+  - A plain name is an AutoPID parameter; its age comes from the sample time.
+  - A dotted name is any template value (`battery.voltage`).
+  - Refused when the frame could exceed 200 bytes.
+- `report_to`: an allow name or a node.
+
+**Frame** (`mesh_link_report.c`, pure; the Python reference is `volt_mesh_frame.py` in the research folder):
+- `'W' 1`, a CRC-16 of the dictionary, sequence, epoch, flags;
+- then per value: id + age in minutes + int16/int32 = round(value / resolution);
+- values with no reading are left out.
+
+It goes out as a want_ack DM on Meshtastic's private port (256).
+
+**Triggers:**
+- the action `mesh.report {to?}`, e.g. a rule on a timer while `${wifi.connected}` is false;
+- the Berry `mesh_report([to])`, which returns `"sent 77 B seq 12"` (so a `REPORT` command is a 1-line script);
+- `POST /api/mesh/report {to?}`.
+
+**Status:** `stats.reports`, `report_errors`, `last_report_bytes`.
+
+**Home side:** HA decodes the frame and posts `{autopid_data, status}` to the `wican` integration's own webhook. Sensors not in the frame keep their last values.
+
 ### Single rules
 
 Examples:

@@ -31,6 +31,7 @@
 
 #include "mesh_link_auth.h"
 #include "mesh_link_pb.h"
+#include "mesh_link_report.h"
 
 #define ML_RECENT_MAX 8
 
@@ -40,6 +41,8 @@ typedef struct
     bool          reply_refusals;
     uint32_t      heartbeat_s;
     ml_auth_cfg_t auth;
+    char          report_to[16];     /* default destination of a report    */
+    ml_rep_dict_t rep;               /* the parsed `report` dictionary      */
 } ml_config_t;
 
 /* ---- settings (mesh_link_settings.c) ------------------------------------ */
@@ -97,6 +100,9 @@ typedef struct
     uint32_t handshakes;
     uint32_t heartbeats;
     uint32_t sessions_lost;      /* the node fell back to its text log      */
+    uint32_t reports;            /* telemetry frames sent                   */
+    uint32_t report_errors;
+    uint32_t last_report_len;
 } ml_stats_t;
 
 typedef struct
@@ -121,6 +127,17 @@ void ml_snapshot(ml_snapshot_t *out);
 
 /** The status document of GET /api/mesh into @p o (mesh_link_status.c). */
 void ml_status_json(cJSON *o);
+
+/** Send @p payload on @p portnum (mesh_link.c). ESP_ERR_INVALID_STATE: no
+ *  ready node session. */
+esp_err_t ml_send_payload(uint32_t to, uint32_t portnum, const uint8_t *payload,
+                          size_t len, bool want_ack, uint32_t *id_out);
+void ml_stats_report(bool ok, size_t len);
+
+/** Build and send one telemetry frame (port 256, want_ack) to @p to (NULL
+ *  or "" = the `report_to` setting). @p len_out / @p seq_out may be NULL. */
+esp_err_t ml_report_send(const char *to, size_t *len_out, uint16_t *seq_out);
+void ml_report_init(void);   /* its lock, from mesh_link_init */
 
 /** "!hex" / decimal / allow-list name / "last" -> node. */
 bool ml_resolve_to(const char *s, uint32_t *node);
