@@ -169,8 +169,11 @@ static void gps_task(void *arg)
     {
         vTaskDelay(pdMS_TO_TICKS(ACM_GPS_POLL_MS));
 
-        /* a receiver streaming NMEA is read by the RX task: no command */
-        if (!s_gps_run || !usb_acm_cli_connected() ||
+        /* a receiver streaming NMEA is read by the RX task: no command;
+         * and only the dongle gets the dongle's command (2026-12-09): a
+         * USB-UART bridge or another vendor's device on the port (a mesh
+         * radio's API stream) never has `gps -p -j` written into it */
+        if (!s_gps_run || !usb_acm_cli_takes_poll() ||
             strcmp(usb_acm_cli_mode(), "nmea") == 0)
         {
             continue;

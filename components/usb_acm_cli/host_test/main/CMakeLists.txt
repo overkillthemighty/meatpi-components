@@ -3,11 +3,14 @@
 # USB GNSS receiver (usb_acm_nmea.c), and since 2026-10-11 the settings
 # migration (usb_acm_cli_migrate.c, cJSON only: v1 `enabled` -> v2
 # `console`, issue #978). The GPS values ride into autopid (and thence HA /
-# the logger / the dashboard).
+# the logger / the dashboard). Since 2026-12-09 the per-chip port rules
+# (usb_acm_port.c: which device is never bound, which one the dongle's
+# poll may talk to).
 set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 
 idf_component_register(
     SRCS "test_main.c"
+         "${comp_dir}/usb_acm_port.c"
          "${comp_dir}/usb_acm_gps.c"
          "${comp_dir}/usb_acm_nmea.c"
          "${comp_dir}/usb_acm_cli_migrate.c"

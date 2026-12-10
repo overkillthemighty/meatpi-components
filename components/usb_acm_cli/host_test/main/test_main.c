@@ -14,6 +14,45 @@
 #include "usb_acm_cli_migrate.h"
 #include "usb_acm_gps.h"
 #include "usb_acm_nmea.h"
+#include "usb_acm_port.h"
+
+/* ---- the per-chip port rules (2026-12-09) ---------------------------------- */
+
+void test_port_words(void)
+{
+    TEST_ASSERT_EQUAL_STRING("cdc_acm", usb_acm_port_word(USB_ACM_PORT_CDC_ACM));
+    TEST_ASSERT_EQUAL_STRING("cp210x", usb_acm_port_word(USB_ACM_PORT_CP210X));
+    /* an out-of-range kind still names something printable */
+    TEST_ASSERT_EQUAL_STRING("cdc_acm", usb_acm_port_word((usb_acm_port_kind_t)99));
+}
+
+void test_port_skips_only_the_esp_jtag_on_acm(void)
+{
+    TEST_ASSERT_TRUE(usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, 0x303A, 0x1001));
+    /* the ESPNetLink's real device, an nRF52840 radio, a GNSS receiver */
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, 0x303A, 0x4007));
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, 0x239A, 0x8029));
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, 0x1546, 0x01A7));
+    /* unknown ids (no hport) are bound, as before */
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, 0, 0));
+    /* a CP2102 is never the JTAG, whatever ids it reports */
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CP210X, 0x10C4, 0xEA60));
+    TEST_ASSERT_FALSE(usb_acm_port_skip(USB_ACM_PORT_CP210X, 0x303A, 0x1001));
+}
+
+void test_port_poll_only_for_espressif_acm(void)
+{
+    /* the ESPNetLink composite device */
+    TEST_ASSERT_TRUE(usb_acm_port_takes_poll(USB_ACM_PORT_CDC_ACM, 0x303A, 0x4007));
+    /* never the boot-window JTAG */
+    TEST_ASSERT_FALSE(usb_acm_port_takes_poll(USB_ACM_PORT_CDC_ACM, 0x303A, 0x1001));
+    /* a USB-UART bridge (Heltec LoRa 32 V3), another vendor's ACM radio,
+     * a GNSS receiver, a device with no ids: no `gps -p -j` written */
+    TEST_ASSERT_FALSE(usb_acm_port_takes_poll(USB_ACM_PORT_CP210X, 0x10C4, 0xEA60));
+    TEST_ASSERT_FALSE(usb_acm_port_takes_poll(USB_ACM_PORT_CDC_ACM, 0x239A, 0x8029));
+    TEST_ASSERT_FALSE(usb_acm_port_takes_poll(USB_ACM_PORT_CDC_ACM, 0x1546, 0x01A7));
+    TEST_ASSERT_FALSE(usb_acm_port_takes_poll(USB_ACM_PORT_CDC_ACM, 0, 0));
+}
 
 /* live fix (indoor bench would be valid:false; this is a synthesised
  * valid fix with realistic magnitudes), wrapped in the console echo +
@@ -316,6 +355,9 @@ void app_main(void)
     RUN_TEST(test_nmea_lost_fix_and_other_sentences);
     RUN_TEST(test_nmea_bad_checksum_is_dropped);
     RUN_TEST(test_nmea_bytes_any_chunking);
+    RUN_TEST(test_port_words);
+    RUN_TEST(test_port_skips_only_the_esp_jtag_on_acm);
+    RUN_TEST(test_port_poll_only_for_espressif_acm);
 
     UNITY_END();
 }

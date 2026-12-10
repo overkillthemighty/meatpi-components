@@ -1,10 +1,12 @@
 # usb_acm_cli
 
-USB serial (CDC-ACM) devices on the WiCAN's USB **host** port, over the
-CherryUSB host stack: a plain USB GPS receiver, and the ESPNetLink dongle's
-management console. Overrides the WEAK `usbh_cdc_acm_run/stop` hooks and runs
-one PSRAM-stacked RX task (its 2 KB StreamBuffer storage is PSRAM too since
-2026-09-22; the control block stays internal) for whatever device binds.
+USB serial devices on the WiCAN's USB **host** port, over the CherryUSB host
+stack: a plain USB GPS receiver, the ESPNetLink dongle's management console,
+and since 2026-12-09 any device behind a CP210x USB-UART bridge. Overrides
+the WEAK `usbh_cdc_acm_run/stop` hooks (and `usbh_cp210x_run/stop` when that
+driver is built in) and runs one PSRAM-stacked RX task (its 2 KB
+StreamBuffer storage is PSRAM too since 2026-09-22; the control block stays
+internal) for whatever device binds.
 
 Two switches, settings version 2 (2026-10-11, issue #978):
 
@@ -22,8 +24,10 @@ tab).
 
 Surfaces:
 - `GET /api/usb/acm` → `{"connected","reading","mode","nmea_sentences",
-  "gps","console"}`: is a device bound, is it read, what it turned out to be
-  (`console` / `nmea`), and the two switches as applied.
+  "gps","console","port"}`: is a device bound, is it read, what it turned
+  out to be (`console` / `nmea`), the two switches as applied, and
+  (2026-12-09) the chip behind the port: `"cdc_acm"`, `"cp210x"`, or null
+  when nothing is bound.
 - `POST /api/usb/acm/cmd` `{"cmd","timeout_ms"?}` → send one line, collect
   the reply until the device's `esp>` PROMPT (`{"ok","response",
   "connected"}`). `timeout_ms` (default 8000) is a cap, not a latency:
@@ -40,8 +44,10 @@ Surfaces:
 ONE fix cache (`usb_acm_cli_poll.c`), two writers: the RX task (a receiver's
 NMEA sentences as they arrive, `usb_acm_nmea.c`) and the console poll task
 (the dongle's `gps -p -j` every 5 s, the legacy usb_host cadence, parsed by
-`usb_acm_gps.c`; only while `console` is on and the bound device has not
-spoken NMEA). Two surfaces read the cache (never any ACM I/O):
+`usb_acm_gps.c`; only while `console` is on, the bound device has not
+spoken NMEA, and (2026-12-09) the device is an Espressif-VID CDC-ACM
+device: the dongle's command is never written into another device's stream).
+Two surfaces read the cache (never any ACM I/O):
 
 - `GET /api/gps`.
 - `usb_acm_cli_gps_get()`: for C consumers (the Home Assistant push's `gps`
@@ -87,9 +93,35 @@ class match is class-only, so `usbh_cdc_acm_run` filters that VID/PID
 itself: the DTR/RTS line sequence it would otherwise send is exactly what
 resets the chip (2026-08-24).
 
+## USB-UART bridges: CP210x (2026-12-09)
+
+Many boards put a CP2102 between USB and their UART (the Heltec LoRa 32 V3
+radio, older ESP32 dev kits, some GNSS modules), so they never bind as
+CDC-ACM. With `CONFIG_CHERRYUSB_HOST_CP210X=y` CherryUSB's vendor driver
+claims `10C4:EA60` and `usb_acm_cli_cp210x.c` hands the instance to the same
+port as a CDC-ACM device: the RX task, the console route, the `acm` bridge
+endpoint and the NMEA reader work unchanged. The port is a {chip, instance}
+pair; only attach and the two bulk transfers ask which chip it is, and the
+per-chip rules are pure (`usb_acm_port.c`, host-tested).
+
+At attach: 115200 8N1, then DTR and RTS asserted together in ONE `SET_MHS`
+request, which is what a PC's serial open does. On the usual ESP32
+auto-reset circuit (DTR/RTS cross-wired to EN/IO0) equal lines leave the chip
+running; driving them one at a time could reset it or hold it in its
+bootloader. A bridge that refuses its line setup is still read (W line).
+
+Without the Kconfig the file compiles to two stubs and nothing ever attaches
+as CP210x. CH34x, FTDI and PL2303 drivers exist in CherryUSB too; each would
+be one more back-end file in the same shape, not enabled.
+
+A raw TCP route to the device is configuration only: a socket_manager
+server bridged `<-raw->` to the `acm` endpoint (needs `console` on).
+
 ## Files
 
-`usb_acm_cli.c` (the host glue, the RX task, the console), `usb_acm_cli_poll.c`
+`usb_acm_cli.c` (the host glue, the port, the RX task, the console),
+`usb_acm_cli_cp210x.c` (the CP210x back-end), `usb_acm_port.c` (the pure
+per-chip rules), `usb_acm_cli_poll.c`
 (the fix cache and the dongle poll task), `usb_acm_cli_settings.c` (the field
 table, on_apply), `usb_acm_cli_migrate.c` (the pure v1 -> v2 migration),
 `usb_acm_cli_http.c`, `usb_acm_cli_cli.c`, `usb_acm_gps.c` (the dongle's JSON
@@ -99,12 +131,14 @@ parser), `usb_acm_nmea.c` (the NMEA reader).
 
 Internal: the two 64 B DMA buffers (heap, while either switch is on), the
 StreamBuffer control block, the task TCBs and mutexes. PSRAM: the 2 KB
-StreamBuffer store, the 4 KB RX task stack, the 4 KB poll task stack. Flash
-writes: none (settings are the manager's).
+StreamBuffer store, the 4 KB RX task stack, the 4 KB poll task stack, and
+(2026-12-09) the two 12 B port slots. The CP210x back-end adds no buffer of
+its own; the CherryUSB driver it enables holds one 64 B internal control
+buffer and one class struct. Flash writes: none (settings are the manager's).
 
 ## Testing
 
-Host suite (`host_test/`, 14 tests): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 17 tests): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -114,7 +148,10 @@ a GGA without a fix), a flipped byte rejected by the checksum, bytes fed
 seven at a time across sentence boundaries, an over-long line dropped
 whole; and the migration (2026-10-11): a stored `enabled` true and false
 carried into `console`, a document without the key, a v2 document left
-alone, bad input refused. The suite needs cJSON (`main/idf_component.yml`;
+alone, bad input refused; and the port rules (2026-12-09): the chip words, only the
+ESP32 serial-JTAG on CDC-ACM is skipped, and the dongle's poll goes only to
+an Espressif CDC-ACM device (never a CP210x, another vendor's radio, a GNSS
+receiver or a device without ids). The suite needs cJSON (`main/idf_component.yml`;
 the bench Pi is offline from the registry: copy another suite's
 `managed_components` + `dependencies.lock` next to `host_test/`).
 

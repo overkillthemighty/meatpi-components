@@ -24,10 +24,34 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
 #include "usb_acm_gps.h"
+#include "usb_acm_port.h"
+
+/* ---- the serial port (usb_acm_cli.c), whatever chip is behind it -------- */
+
+/** A chip back-end hands its bound instance over (the CDC-ACM run callback,
+ *  usbh_cp210x_run). Line setup is the back-end's job, before this call. */
+void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
+                             uint16_t vid, uint16_t pid, uint8_t intf);
+
+/** The back-end's stop callback: clears the port if `dev` is the bound one. */
+void usb_acm_cli_port_detach(void *dev);
+
+/** May the ESPNetLink poll talk to the bound device (usb_acm_port_takes_poll). */
+bool usb_acm_cli_takes_poll(void);
+
+/** "cdc_acm" / "cp210x" for the bound device, NULL when none. */
+const char *usb_acm_cli_port(void);
+
+/* CP210x bulk transfers (usb_acm_cli_cp210x.c; -1 if built without it) */
+int usb_acm_cli_cp210x_in(void *dev, uint8_t *buf, uint32_t len,
+                          uint32_t timeout_ms);
+int usb_acm_cli_cp210x_out(void *dev, uint8_t *buf, uint32_t len,
+                           uint32_t timeout_ms);
 
 esp_err_t usb_acm_cli_register_cli(void);
 
