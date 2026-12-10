@@ -28,14 +28,21 @@
  *   {"on":"mesh.cmd","match":{"cmd":"STATUS"},"do":"mesh.send",
  *    "with":{"to":"${from}","text":"SOC ${autopid.SOC}%"}}
  *   {"on":"mesh.cmd","match":{"cmd":"LOCK"},"script":"volt_lock"}
- * A Berry script sees the fields as evt_from, evt_cmd, evt_args, ...; a
- * rule on its `script.done` can answer with "to":"last" (the sender of the
- * last accepted command).
+ * More commands than rules (the table holds 16): ONE rule pipes every
+ * command into a script named after it,
+ *   {"on":"mesh.cmd","do":"script.run","with":{"name":"mesh_${cmd}"}}
+ * and the script answers with the Berry bindings registered here:
+ *   mesh_reply(text)      -> DM to the sender of the last accepted command
+ *   mesh_send(to, text)   -> DM to "!hex", a decimal node, an allow name
+ * (text up to 200 bytes; true when sent, nil when not). The script sees the
+ * command as evt_cmd, evt_args, evt_from, evt_sender, evt_t, evt_pki, and
+ * any template value with value("autopid.SOC").
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "event_manager.h"
+#include "script_engine.h"
 
 #include "mesh_link.h"
 #include "mesh_link_private.h"
@@ -88,6 +95,27 @@ static esp_err_t act_send(const cJSON *with, const em_event_t *ev)
                           cJSON_IsTrue(ack), NULL);
 }
 
+static esp_err_t bind_reply(const char *text, const char *unused, char *out,
+                            size_t out_len)
+{
+    (void)unused;
+    (void)out;
+    (void)out_len;
+    return mesh_link_send("last", text, false, NULL);
+}
+
+static esp_err_t bind_send(const char *to, const char *text, char *out,
+                           size_t out_len)
+{
+    (void)out;
+    (void)out_len;
+    if (text == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return mesh_link_send(to, text, false, NULL);
+}
+
 void ml_events_register(void)
 {
     static const em_key_decl_t CMD_KEYS[] =
@@ -137,4 +165,6 @@ void ml_events_register(void)
     (void)event_manager_declare_source(&CMD);
     (void)event_manager_declare_source(&REFUSED);
     (void)event_manager_register_action(&SEND);
+    (void)script_engine_register_text_binding("mesh_reply", bind_reply);
+    (void)script_engine_register_text_binding("mesh_send", bind_send);
 }

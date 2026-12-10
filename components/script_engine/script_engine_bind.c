@@ -1021,4 +1021,5 @@ void se_bindings_register(bvm *vm)
     be_pop(vm, 1);
     se_bind_can_globals(vm);
     se_flash_bindings_register(vm);
+    se_ext_bindings_register(vm);   /* value(), components' text bindings */
 }
