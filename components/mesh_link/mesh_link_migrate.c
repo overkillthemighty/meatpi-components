@@ -24,9 +24,24 @@
  * @file mesh_link_migrate.c
  * @brief mesh_link settings migration, v1 -> v2 (pure, cJSON only, 2026-12-10).
  */
+#include <string.h>
+
+#include "mesh_link_auth.h"
 #include "mesh_link_migrate.h"
 
 #define ML_HEARTBEAT_MAX 600
+#define ML_PORT_ATAK     257   /* refused as report_port since v2 */
+
+/* "last" and node-id-shaped names: refused since 02b493b, still v1 */
+static bool reserved(const cJSON *item)
+{
+    const cJSON *nm = cJSON_GetObjectItemCaseSensitive(item, "name");
+    uint32_t scratch = 0;
+
+    return cJSON_IsString(nm) && nm->valuestring != NULL &&
+           (strcmp(nm->valuestring, "last") == 0 ||
+            ml_parse_node(nm->valuestring, &scratch));
+}
 
 static bool keyless(const cJSON *item)
 {
@@ -55,12 +70,20 @@ bool ml_settings_migrate_doc(uint32_t from_version, cJSON *settings,
         cJSON_SetNumberValue(hb, ML_HEARTBEAT_MAX);
     }
 
+    cJSON *port = cJSON_GetObjectItemCaseSensitive(settings, "report_port");
+
+    if (cJSON_IsNumber(port) && port->valuedouble == ML_PORT_ATAK)
+    {
+        cJSON_SetNumberValue(port, 256);     /* the default, PRIVATE_APP */
+    }
+
     const cJSON *rp = cJSON_GetObjectItemCaseSensitive(settings, "require_pki");
     cJSON *allow = cJSON_GetObjectItemCaseSensitive(settings, "allow");
+    bool need_key = !cJSON_IsFalse(rp);      /* absent = default true */
 
-    if (cJSON_IsFalse(rp) || !cJSON_IsArray(allow))
+    if (!cJSON_IsArray(allow))
     {
-        return true;                         /* keyless stays valid */
+        return true;
     }
 
     int i = 0;
@@ -68,14 +91,23 @@ bool ml_settings_migrate_doc(uint32_t from_version, cJSON *settings,
     while (i < cJSON_GetArraySize(allow))
     {
         cJSON *item = cJSON_GetArrayItem(allow, i);
+        const char *why = NULL;
 
-        if (cJSON_IsObject(item) && keyless(item))
+        if (cJSON_IsObject(item) && reserved(item))
+        {
+            why = "a reserved name (\"last\" or a node id)";
+        }
+        else if (cJSON_IsObject(item) && need_key && keyless(item))
+        {
+            why = "no key while require_pki is on";
+        }
+        if (why != NULL)
         {
             const cJSON *nm = cJSON_GetObjectItemCaseSensitive(item, "name");
 
             if (dropped != NULL)
             {
-                dropped(cJSON_IsString(nm) ? nm->valuestring : "?");
+                dropped(cJSON_IsString(nm) ? nm->valuestring : "?", why);
             }
             cJSON_DeleteItemFromArray(allow, i);
         }

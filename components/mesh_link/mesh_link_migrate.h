@@ -33,14 +33,17 @@
 
 #define ML_SETTINGS_VERSION 2
 
-/** Called once per `allow` item dropped, with its name. */
-typedef void (*ml_dropped_fn)(const char *name);
+/** Called once per `allow` item dropped, with its name and why. */
+typedef void (*ml_dropped_fn)(const char *name, const char *why);
 
 /**
  * From version 1 (the stricter v2 rules would otherwise fail validation at
  * boot, and the settings manager answers a failed validation with the
  * DEFAULTS, which wipes enabled / allow / report):
  *  - heartbeat_s above 600 becomes 600;
+ *  - report_port 257 (ATAK_FORWARDER, refused since v2) becomes 256;
+ *  - an `allow` item with a reserved name ("last" or a node id; refused
+ *    since 2026-12-09, after v1 began) is DROPPED, @p dropped told;
  *  - while require_pki is true (or absent = default true), every `allow`
  *    item with no key is DROPPED (fail closed: a sender nobody pinned is not
  *    let in), @p dropped told for each; everything else is kept.

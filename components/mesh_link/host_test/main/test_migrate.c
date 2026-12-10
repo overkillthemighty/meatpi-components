@@ -16,8 +16,9 @@
 static char s_dropped[4][16];
 static int s_n_dropped;
 
-static void note_dropped(const char *name)
+static void note_dropped(const char *name, const char *why)
 {
+    (void)why;
     if (s_n_dropped < 4)
     {
         snprintf(s_dropped[s_n_dropped], sizeof(s_dropped[0]), "%s", name);
@@ -134,6 +135,29 @@ static void test_current_version_and_bad_input_untouched(void)
     cJSON_Delete(d);
 }
 
+/* rules added after v1 began (review 2026-12-10): a v1 document breaking
+ * them would fail v2 validation and the manager would load the defaults */
+static void test_reserved_names_and_port_257(void)
+{
+    cJSON *d = run("{\"require_pki\":false,\"report_port\":257,\"allow\":["
+                   "{\"name\":\"last\",\"node\":\"1\",\"key\":\"\"},"
+                   "{\"name\":\"!1a2b3c9c\",\"node\":\"2\",\"key\":\"\"},"
+                   "{\"name\":\"1234\",\"node\":\"3\",\"key\":\"\"},"
+                   "{\"name\":\"car\",\"node\":\"4\",\"key\":\"\"}]}", 1);
+
+    TEST_ASSERT_EQUAL_INT(3, s_n_dropped);   /* reserved even with pki off */
+    TEST_ASSERT_EQUAL_STRING("last", s_dropped[0]);
+    TEST_ASSERT_EQUAL_STRING("!1a2b3c9c", s_dropped[1]);
+    TEST_ASSERT_EQUAL_STRING("1234", s_dropped[2]);
+    TEST_ASSERT_EQUAL_INT(1, cJSON_GetArraySize(cJSON_GetObjectItem(d, "allow")));
+    TEST_ASSERT_EQUAL_INT(256, cJSON_GetObjectItem(d, "report_port")->valueint);
+    cJSON_Delete(d);
+
+    d = run("{\"report_port\":300}", 1);   /* any other port is left */
+    TEST_ASSERT_EQUAL_INT(300, cJSON_GetObjectItem(d, "report_port")->valueint);
+    cJSON_Delete(d);
+}
+
 void run_migrate_tests(void)
 {
     RUN_TEST(test_keyless_items_are_dropped_keyed_kept);
@@ -142,4 +166,5 @@ void run_migrate_tests(void)
     RUN_TEST(test_heartbeat_is_clamped_to_600);
     RUN_TEST(test_documents_without_the_keys);
     RUN_TEST(test_current_version_and_bad_input_untouched);
+    RUN_TEST(test_reserved_names_and_port_257);
 }
