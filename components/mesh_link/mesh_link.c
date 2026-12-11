@@ -286,9 +286,10 @@ static void on_dm(const ml_packet_t *p)
         return;
     }
 
-    if (v == ML_V_CHAL_LIMIT)            /* 2026-12-10: silent, counted */
+    if (v == ML_V_CHAL_LIMIT || v == ML_V_LOCKED)   /* 2026-12-10: silent */
     {
-        s_stats.challenges_limited++;
+        s_stats.challenges_limited += (v == ML_V_CHAL_LIMIT);
+        s_stats.challenges_locked += (v == ML_V_LOCKED);
         return;
     }
     if (v == ML_V_CHALLENGE)             /* a code goes back; no mesh.cmd */
