@@ -250,6 +250,33 @@ ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
     return ml_chal_take_gap(c, now_us) ? ML_CH_BAD : ML_CH_SILENT;
 }
 
+ml_chal_res_t ml_chal_answer_bare(ml_chal_t *c, uint32_t value, char *cmd,
+                                  char *args, int64_t now_us)
+{
+    ml_chal_slot_t *hit = NULL;
+    int n = 0;
+
+    for (int i = 0; i < ML_CHAL_SLOTS; i++)
+    {
+        if (live(&c->slot[i], now_us) && c->slot[i].code == value)
+        {
+            hit = &c->slot[i];
+            n++;
+        }
+    }
+    if (n == 1)
+    {
+        snprintf(cmd, ML_CHAL_CMD_MAX, "%s", hit->cmd);
+        snprintf(args, ML_CHAL_ARGS_MAX, "%s", hit->args);
+        hit->used = false;
+        c->replied = false;                  /* paste, answer, next word */
+        ml_chal_reset(c);
+        return ML_CH_OK;
+    }
+    count_bad(c, now_us);
+    return ml_chal_take_gap(c, now_us) ? ML_CH_BAD : ML_CH_SILENT;
+}
+
 void ml_chal_reset(ml_chal_t *c)
 {
     c->bad = 0;
