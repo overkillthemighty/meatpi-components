@@ -357,9 +357,10 @@ static void seen_add(ml_auth_state_t *st, const ml_packet_t *pkt)
 
 /* Is the last token an answer (2026-12-10)? Exactly 6 digits: always (a
  * wrong one counts toward the lockout). Another 1..8 digits: an answer only
- * when a code is pending for this word and the args before the token are the
- * pending code's args (a typo, not counted); with other args the owner
- * changed their mind: a new request, the token stays an arg. */
+ * when a code is pending for this word, with args, and the args before the
+ * token are the pending code's args (a typo, not counted); otherwise (other
+ * args, or a pending code without args) the owner changed their mind: a new
+ * request, the token stays an arg. */
 static bool is_answer(const ml_chal_t *ch, const ml_cmd_t *c, int64_t now_us,
                       size_t at, size_t len)
 {
@@ -370,7 +371,9 @@ static bool is_answer(const ml_chal_t *ch, const ml_cmd_t *c, int64_t now_us,
     {
         return true;
     }
-    return pa != NULL && strlen(pa) == head && memcmp(pa, c->args, head) == 0;
+    /* a code pending with no args: START then START 10 is a new request */
+    return pa != NULL && pa[0] != '\0' && strlen(pa) == head &&
+           memcmp(pa, c->args, head) == 0;
 }
 
 /* a timed word without an epoch (2026-12-10): ask for a code, or answer
@@ -479,8 +482,8 @@ static ml_verdict_t auth_inner(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
     {
         return ML_V_UNKNOWN_CMD;
     }
-    /* the same open word runs at most once per 10 s per sender */
-    if (open && !ml_chal_open_run_ok(&st->chal[out->sender], out->cmd, now_us))
+    /* one open command per sender per 10 s, whatever the word */
+    if (open && !ml_chal_open_run_ok(&st->chal[out->sender], now_us))
     {
         seen_add(st, pkt);
         return ML_V_CHAL_LIMIT;

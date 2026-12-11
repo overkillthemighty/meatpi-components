@@ -199,6 +199,7 @@ static void lock_out(ml_chal_t *c, int64_t now_us)
     c->locked = true;
     c->notified = false;
     c->lock_until_us = now_us + s * US;
+    c->last_bad_us = c->lock_until_us;       /* the level decays from its end */
     if (c->level < ML_CHAL_LEVEL_MAX)
     {
         c->level++;
@@ -207,7 +208,8 @@ static void lock_out(ml_chal_t *c, int64_t now_us)
 }
 
 /* one counted bad answer; the level first decays by one per 24 h since the
- * sender's last one (and a counter that old starts again) */
+ * end of the sender's last lockout, else its last bad answer (and a counter
+ * that old starts again) */
 static void count_bad(ml_chal_t *c, int64_t now_us)
 {
     if (c->has_bad)
@@ -254,30 +256,13 @@ void ml_chal_reset(ml_chal_t *c)
     c->locked = false;
 }
 
-bool ml_chal_open_run_ok(ml_chal_t *c, const char *word, int64_t now_us)
+bool ml_chal_open_run_ok(ml_chal_t *c, int64_t now_us)
 {
-    ml_orun_t *v = &c->run[0];
-
-    for (int i = 0; i < ML_OPEN_RUNS; i++)
+    if (c->open_ran && now_us - c->open_us < ML_OPEN_GAP_US)
     {
-        ml_orun_t *r = &c->run[i];
-
-        if (r->used && strcmp(r->word, word) == 0)
-        {
-            if (now_us - r->at_us < ML_OPEN_GAP_US)
-            {
-                return false;
-            }
-            v = r;
-            break;
-        }
-        if (!r->used || (v->used && r->at_us < v->at_us))
-        {
-            v = r;
-        }
+        return false;
     }
-    v->used = true;
-    v->at_us = now_us;
-    snprintf(v->word, sizeof(v->word), "%s", word);
+    c->open_ran = true;
+    c->open_us = now_us;
     return true;
 }
