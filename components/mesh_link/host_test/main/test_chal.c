@@ -375,18 +375,35 @@ static void test_token_table(void)
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("echo hi 123456", 1 * SEC));
 
-    /* a code pending for the word: any 1..8 digits is an answer (bad) */
+    /* a code pending for the word, with args: 1..8 digits after the same
+     * args are an answer (bad, uncounted) */
     static const char *const wrong[] =
     {
-        "lock 1", "lock 12", "lock 1500", "lock 12345", "lock 1234567",
-        "lock 12345678",
+        "echo hello 1", "echo hello 12", "echo hello 1500",
+        "echo hello 12345", "echo hello 1234567", "echo hello 12345678",
     };
     for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++)
     {
         chal_setup();
-        TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+        TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 0));
         TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user(wrong[i], 21 * SEC));
     }
+    /* a code pending WITHOUT args: START then START 10 is a new request */
+    static const char *const req[] = { "start 10", "start 1500", "start 12345678" };
+    for (size_t i = 0; i < sizeof(req) / sizeof(req[0]); i++)
+    {
+        chal_setup();
+        TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 0));
+        TEST_ASSERT_EQUAL_UINT32(482193, s_cmd.code);
+        TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user(req[i], 21 * SEC));
+        TEST_ASSERT_EQUAL_STRING(req[i] + 6, s_cmd.args);
+        TEST_ASSERT_EQUAL_UINT32(482194, s_cmd.code);
+    }
+    /* ... but exactly 6 digits is still an answer */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("start 123456", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("start 482193", 22 * SEC));
     /* 9..12 digits stay the epoch path (stale here), 13+ are args */
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
@@ -426,20 +443,20 @@ static void test_open_commands_unaffected(void)
 {
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 1 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open 482193", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open 482193", 12 * SEC));
     TEST_ASSERT_EQUAL_STRING("482193", s_cmd.args);
     TEST_ASSERT_EQUAL_INT64(0, s_cmd.t);
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("s door 0042", 3 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("s door 0042", 23 * SEC));
     TEST_ASSERT_EQUAL_STRING("door 0042", s_cmd.args);
     /* they leave a pending challenge alone, and run while locked out */
-    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 4 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("ping", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 24 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("ping", 34 * SEC));
     for (int i = 1; i <= 3; i++)
     {
-        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", (4 + i * 21) * SEC));
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", (24 + i * 21) * SEC));
     }
-    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 70 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 71 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 90 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 101 * SEC));
 }
 
 static void test_unknown_word_never_gets_a_code(void)

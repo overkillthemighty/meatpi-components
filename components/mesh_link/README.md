@@ -70,13 +70,13 @@ A text DM to our node becomes a command only if:
 | 6-digit code (`esp_random() % 1000000`, printed `%06u`), never one of the sender's last 16 codes | a blind guess is 1 in 10^6, and an old code is never valid again |
 | 3 consecutive counted bad answers lock the challenge path for that sender: 10 min, doubling per lockout (10, 20, 40 min ... capped at 24 h) | guessing. While locked, requests and answers issue no code and run nothing (`locked`, `stats.challenges_locked`) |
 | the lockout is announced once: `codes locked for N min: send the command with the Unix time, or wait` (N rounded up), under the 20 s reply gap, even with `reply_refusals` off; further contact while locked is silent | a locked owner is told why, a flood gets one line |
-| an accepted answer or epoch command clears the bad counter and ends a running lockout, but **keeps the escalation level**; the level drops by one for every 24 h without a counted bad answer from that sender | an attacker cannot reset the escalation by letting the owner succeed in between, and a quiet sender is forgiven |
+| an accepted answer or epoch command clears the bad counter and ends a running lockout, but **keeps the escalation level**; the level drops by one for every 24 h without a counted bad answer from that sender, counted from the end of the last lockout (so a capped 24 h lockout does not decay the moment it ends) | an attacker cannot reset the escalation by letting the owner succeed in between, and a quiet sender is forgiven |
 | only an answer of exactly 6 digits counts toward the lockout (a shorter or longer token is still `bad_code`, with a reply under the gap) | a typo cannot lock the owner out |
 | a bad answer does not spend a pending code | a replayed old answer cannot burn the owner's live code; it only counts toward the lockout |
 | up to 4 pending codes per sender, one per word (the least recently used goes, an expired one first) | a replayed request for another word cannot kill the live code of this word |
 | a request while the same word and args have a live code re-sends that code (its 120 s do not restart) | a replayed request cannot replace the owner's code with a new one |
-| **every** reply to an allowed sender (code, re-sent code, `bad_code`, lock notice, and the gate's `format`, `unknown_cmd`, `no_clock`, `future`) is at most one per 20 s per sender; beyond it silent (`rate_limited`, `stats.challenges_limited`); the packet is remembered so an immediate repeat is `replay` | a replayed capture cannot make the car transmit more than once per 20 s per sender |
-| the same open word runs at most once per 10 s per sender; a repeat inside 10 s is silent (`rate_limited`); other open words are independent (4 words remembered per sender) | a replayed `STATUS` cannot run on demand |
+| **every** reply to an allowed sender (code, re-sent code, `bad_code`, lock notice, and the gate's `format`, `unknown_cmd`, `no_clock`, `future`) is at most one per 20 s per sender (so an epoch-path mistake right after a code request gets no refusal text); beyond it silent (`rate_limited`, `stats.challenges_limited`); the packet is remembered so an immediate repeat is `replay` | a replayed capture cannot make the car transmit more than once per 20 s per sender |
+| at most one accepted open command per sender per 10 s, whatever the word; a second inside 10 s is silent (`rate_limited`, counted), independent of the 20 s reply gap | a replayed `STATUS` (or any open word) runs at most once per 10 s per sender. **Worst case per sender: one open-command run per 10 s, plus one challenge-path reply per 20 s** |
 | the lockout covers the challenge path only | the epoch form (`WORD [args] <unix time>`, for automations) still works while locked out |
 
 - `lock` (a timed word, no time): no `mesh.cmd`; the reply is `LOCK code 482193 (2 min)` (the word as the gate upper-cases it; `stats.challenges`). The code is valid 120 s, single use, bound to (sender, word, args exactly as parsed).
@@ -91,7 +91,7 @@ A text DM to our node becomes a command only if:
 | Last token | Code pending for this sender and word | Nothing pending |
 |---|---|---|
 | exactly 6 digits | an answer (a wrong one counts toward the lockout) | an answer attempt: `bad_code` (counts) |
-| 1 to 5 or 7 to 8 digits | an answer (`bad_code`, not counted) when the args before the token are the pending code's args; with other args, a new request with all of them (the owner changed their mind) | an arg: a request, e.g. `START 1500` |
+| 1 to 5 or 7 to 8 digits | an answer (`bad_code`, not counted) when the pending code has args and the args before the token are the same; with other args, or a pending code without args (`START` then `START 10`), a new request with all of them (the owner changed their mind) | an arg: a request, e.g. `START 1500` |
 | 9 to 12 digits | the epoch (the path above, unchanged) | the epoch |
 | 13 or more digits, or not all digits | an arg | an arg |
 
@@ -105,7 +105,7 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 
 **The clock:** `boot_epoch` moves to "now" on every clock step of more than 5 s. An RTC that was behind at boot cannot leave a replay window open.
 
-**Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`, `bad_code`; in the `recent` list also `challenge` (a code was issued, not a refusal), `rate_limited` (a reply held back by the 20 s gap, or an open word repeated inside 10 s; silent) and `locked` (challenge path locked out; the first contact of a lockout gets the one notice, the rest is silent).
+**Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`, `bad_code`; in the `recent` list also `challenge` (a code was issued, not a refusal), `rate_limited` (a reply held back by the 20 s gap, or a second open command inside 10 s; silent) and `locked` (challenge path locked out; the first contact of a lockout gets the one notice, the rest is silent).
 
 ## Settings (`"mesh_link"`, version 2; reboot to apply)
 
@@ -325,7 +325,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
   - the 516 B TX frame;
   - the 24 × 130 B RX queue store;
   - the 4 × 520 B held-DM store;
-  - the auth state (16-entry seen ring; per allowed sender 584 B of challenge state (4 pending codes, 4 open-word times, the code history, the gap and lockout counters), 4 senders: the auth state is 2.5 KB by `sizeof` on the x86-64 host build, an estimate for the target, not measured on the device), the decoded frame, the 8-entry recent ring (~0.4 KB);
+  - the auth state (16-entry seen ring; per allowed sender 472 B of challenge state (4 pending codes, the last open run, the code history, the gap and lockout counters), 4 senders: the auth state is 2.0 KB by `sizeof` on the x86-64 host build, an estimate for the target, not measured on the device), the decoded frame, the 8-entry recent ring (~0.4 KB);
   - the config (~0.3 KB, twice: applied + validate scratch).
 - **Internal:** the TCB, the queue control block, two mutexes.
 - **Stack peaks:** `parse_text` (~0.5 KB) and the status JSON.
@@ -370,11 +370,11 @@ Host suite (`host_test/`, 89 tests, built with AddressSanitizer + UBSan):
     - 4 pending codes per sender, one per word: a replayed request for another word re-sends and never replaces, the least recently used goes when full, an expired one first, a flood of other-word requests leaves the owner's code alone;
     - the 20 s reply gap: 100 replayed requests and bad answers inside 20 s give exactly one reply; it is shared by code replies, `bad_code`, the lock notice and the gate's refusals; an accepted answer clears it, a wrong one does not;
     - the lockout: the replay-guess loop (request, wrong answer, repeated) locks after 3, everything is silent while locked (even the right code) except the one notice with its exact sentence and minutes rounded up (10, 2, 1, 20), a new notice per lockout, also with `reply_refusals` off; the other sender is not affected;
-    - escalation 10 min, 20 min ... capped at 24 h (9 lockouts); the level is kept across accepted answers and epoch commands while an attacker keeps guessing, and decays by one per 24 h without a bad answer (also several at once);
-    - only exactly 6 digits count toward the lockout (8 wrong-length answers: no lockout), and the changed-args rule (a token on other args is a new request with those args);
+    - escalation 10 min, 20 min ... capped at 24 h (14 lockouts, five of them at the cap: the level stays 8 and each stays 86400 s); the level is kept across accepted answers and epoch commands while an attacker keeps guessing, and decays by one per 24 h without a bad answer (also several at once);
+    - only exactly 6 digits count toward the lockout (8 wrong-length answers: no lockout), and the changed-args rule (a token on other args, or after a code pending without args, is a new request with those args; exactly 6 digits stays an answer);
     - the epoch form works while locked out; an accepted epoch command ends the lockout (keeping the level), a refused (stale) one does not; open commands run while locked out;
     - refusal replies (`format`, `unknown_cmd`, `no_clock`, `future`) under a flood and mixed with challenge replies: one per 20 s per sender, the other sender independent; a replied refusal's packet repeats as `replay`;
-    - an open word once per 10 s (a different word, another sender independent; a replayed capture 100 times runs once; the limited packet is remembered; trailing digits stay args);
+    - one open command per sender per 10 s, whatever the word (another sender independent; a replayed capture 100 times runs once; the limited packet is remembered; trailing digits stay args; independent of the 20 s gap both ways);
     - the token table (1 to 8 digits with and without a pending code, exactly 6, 7, 8, 9 to 12, 13 digits; per word; an expired code is no code pending);
     - independent senders; a stranger, `not_pki` and `wrong_key` never get a challenge, a bad-answer count or a gap slot; an unknown word never gets a code;
     - the seen ring applies first (a replayed request or answer is `replay`);
