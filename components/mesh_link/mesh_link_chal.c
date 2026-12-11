@@ -179,6 +179,7 @@ ml_chal_res_t ml_chal_request(ml_chal_t *c, const char *cmd, const char *args,
             c->hist_n++;
         }
         s->used = true;
+        s->seq = ++c->issued;
         s->issued_us = now_us;
         snprintf(s->cmd, sizeof(s->cmd), "%s", cmd);
         snprintf(s->args, sizeof(s->args), "%s", args);
@@ -253,22 +254,21 @@ ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
 ml_chal_res_t ml_chal_answer_bare(ml_chal_t *c, uint32_t value, char *cmd,
                                   char *args, int64_t now_us)
 {
-    ml_chal_slot_t *hit = NULL;
-    int n = 0;
+    ml_chal_slot_t *newest = NULL;
 
     for (int i = 0; i < ML_CHAL_SLOTS; i++)
     {
-        if (live(&c->slot[i], now_us) && c->slot[i].code == value)
+        if (live(&c->slot[i], now_us) &&
+            (newest == NULL || c->slot[i].seq > newest->seq))
         {
-            hit = &c->slot[i];
-            n++;
+            newest = &c->slot[i];
         }
     }
-    if (n == 1)
+    if (newest != NULL && newest->code == value)
     {
-        snprintf(cmd, ML_CHAL_CMD_MAX, "%s", hit->cmd);
-        snprintf(args, ML_CHAL_ARGS_MAX, "%s", hit->args);
-        hit->used = false;
+        snprintf(cmd, ML_CHAL_CMD_MAX, "%s", newest->cmd);
+        snprintf(args, ML_CHAL_ARGS_MAX, "%s", newest->args);
+        newest->used = false;
         c->replied = false;                  /* paste, answer, next word */
         ml_chal_reset(c);
         return ML_CH_OK;
