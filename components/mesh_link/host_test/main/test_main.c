@@ -7,6 +7,7 @@
 void run_pb_tests(void);
 void run_auth_tests(void);
 void run_chal_tests(void);
+void run_chal_tests_2(void);
 void run_report_tests(void);
 void run_report_tests_2(void);
 void run_pki_tests(void);
@@ -28,6 +29,7 @@ void app_main(void)
     run_pb_tests();
     run_auth_tests();
     run_chal_tests();
+    run_chal_tests_2();
     run_report_tests();
     run_report_tests_2();
     run_pki_tests();

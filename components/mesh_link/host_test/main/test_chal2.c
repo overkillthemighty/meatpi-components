@@ -1,0 +1,438 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+/**
+ * @file test_chal2.c
+ * @brief Challenge codes, part 2: lockout, slots, gaps, open words
+ *        (host tests, 2026-12-10).
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "mesh_link_pb.h"
+#include "test_chal.h"
+#include "unity.h"
+
+static void test_lockout_after_three_bad_answers(void)
+{
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    /* the replay-guess loop: request, wrong answer, repeated */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 42 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(482193, s_cmd.code);          /* the same code */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", 63 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100003", 84 * SEC));
+    /* locked 10 min from the third; its own reply held the gap: silent */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 90 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock 482193", 100 * SEC));
+    /* the one notice, when the gap allows; then silence again */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock 482193", 110 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(10, s_cmd.code);                /* 574 s: 10 min */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 140 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock 482193", 84 * SEC + 599 * SEC));
+    TEST_ASSERT_FALSE(ml_reply_text(ML_V_LOCKED, true, &s_cmd, s_text, 8));
+    /* the other sender is not locked */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, send_dm(HA, KEY_X, "lock", 100 * SEC));
+    /* then it works again; the old code expired */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 84 * SEC + 600 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(482194, s_cmd.code);
+}
+
+static void test_lock_notice_text_and_rounding(void)
+{
+    char buf[96];
+
+    chal_setup();
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }                                        /* locked until 63 + 600 s */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 70 * SEC));    /* in the gap */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock", 83 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(10, s_cmd.code);       /* 580 s -> 10 min */
+    /* the notice is sent even with reply_refusals off */
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_LOCK_NOTICE, false, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("codes locked for 10 min: send the command with the "
+                             "Unix time, or wait", buf);
+
+    chal_setup();                                 /* 61 s left: 2 min; 60 s: 1 min */
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock", 602 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(2, s_cmd.code);
+    chal_setup();
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock 123456", 603 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(1, s_cmd.code);
+
+    /* each lockout gets its own notice */
+    chal_setup();
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock", 100 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 700 * SEC));
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", (700 + i * 21) * SEC));
+    }                                        /* 20 min from 763 s */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("lock", 800 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(20, s_cmd.code);        /* 1163 s -> 20 min */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 900 * SEC));
+}
+
+static void test_lockout_escalates_and_caps(void)
+{
+    int64_t t = 0;
+    int64_t want_s = ML_CHAL_LOCK_S;
+
+    chal_setup();
+    for (int level = 0; level <= ML_CHAL_LEVEL_MAX; level++)
+    {
+        int64_t t3;
+
+        t += 21 * SEC;
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", t));
+        t += 21 * SEC;
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", t));
+        t += 21 * SEC;
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100003", t));
+        t3 = t;
+        TEST_ASSERT_TRUE(is_locked(user("lock", t3 + 25 * SEC)));     /* the notice */
+        TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", t3 + want_s * SEC - 1));
+        t = t3 + want_s * SEC;
+        TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", t));
+        want_s *= 2;
+        if (want_s > ML_CHAL_LOCK_MAX_S)
+        {
+            want_s = ML_CHAL_LOCK_MAX_S;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT64(24 * 3600, want_s);
+}
+
+static void test_owner_code_survives_a_guess_run_below_the_limit(void)
+{
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 63 * SEC));
+    /* the success reset the counter: two more bad ones do not lock */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", 84 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", 105 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 126 * SEC));
+}
+
+static void test_epoch_path_and_lockout(void)
+{
+    char t[40];
+
+    chal_setup();
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 70 * SEC));
+    /* locked out, the epoch form still works */
+    snprintf(t, sizeof(t), "lock %lld", NOW);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user(t, 71 * SEC));
+    TEST_ASSERT_EQUAL_INT64(NOW, s_cmd.t);
+    /* and its acceptance ended the lockout (not the escalation level) */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 84 * SEC));
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", (84 + i * 21) * SEC));
+    }
+    /* the escalation level stays: the second lockout is 20 min, not 10 */
+    TEST_ASSERT_TRUE(is_locked(user("lock", (147 + 25) * SEC)));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", (147 + 1199) * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", (147 + 1200) * SEC));
+    /* a refused epoch command (stale) does not reset anything */
+    chal_setup();
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    snprintf(t, sizeof(t), "lock %lld", NOW - 181);
+    TEST_ASSERT_EQUAL_INT(ML_V_STALE, user(t, 70 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", 71 * SEC));
+}
+
+static void test_slots_per_word(void)
+{
+    chal_setup();                                 /* four words, four live codes */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(482194, s_cmd.code);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 63 * SEC));
+    /* a replayed request for another word re-sends, never replaces */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 84 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(482194, s_cmd.code);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 85 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("echo 482195", 86 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("start 482196", 87 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("unlock 482194", 88 * SEC));
+
+    chal_setup();                                 /* full: the LRU slot goes */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 63 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 84 * SEC)); /* touches it */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("stop", 105 * SEC));
+    TEST_ASSERT_EQUAL_UINT32(482197, s_cmd.code);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("stop 482197", 106 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("unlock 482194", 107 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 108 * SEC));
+
+    chal_setup();                                 /* an expired slot goes first */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 63 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 84 * SEC)); /* newest use */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("stop", 125 * SEC)); /* lock expired */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("unlock 482194", 130 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("echo 482195", 131 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("start 482196", 132 * SEC));
+
+    chal_setup();                                 /* the owner's code survives a flood */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    for (int i = 1; i <= 30; i++)
+    {
+        user(i % 3 == 0 ? "unlock" : i % 3 == 1 ? "echo" : "start", i * 3 * SEC);
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 95 * SEC));
+}
+
+static void test_args_change_and_uncounted_answers(void)
+{
+    chal_setup();                                 /* owner changed their mind */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo bye 12", 21 * SEC));
+    TEST_ASSERT_EQUAL_STRING("bye 12", s_cmd.args);
+    TEST_ASSERT_EQUAL_UINT32(482194, s_cmd.code);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("echo bye 12 482194", 22 * SEC));
+    TEST_ASSERT_EQUAL_STRING("bye 12", s_cmd.args);
+
+    chal_setup();                                 /* same args, wrong length: an answer */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 0));
+    for (int i = 1; i <= 4; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("echo hello 12", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("echo hello 1234567", 105 * SEC));
+    /* never counted: no lockout, the live code still works */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("echo hello 482193", 106 * SEC));
+
+    chal_setup();                                 /* exactly 6 digits counts */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 0));
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("echo hello 123456", i * 21 * SEC));
+    }
+    TEST_ASSERT_TRUE(is_locked(user("echo hello 482193", 70 * SEC)));
+}
+
+static void test_level_kept_across_accepts_and_decays(void)
+{
+    chal_setup();                                 /* attacker keeps guessing */
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }                                        /* level 0: 10 min, until 663 s */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 663 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 670 * SEC));
+    /* the owner's success does not reset the level: next lockout is 20 min */
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", (670 + i * 21) * SEC));
+    }                                        /* locked until 733 + 1200 */
+    TEST_ASSERT_TRUE(is_locked(user("lock", (733 + 25) * SEC)));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", (733 + 1199) * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", (733 + 1200) * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482194", (733 + 1201) * SEC));
+    /* and a third: 40 min */
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE,
+                              user("lock 100001", (2000 + i * 21) * SEC));
+    }
+    TEST_ASSERT_TRUE(is_locked(user("lock", (2063 + 25) * SEC)));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", (2063 + 2399) * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", (2063 + 2400) * SEC));
+
+    /* one level per 24 h without a bad answer */
+    chal_setup();
+    for (int round = 0; round < 2; round++)  /* two lockouts: level 2 */
+    {
+        int64_t t = round * 2000 * SEC;
+
+        for (int i = 1; i <= 3; i++)
+        {
+            TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", t + i * 21 * SEC));
+        }
+    }
+    int64_t day = 100000 * SEC;              /* 27.7 h after the last bad one */
+
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", day));       /* level 1 */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", day + 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100003", day + 42 * SEC));
+    /* locked 10 min << 1 = 20 min */
+    TEST_ASSERT_TRUE(is_locked(user("lock", day + 67 * SEC)));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", day + 42 * SEC + 1199 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", day + 42 * SEC + 1200 * SEC));
+    /* no bad answer for 3 days: level back to 0 (10 min) */
+    day += 3 * 86400 * SEC;
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", day));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100002", day + 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100003", day + 42 * SEC));
+    TEST_ASSERT_TRUE(is_locked(user("lock", day + 67 * SEC)));
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("lock", day + 42 * SEC + 599 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", day + 42 * SEC + 600 * SEC));
+}
+
+static void test_refusal_replies_share_the_gap(void)
+{
+    char t[40];
+
+    chal_setup();                                 /* a flood of malformed packets */
+    int replies = 0;
+
+    for (int i = 0; i < 50; i++)
+    {
+        ml_verdict_t v = user("lo-ck 1", i * SEC / 3);
+
+        if (v == ML_V_FORMAT)
+        {
+            replies++;
+        }
+        else
+        {
+            TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, v);
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, replies);
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, user("lo-ck 1", 40 * SEC));
+
+    chal_setup();                                 /* the gap is shared by all replies */
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("horn", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("lock", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("horn", 10 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 20 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("lock 111111", 30 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("horn", 39 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 111111", 40 * SEC));
+    /* the other sender has a gap of its own */
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, send_dm(HA, KEY_X, "horn", 41 * SEC));
+
+    /* no clock and a time too far ahead are refusals under the gap too */
+    chal_setup();
+    snprintf(t, sizeof(t), "lock %lld", NOW);
+    make_dm(USER, KEY_J, t);
+    TEST_ASSERT_EQUAL_INT(ML_V_NO_CLOCK, run_pkt(false, 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(false, 30 * SEC));  /* same packet */
+    snprintf(t, sizeof(t), "lock %lld", NOW + 1);
+    make_dm(USER, KEY_J, t);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, run_pkt(false, 10 * SEC));
+    snprintf(t, sizeof(t), "lock %lld", NOW + 181);
+    TEST_ASSERT_EQUAL_INT(ML_V_FUTURE, send_dm(USER, KEY_J, t, 40 * SEC));
+    snprintf(t, sizeof(t), "lock %lld", NOW + 182);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, send_dm(USER, KEY_J, t, 41 * SEC));
+
+    /* a replied refusal is remembered: its immediate repeat is a replay */
+    chal_setup();
+    make_dm(USER, KEY_J, "horn");
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, run_pkt(true, 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 1 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 60 * SEC));
+    make_dm(USER, KEY_J, "lo-ck 1");
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, run_pkt(true, 80 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 81 * SEC));
+}
+
+static void test_open_word_runs_once_per_ten_seconds(void)
+{
+    int runs = 0;
+
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("STATUS", 9 * SEC));
+    TEST_ASSERT_EQUAL_STRING("rate_limited", ml_verdict_word(ML_V_CHAL_LIMIT));
+    /* a different open word is independent */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("ping", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("s", 5 * SEC));
+    /* the limited repeat did not move the window */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 10 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 19 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 20 * SEC));
+    /* another sender is independent */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, send_dm(HA, KEY_X, "status", 20 * SEC));
+
+    chal_setup();                                 /* a replayed capture, 100 times */
+    for (int i = 0; i < 100; i++)
+    {
+        if (user("status", i * SEC / 10) == ML_V_ACCEPT)
+        {
+            runs++;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, runs);
+
+    /* the limited packet is remembered too */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 1 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 60 * SEC));
+
+    /* an open word keeps its trailing digits as args and is limited alike */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open 482193", 0));
+    TEST_ASSERT_EQUAL_STRING("482193", s_cmd.args);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("open 7", 3 * SEC));
+}
+
+void run_chal_tests_2(void)
+{
+    RUN_TEST(test_lockout_after_three_bad_answers);
+    RUN_TEST(test_lock_notice_text_and_rounding);
+    RUN_TEST(test_lockout_escalates_and_caps);
+    RUN_TEST(test_owner_code_survives_a_guess_run_below_the_limit);
+    RUN_TEST(test_epoch_path_and_lockout);
+    RUN_TEST(test_slots_per_word);
+    RUN_TEST(test_args_change_and_uncounted_answers);
+    RUN_TEST(test_level_kept_across_accepts_and_decays);
+    RUN_TEST(test_refusal_replies_share_the_gap);
+    RUN_TEST(test_open_word_runs_once_per_ten_seconds);
+}

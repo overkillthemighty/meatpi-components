@@ -109,6 +109,7 @@ typedef enum
     ML_V_CHAL_LIMIT,         /* asked again within 20 s: silent           */
     ML_V_BAD_CODE,           /* wrong, expired, used or mismatched code   */
     ML_V_LOCKED,             /* 3 bad answers: challenge path locked      */
+    ML_V_LOCK_NOTICE,        /* the one reply per lockout                 */
 } ml_verdict_t;
 
 typedef struct
@@ -117,7 +118,7 @@ typedef struct
     char    args[ML_ARGS_MAX];   /* the words between cmd and the epoch   */
     int64_t t;                   /* 0 when none                           */
     int     sender;              /* index in cfg->allow, -1 = stranger    */
-    uint32_t code;               /* ML_V_CHALLENGE: the code to send back */
+    uint32_t code;               /* CHALLENGE: the code; LOCK_NOTICE: minutes */
 } ml_cmd_t;
 
 void ml_auth_state_init(ml_auth_state_t *st);

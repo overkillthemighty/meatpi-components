@@ -62,9 +62,14 @@ static const ml_packet_t *dm(uint32_t from, uint32_t id, const uint8_t *key,
     return &s_pkt;
 }
 
+static int64_t s_now_us;
+
+/* every call is 25 s after the last: the per-sender reply gap (20 s) and
+ * the open-word gap (10 s) never hide what these tests look at */
 static ml_verdict_t check(const ml_packet_t *p)
 {
-    return ml_auth_check(&s_cfg, &s_st, p, ME, NOW, true, 0, NULL, &s_cmd);
+    s_now_us += 25 * 1000000LL;
+    return ml_auth_check(&s_cfg, &s_st, p, ME, NOW, true, s_now_us, NULL, &s_cmd);
 }
 
 static void test_accept_timed_and_args(void)
@@ -293,7 +298,7 @@ static void test_parse_node_key_and_words(void)
     ml_node_str(USER, b, sizeof(b));
     TEST_ASSERT_EQUAL_STRING("!1a2b3c9c", b);
 
-    for (int v = ML_V_ACCEPT; v <= ML_V_LOCKED; v++)
+    for (int v = ML_V_ACCEPT; v <= ML_V_LOCK_NOTICE; v++)
     {
         TEST_ASSERT_NOT_EQUAL(0, strcmp("?", ml_verdict_word((ml_verdict_t)v)));
     }

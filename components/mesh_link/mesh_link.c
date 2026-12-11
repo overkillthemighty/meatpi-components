@@ -292,9 +292,10 @@ static void on_dm(const ml_packet_t *p)
         s_stats.challenges_locked += (v == ML_V_LOCKED);
         return;
     }
-    if (v == ML_V_CHALLENGE)             /* a code goes back; no mesh.cmd */
+    if (v == ML_V_CHALLENGE || v == ML_V_LOCK_NOTICE)    /* no mesh.cmd */
     {
-        s_stats.challenges++;
+        s_stats.challenges += (v == ML_V_CHALLENGE);
+        s_stats.challenges_locked += (v == ML_V_LOCK_NOTICE);
     }
     else
     {
@@ -303,7 +304,7 @@ static void on_dm(const ml_packet_t *p)
                  ml_verdict_word(v));
         ml_events_refused(from, sender, cmd.cmd, ml_verdict_word(v));
     }
-    char reply[64];
+    char reply[96];
     if (ml_reply_text(v, cfg->reply_refusals, &cmd, reply, sizeof(reply)))
     {
         (void)send_text_to(p->from, reply, false, NULL);

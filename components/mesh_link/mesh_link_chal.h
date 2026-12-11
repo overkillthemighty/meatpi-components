@@ -33,14 +33,21 @@
  * bounds what a replay buys:
  *  - 6 digits, never one of the sender's last 16 codes: a guess is 1 in 10^6;
  *  - 3 consecutive bad answers lock the challenge path for the sender
- *    (10 min, doubling per lockout, cap 24 h); RAM only, a reboot clears it;
- *  - a bad answer does not spend the pending code (a replayed old answer
+ *    (10 min, doubling per lockout, cap 24 h); RAM only, a reboot clears it.
+ *    A replay can therefore lock a sender out of codes (never run anything);
+ *    one reply per lockout says so, an accepted answer or epoch command ends
+ *    it, and the escalation level decays by one per 24 h without a bad answer;
+ *  - a bad answer does not spend a pending code (a replayed old answer
  *    cannot burn the owner's live code), it counts toward the lockout;
+ *  - up to 4 pending codes per sender, one per word (LRU), so a replayed
+ *    request for another word does not kill the live code of this word;
  *  - a request while the same code is pending re-sends that code;
- *  - every reply (code, re-sent code, bad_code) is at most one per 20 s per
- *    sender; an accepted answer clears that gap (lock, code, answer, unlock);
+ *  - every reply to a sender (code, re-sent code, bad_code, lock notice and
+ *    the refusal replies of the gate) is at most one per 20 s; an accepted
+ *    answer clears that gap (lock, code, answer, unlock);
+ *  - the same open word runs at most once per 10 s per sender;
  *  - the epoch path is not affected by the lockout, and an accepted epoch
- *    command resets it.
+ *    command ends a running lockout.
  * The clock is a monotonic microsecond counter, never the wall clock.
  */
 #pragma once
@@ -53,33 +60,57 @@
 #define ML_CHAL_DIGITS     6
 #define ML_CHAL_MOD        1000000u
 #define ML_CHAL_HIST       16
+#define ML_CHAL_SLOTS      4                      /* pending codes per sender */
 #define ML_CHAL_TTL_S      120
 #define ML_CHAL_GAP_S      20
 #define ML_CHAL_BAD_MAX    3
 #define ML_CHAL_LOCK_S     (10 * 60)
 #define ML_CHAL_LOCK_MAX_S (24 * 3600)
+#define ML_CHAL_DECAY_S    (24 * 3600)
+#define ML_CHAL_LEVEL_MAX  8
+#define ML_OPEN_RUNS       4                      /* open words remembered   */
+#define ML_OPEN_GAP_S      10
 #define ML_CHAL_TTL_US     ((int64_t)ML_CHAL_TTL_S * 1000000)
 #define ML_CHAL_GAP_US     ((int64_t)ML_CHAL_GAP_S * 1000000)
+#define ML_OPEN_GAP_US     ((int64_t)ML_OPEN_GAP_S * 1000000)
 
 /** Random numbers, injected (esp_random on target, a script in tests). */
 typedef uint32_t (*ml_rng_fn)(void);
 
 typedef struct
 {
-    bool     active;                 /* a code is pending                  */
+    bool     used;
+    int64_t  issued_us;
+    uint32_t code;                   /* 0..999999                          */
+    uint32_t lru;
+    char     cmd[ML_CHAL_CMD_MAX];
+    char     args[ML_CHAL_ARGS_MAX];
+} ml_chal_slot_t;
+
+typedef struct
+{
+    bool     used;
+    int64_t  at_us;
+    char     word[ML_CHAL_CMD_MAX];
+} ml_orun_t;
+
+typedef struct
+{
+    ml_chal_slot_t slot[ML_CHAL_SLOTS];
+    ml_orun_t      run[ML_OPEN_RUNS];  /* last accepted run per open word  */
+    uint32_t       tick;
     bool     replied;                /* reply_us is meaningful             */
     bool     locked;                 /* lock_until_us is meaningful        */
-    int64_t  issued_us;              /* when the pending code was issued   */
-    int64_t  reply_us;               /* the last reply on the challenge path */
+    bool     notified;               /* this lockout was told to the sender */
+    bool     has_bad;                /* last_bad_us is meaningful          */
+    int64_t  reply_us;               /* the last reply to this sender      */
     int64_t  lock_until_us;
-    uint32_t code;                   /* 0..999999                          */
+    int64_t  last_bad_us;            /* the last counted bad answer        */
     uint8_t  bad;                    /* consecutive bad answers            */
-    uint8_t  level;                  /* lockouts since the last success    */
+    uint8_t  level;                  /* escalation: 10 min << level        */
     uint8_t  hist_n;
     uint8_t  hist_next;
     uint32_t hist[ML_CHAL_HIST];     /* the last codes issued              */
-    char     cmd[ML_CHAL_CMD_MAX];
-    char     args[ML_CHAL_ARGS_MAX];
 } ml_chal_t;
 
 typedef enum
@@ -89,11 +120,22 @@ typedef enum
     ML_CH_SILENT,        /* inside the 20 s reply gap: say nothing        */
 } ml_chal_res_t;
 
+/** Take the per-sender reply gap: true (and the gap restarts) when the last
+ *  reply to this sender is 20 s old or more. Every reply goes through it. */
+bool ml_chal_take_gap(ml_chal_t *c, int64_t now_us);
+
 /** Locked out right now? (Also ends an elapsed lockout.) */
 bool ml_chal_locked(ml_chal_t *c, int64_t now_us);
 
-/** A code for `cmd` is pending (unexpired, unused). */
-bool ml_chal_pending(const ml_chal_t *c, const char *cmd, int64_t now_us);
+/** Whole minutes left of the lockout, rounded up (0 when not locked). */
+uint32_t ml_chal_lock_minutes(const ml_chal_t *c, int64_t now_us);
+
+/** The one lockout notice: true once per lockout, when the gap allows. */
+bool ml_chal_lock_notice(ml_chal_t *c, int64_t now_us);
+
+/** The args of the pending (unexpired, unused) code for `cmd`; NULL = none. */
+const char *ml_chal_pending_args(const ml_chal_t *c, const char *cmd,
+                                 int64_t now_us);
 
 /** OK: the code to send is in *code: a new one, or the pending one again
  *  (same word and args). SILENT: a reply went out less than 20 s ago. */
@@ -101,11 +143,16 @@ ml_chal_res_t ml_chal_request(ml_chal_t *c, const char *cmd, const char *args,
                               int64_t now_us, ml_rng_fn rng, uint32_t *code);
 
 /** `value` is the typed number, `ndigits` its length. OK: it is the pending
- *  code for this word and args: consumed, bad counter and gap cleared.
- *  Otherwise the bad counter grows (3 = lockout) and the pending code stays;
- *  BAD, or SILENT inside the reply gap. */
+ *  code of this word with the same args: consumed, gap and bad counter
+ *  cleared. Otherwise the pending code stays and BAD (or SILENT inside the
+ *  gap). Only an answer of exactly 6 digits counts toward the lockout. */
 ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
                              uint32_t value, int ndigits, int64_t now_us);
 
-/** An epoch-path command was accepted: forget bad answers and lockouts. */
+/** An epoch-path command was accepted: forget bad answers and end a running
+ *  lockout. The escalation level stays (it decays with time). */
 void ml_chal_reset(ml_chal_t *c);
+
+/** An open word may run: true and the run is recorded, unless the same word
+ *  ran less than 10 s ago (a different word is independent). */
+bool ml_chal_open_run_ok(ml_chal_t *c, const char *word, int64_t now_us);
