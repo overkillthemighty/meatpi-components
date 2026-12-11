@@ -45,7 +45,7 @@
  *  - every reply to a sender (code, re-sent code, bad_code, lock notice and
  *    the refusal replies of the gate) is at most one per 20 s; an accepted
  *    answer clears that gap (lock, code, answer, unlock);
- *  - the same open word runs at most once per 10 s per sender;
+ *  - one open command per sender per 10 s, whatever the word;
  *  - the epoch path is not affected by the lockout, and an accepted epoch
  *    command ends a running lockout.
  * The clock is a monotonic microsecond counter, never the wall clock.
@@ -68,7 +68,6 @@
 #define ML_CHAL_LOCK_MAX_S (24 * 3600)
 #define ML_CHAL_DECAY_S    (24 * 3600)
 #define ML_CHAL_LEVEL_MAX  8
-#define ML_OPEN_RUNS       4                      /* open words remembered   */
 #define ML_OPEN_GAP_S      10
 #define ML_CHAL_TTL_US     ((int64_t)ML_CHAL_TTL_S * 1000000)
 #define ML_CHAL_GAP_US     ((int64_t)ML_CHAL_GAP_S * 1000000)
@@ -89,23 +88,18 @@ typedef struct
 
 typedef struct
 {
-    bool     used;
-    int64_t  at_us;
-    char     word[ML_CHAL_CMD_MAX];
-} ml_orun_t;
-
-typedef struct
-{
     ml_chal_slot_t slot[ML_CHAL_SLOTS];
-    ml_orun_t      run[ML_OPEN_RUNS];  /* last accepted run per open word  */
     uint32_t       tick;
     bool     replied;                /* reply_us is meaningful             */
     bool     locked;                 /* lock_until_us is meaningful        */
     bool     notified;               /* this lockout was told to the sender */
     bool     has_bad;                /* last_bad_us is meaningful          */
+    bool     open_ran;               /* open_us is meaningful              */
+    int64_t  open_us;                /* the last accepted open command     */
     int64_t  reply_us;               /* the last reply to this sender      */
     int64_t  lock_until_us;
-    int64_t  last_bad_us;            /* the last counted bad answer        */
+    int64_t  last_bad_us;            /* decay reference: the end of the last
+                                      * lockout, else the last bad answer */
     uint8_t  bad;                    /* consecutive bad answers            */
     uint8_t  level;                  /* escalation: 10 min << level        */
     uint8_t  hist_n;
@@ -153,6 +147,7 @@ ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
  *  lockout. The escalation level stays (it decays with time). */
 void ml_chal_reset(ml_chal_t *c);
 
-/** An open word may run: true and the run is recorded, unless the same word
- *  ran less than 10 s ago (a different word is independent). */
-bool ml_chal_open_run_ok(ml_chal_t *c, const char *word, int64_t now_us);
+/** An open command may run: true and the run is recorded, unless one ran
+ *  for this sender less than 10 s ago (any word). Independent of the reply
+ *  gap. */
+bool ml_chal_open_run_ok(ml_chal_t *c, int64_t now_us);

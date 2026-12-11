@@ -114,7 +114,7 @@ static void test_lockout_escalates_and_caps(void)
     int64_t want_s = ML_CHAL_LOCK_S;
 
     chal_setup();
-    for (int level = 0; level <= ML_CHAL_LEVEL_MAX; level++)
+    for (int level = 0; level < 14; level++)    /* 5 of them at the cap */
     {
         int64_t t3;
 
@@ -380,7 +380,7 @@ static void test_refusal_replies_share_the_gap(void)
     TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 81 * SEC));
 }
 
-static void test_open_word_runs_once_per_ten_seconds(void)
+static void test_one_open_command_per_ten_seconds(void)
 {
     int runs = 0;
 
@@ -389,18 +389,18 @@ static void test_open_word_runs_once_per_ten_seconds(void)
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 5 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("STATUS", 9 * SEC));
     TEST_ASSERT_EQUAL_STRING("rate_limited", ml_verdict_word(ML_V_CHAL_LIMIT));
-    /* a different open word is independent */
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("ping", 5 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open", 5 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("s", 5 * SEC));
-    /* the limited repeat did not move the window */
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 10 * SEC));
+    /* whatever the word: one per sender */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("ping", 5 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("open", 9 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("s", 9 * SEC));
+    /* the limited repeats did not move the window */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("ping", 10 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 19 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 20 * SEC));
     /* another sender is independent */
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, send_dm(HA, KEY_X, "status", 20 * SEC));
 
-    chal_setup();                                 /* a replayed capture, 100 times */
+    chal_setup();                            /* a replayed capture, 100 times */
     for (int i = 0; i < 100; i++)
     {
         if (user("status", i * SEC / 10) == ML_V_ACCEPT)
@@ -416,11 +416,21 @@ static void test_open_word_runs_once_per_ten_seconds(void)
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("status", 1 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 60 * SEC));
 
-    /* an open word keeps its trailing digits as args and is limited alike */
+    /* trailing digits stay args */
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("open 482193", 0));
     TEST_ASSERT_EQUAL_STRING("482193", s_cmd.args);
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("open 7", 3 * SEC));
+
+    /* independent of the 20 s reply gap, both ways: the worst case is one
+     * open command per 10 s plus one challenge-path reply per 20 s */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 1 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("lock", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 11 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 20 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 21 * SEC));
 }
 
 void run_chal_tests_2(void)
@@ -434,5 +444,5 @@ void run_chal_tests_2(void)
     RUN_TEST(test_args_change_and_uncounted_answers);
     RUN_TEST(test_level_kept_across_accepts_and_decays);
     RUN_TEST(test_refusal_replies_share_the_gap);
-    RUN_TEST(test_open_word_runs_once_per_ten_seconds);
+    RUN_TEST(test_one_open_command_per_ten_seconds);
 }

@@ -100,7 +100,8 @@ static void test_open_commands_need_no_time(void)
     /* open works without a clock; the same packet twice is a replay */
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT,
                           ml_auth_check(&s_cfg, &s_st, dm(USER, 12, KEY_J, "s"), ME,
-                                        0, false, 0, NULL, &s_cmd));
+                                        0, false, s_now_us + 30000000LL, NULL,
+                                        &s_cmd));
     TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, check(dm(USER, 12, KEY_J, "s")));
 }
 
