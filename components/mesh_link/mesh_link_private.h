@@ -103,7 +103,8 @@ typedef struct
     uint32_t strangers;
     uint32_t unproven;
     uint32_t challenges;         /* codes issued (2026-12-10)               */
-    uint32_t challenges_limited; /* asked again within 20 s: no code, silent */
+    uint32_t challenges_limited; /* inside the 20 s reply gap: silent       */
+    uint32_t challenges_locked;  /* challenge path locked out: silent        */
     uint32_t sent;
     uint32_t send_errors;
     uint32_t handshakes;

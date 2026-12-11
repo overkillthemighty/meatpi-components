@@ -64,6 +64,7 @@ static void add_stats(cJSON *o, const ml_snapshot_t *sn)
     cJSON_AddNumberToObject(st, "unproven", sn->stats.unproven);
     cJSON_AddNumberToObject(st, "challenges", sn->stats.challenges);
     cJSON_AddNumberToObject(st, "challenges_limited", sn->stats.challenges_limited);
+    cJSON_AddNumberToObject(st, "challenges_locked", sn->stats.challenges_locked);
     cJSON_AddNumberToObject(st, "sent", sn->stats.sent);
     cJSON_AddNumberToObject(st, "send_errors", sn->stats.send_errors);
     cJSON_AddNumberToObject(st, "handshakes", sn->stats.handshakes);

@@ -63,12 +63,34 @@ A text DM to our node becomes a command only if:
 
 **Challenge codes (2026-12-10, research fork):** a person on a phone cannot type an epoch, so a timed word may instead be answered with a code. Only an allowed sender whose DM passed step 2 gets here (strangers, `not_pki` and `wrong_key` keep their silent handling).
 
-- `lock` (a timed word, no time, no code): no `mesh.cmd`; the reply is `LOCK code 4821 (2 min)` (the word as the gate upper-cases it; counted in `stats.challenges`). The code is 4 digits from `esp_random()`, valid 120 s, single use, bound to (sender, word, args exactly as parsed).
-- `lock 4821` (or `echo hello 4821`): when the sender's pending, unexpired code matches and the word and args are the same, the command runs like an open one (`t` is 0). Otherwise the verdict is `bad_code` (reply `LOCK refused: bad_code`, when `reply_refusals` is on). A wrong code also consumes the pending challenge, so a code gets one try. A used code is `bad_code` too.
-- One pending challenge per `allow` sender; a new request replaces it. A sender asking again within 20 s of its last issued code gets no new code and no reply (silent, `stats.challenges_limited`), so a replayed captured request cannot make the car transmit more than once per 20 s per sender. The first code stays valid. A request after 20 s issues a new code and voids the old one. **An accepted answer clears the window**, so `lock`, its code, then `unlock` seconds later gets its code at once; a wrong, expired or used code does not clear it (the window still runs from the last code issued).
-- A last token of 9 or more digits is still the epoch (the path above, unchanged; Home Assistant automations keep using it). Exactly 4 digits as the last token of a timed word is a code.
+**Threat model:** an attacker can record every PKI DM of the owner and replay it at will. The packet id is in the clear, and the 16-entry seen ring is shared by all senders and evicts, so a replay under the same id is caught only for a while. Every rule below bounds what a replay buys:
+
+| Rule | What it bounds |
+|---|---|
+| 6-digit code (`esp_random() % 1000000`, printed `%06u`), never one of the sender's last 16 codes | a blind guess is 1 in 10^6, and an old code is never valid again |
+| 3 consecutive bad answers lock the challenge path for that sender: 10 min, doubling per lockout (10, 20, 40 min ... capped at 24 h) | guessing. While locked, requests and answers get no reply, issue no code and run nothing (`locked`, `stats.challenges_locked`) |
+| a bad answer (wrong, expired, used) does not spend the pending code | a replayed old answer cannot burn the owner's live code; it only counts toward the lockout |
+| a request while the same code is pending re-sends that code | a replayed request cannot replace the owner's code with a new one |
+| every reply on this path (code, re-sent code, `bad_code`) is at most one per 20 s per sender; inside the gap it is silent (`stats.challenges_limited`) | a replayed capture cannot make the car transmit more than once per 20 s per sender |
+| the lockout covers the challenge path only | the epoch form (`WORD [args] <unix time>`, for automations) still works while locked out |
+
+- `lock` (a timed word, no time): no `mesh.cmd`; the reply is `LOCK code 482193 (2 min)` (the word as the gate upper-cases it; `stats.challenges`). The code is valid 120 s, single use, bound to (sender, word, args exactly as parsed). One pending code per `allow` sender. A request for a different word or args replaces it only after the 20 s gap.
+- `lock 482193` (or `echo hello 482193`): when the sender's pending, unexpired code matches, with the same word and args, the command runs like an open one (`t` is 0) and the code is consumed. Otherwise `bad_code` (reply `LOCK refused: bad_code`, when `reply_refusals` is on).
+- **An accepted answer clears the 20 s gap**, so `lock`, its code, then `unlock` seconds later gets its code at once. A bad answer does not. The failed-answer counter, the lockout and its escalation are reset by an accepted answer and by any accepted epoch-path command from that sender (an accepted epoch command also ends a running lockout).
+- **Locked state is RAM only:** a reboot clears it, together with the pending codes.
 - The (sender, packet id) seen ring applies first to every DM, requests and answers included.
-- Expiry uses a monotonic microsecond clock (`esp_timer_get_time()`), not the wall clock: neither a request nor an answer needs a valid clock. The code is lost on reboot.
+- Expiry and the gap use a monotonic microsecond clock (`esp_timer_get_time()`), not the wall clock: neither a request nor an answer needs a valid clock.
+
+**The last token of a timed word's args:**
+
+| Last token | Code pending for this sender and word | Nothing pending |
+|---|---|---|
+| 1 to 8 digits, exactly 6 | an answer | an answer attempt: `bad_code` (counted toward the lockout) |
+| 1 to 8 digits, not 6 (`10`, `1500`, `1234567`) | an answer (a wrong length is a `bad_code`) | an arg: a request, e.g. `START 1500` |
+| 9 to 12 digits | the epoch (the path above, unchanged) | the epoch |
+| 13 or more digits, or not all digits | an arg | an arg |
+
+An open command never reads a code: its trailing digits stay args.
 
 A command that would have to be cut (over 200 bytes, over 24 words, or over 47 characters of args) is refused as `format`, never run cut.
 
@@ -78,7 +100,7 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 
 **The clock:** `boot_epoch` moves to "now" on every clock step of more than 5 s. An RTC that was behind at boot cannot leave a replay window open.
 
-**Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`, `bad_code`; `challenge` (a code was issued, not a refusal) and `rate_limited` (silent) show in the `recent` list.
+**Reason words:** `not_pki`, `wrong_key`, `format`, `unknown_cmd`, `no_clock`, `stale`, `future`, `before_boot`, `replay`, `bad_code`; in the `recent` list also `challenge` (a code was issued, not a refusal), `rate_limited` (inside the 20 s reply gap, silent) and `locked` (challenge path locked out, silent).
 
 ## Settings (`"mesh_link"`, version 2; reboot to apply)
 
@@ -261,7 +283,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 - **`GET /api/mesh`:**
   - `enabled`, `state` (`off|wait_port|handshake|ready`), `node`, `clock_valid`, `boot_epoch`, `allowed`;
-  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, challenges, challenges_limited, sent, send_errors, handshakes, heartbeats, sessions_lost, reports, report_errors, last_report_bytes, reports_delivered, reports_failed, report_retries, reports_skipped, pki_refused};
+  - `stats` {frames, decode_errors, synced, desyncs, discarded_bytes, rxq_full, held_voided, held_full, packets, dms, accepted, refused, strangers, unproven, challenges, challenges_limited, challenges_locked, sent, send_errors, handshakes, heartbeats, sessions_lost, reports, report_errors, last_report_bytes, reports_delivered, reports_failed, report_retries, reports_skipped, pki_refused};
   - `node_fw` and `node_warnings` (see "The node's own configuration");
   - `recent` (the last 8 DMs to our node, newest first: `age_s`, `from`, `id`, `pki`, `key`, `cmd`, `verdict`).
 - **`POST /api/mesh/send {to, text, ack?}`:** `{ok, id}`. 409 with no node session; 400 for a bad `to` or no text.
@@ -298,7 +320,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
   - the 516 B TX frame;
   - the 24 × 130 B RX queue store;
   - the 4 × 520 B held-DM store;
-  - the auth state (16-entry seen ring; 4 challenge slots, 88 B each: 352 B by the struct layout, not measured), the decoded frame, the 8-entry recent ring (~0.4 KB);
+  - the auth state (16-entry seen ring; 4 challenge slots, 168 B each: 672 B by the struct layout, an estimate, not measured), the decoded frame, the 8-entry recent ring (~0.4 KB);
   - the config (~0.3 KB, twice: applied + validate scratch).
 - **Internal:** the TCB, the queue control block, two mutexes.
 - **Stack peaks:** `parse_text` (~0.5 KB) and the status JSON.
@@ -308,7 +330,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 75 tests, built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 83 tests, built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
@@ -334,17 +356,19 @@ Host suite (`host_test/`, 75 tests, built with AddressSanitizer + UBSan):
   - commands that would be cut (args over 47 characters, 25 words, over 200 bytes);
   - the seen ring wrapping;
   - **challenge codes (2026-12-10):**
-    - a code issued for a timed word without a time (word upper-cased, leading zeros kept, 4 digits from any 32 bits), with no wall clock, and its exact reply `LOCK code 4821 (2 min)`;
-    - a correct code accepted once, the second use `bad_code`; a wrong code `bad_code` and the right one afterwards too; a code with nothing pending;
-    - 120 s still valid, 121 s expired;
-    - bound to the word (a lock code for unlock) and to the args (changed, dropped, added; spacing normalised);
-    - the 20 s limit (19 s silent and the first code stands, 20 s a new code that replaces the old, and after a wrong answer, still limited), the reasons `challenge`, `rate_limited`, `bad_code`;
-    - an accepted answer clears the window (`lock`, code, answer, `unlock` within 20 s gets a new code); a wrong answer does not;
-    - one pending challenge per sender, independent senders;
-    - the epoch path unchanged, a 4-digit token beside an epoch stays an arg; open commands unaffected, their digits stay args; 3 and 5 digits are args; an unknown word never gets a code;
-    - a stranger, `not_pki` and `wrong_key` never get a challenge, an answer or a rate-limit slot;
+    - a 6-digit code per timed word without a time (word upper-cased, leading zeros kept, any 32-bit draw reduced mod 10^6), no wall clock needed, and its exact reply `LOCK code 482193 (2 min)`;
+    - a correct code accepted once, the second use `bad_code`; 120 s still valid, 121 s expired;
+    - a bad answer does not spend the pending code (the owner's code still works after a replayed wrong answer);
+    - bound to the word and to the args (changed, dropped, added; spacing normalised);
+    - never a repeat of the last 16 codes (a clashing draw is re-drawn; a stuck RNG steps up: 40 codes, none equal to the 16 before it);
+    - a request while a code is pending re-sends the same code; a different word or args replaces it only after the 20 s gap;
+    - the 20 s reply gap: 100 replayed requests and bad answers inside 20 s give exactly one reply; an accepted answer clears it (`lock`, code, answer, `unlock` gets a new code at once), a wrong one does not;
+    - the lockout: the replay-guess loop (request, wrong answer, repeated) locks after 3, everything is silent while locked (even the right code), the other sender is not affected, escalation 10 min, 20 min ... capped at 24 h over 12 lockouts, an accepted answer resets the counter;
+    - the epoch form works while locked out; an accepted epoch command ends the lockout and the escalation, a refused (stale) one does not; open commands run while locked out;
+    - the token table (1 to 8 digits with and without a pending code, exactly 6, 7, 8, 9 to 12, 13 digits; per word; an expired code is no code pending);
+    - independent senders; a stranger, `not_pki` and `wrong_key` never get a challenge, a bad-answer count or a gap slot; an unknown word never gets a code;
     - the seen ring applies first (a replayed request or answer is `replay`);
-    - the reply rules (`LOCK refused: bad_code`, none for stale, replay, before_boot or a limited request, a challenge answered with `reply_refusals` off), and the UTF-8 cut of a reply;
+    - the reply rules (`LOCK refused: bad_code`, none for stale, replay, before_boot, locked or a gap-limited request, a challenge answered with `reply_refusals` off) and the UTF-8 cut of a reply;
 - **node / key parsing;**
 - **PKI-only sends (2026-12-10):**
   - the ToRadio packet with `public_key` (16) and `pki_encrypted` (17), byte-exact against the official Python protobufs; without them the existing vectors are unchanged;
