@@ -57,6 +57,7 @@ const char *ml_verdict_word(ml_verdict_t v)
         case ML_V_CHAL_LIMIT:  return "rate_limited";
         case ML_V_BAD_CODE:    return "bad_code";
         case ML_V_LOCKED:      return "locked";
+        case ML_V_LOCK_NOTICE: return "locked";
         default:               return "?";
     }
 }
@@ -68,6 +69,12 @@ bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
     {
         snprintf(buf, cap, "%s code %06u (%d min)", c->cmd, (unsigned)c->code,
                  ML_CHAL_TTL_S / 60);
+        return true;
+    }
+    if (v == ML_V_LOCK_NOTICE)
+    {
+        snprintf(buf, cap, "codes locked for %u min: send the command with the "
+                 "Unix time, or wait", (unsigned)c->code);
         return true;
     }
     /* stale / replay / before_boot are what a rebroadcast of a captured
@@ -325,36 +332,20 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
     return true;
 }
 
-/* The last token of the args, when it is 1..8 digits, is a possible code
- * (an epoch has 9+ digits and was taken before). Table (2026-12-10):
- *   code pending for this sender and word, any 1..8 digits -> an answer;
- *   nothing pending, exactly 6 digits                      -> an answer
- *                                                             (bad_code);
- *   anything else                                          -> args. */
-static bool split_code(ml_cmd_t *c, bool pending, uint32_t *value, int *nd)
+/* The last token of the args, when it is 1..8 digits, may be a code (an
+ * epoch has 9+ digits and was taken before). `at` is where it starts. */
+static bool code_token(const ml_cmd_t *c, size_t *at, size_t *len)
 {
     size_t n = strlen(c->args);
-    size_t at = n;
+    size_t k = n;
 
-    while (at > 0 && c->args[at - 1] != ' ')
+    while (k > 0 && c->args[k - 1] != ' ')
     {
-        at--;
+        k--;
     }
-    size_t len = n - at;
-
-    if (len > 8 || !all_digits(c->args + at, len) ||
-        (!pending && len != ML_CHAL_DIGITS))
-    {
-        return false;
-    }
-    *value = 0;
-    for (size_t i = 0; i < len; i++)
-    {
-        *value = *value * 10 + (uint32_t)(c->args[at + i] - '0');
-    }
-    *nd = (int)len;
-    c->args[at > 0 ? at - 1 : 0] = '\0';
-    return true;
+    *at = k;
+    *len = n - k;
+    return *len <= 8 && all_digits(c->args + k, *len);
 }
 
 static void seen_add(ml_auth_state_t *st, const ml_packet_t *pkt)
@@ -364,32 +355,58 @@ static void seen_add(ml_auth_state_t *st, const ml_packet_t *pkt)
     st->seen_next = (uint8_t)((st->seen_next + 1) % ML_SEEN_MAX);
 }
 
+/* Is the last token an answer (2026-12-10)? Exactly 6 digits: always (a
+ * wrong one counts toward the lockout). Another 1..8 digits: an answer only
+ * when a code is pending for this word and the args before the token are the
+ * pending code's args (a typo, not counted); with other args the owner
+ * changed their mind: a new request, the token stays an arg. */
+static bool is_answer(const ml_chal_t *ch, const ml_cmd_t *c, int64_t now_us,
+                      size_t at, size_t len)
+{
+    const char *pa = ml_chal_pending_args(ch, c->cmd, now_us);
+    size_t head = (at > 0) ? at - 1 : 0;
+
+    if (len == ML_CHAL_DIGITS)
+    {
+        return true;
+    }
+    return pa != NULL && strlen(pa) == head && memcmp(pa, c->args, head) == 0;
+}
+
 /* a timed word without an epoch (2026-12-10): ask for a code, or answer
  * one. No wall clock needed: the expiry runs on the monotonic now_us. A
- * locked sender, and anything inside the 20 s reply gap, gets silence. */
+ * locked sender gets one notice per lockout; anything inside the 20 s
+ * reply gap gets silence. */
 static ml_verdict_t challenge_path(ml_auth_state_t *st, const ml_packet_t *pkt,
                                    int64_t now_us, ml_rng_fn rng, ml_cmd_t *out)
 {
     ml_chal_t *ch = &st->chal[out->sender];
-    uint32_t value = 0;
-    int nd = 0;
+    size_t at = 0;
+    size_t len = 0;
     ml_chal_res_t r;
-    ml_verdict_t v;
+    ml_verdict_t v = ML_V_CHALLENGE;
 
     seen_add(st, pkt);
     if (ml_chal_locked(ch, now_us))
     {
-        return ML_V_LOCKED;
+        out->code = ml_chal_lock_minutes(ch, now_us);
+        return ml_chal_lock_notice(ch, now_us) ? ML_V_LOCK_NOTICE : ML_V_LOCKED;
     }
-    if (split_code(out, ml_chal_pending(ch, out->cmd, now_us), &value, &nd))
+    if (code_token(out, &at, &len) && is_answer(ch, out, now_us, at, len))
     {
-        r = ml_chal_answer(ch, out->cmd, out->args, value, nd, now_us);
+        uint32_t value = 0;
+
+        for (size_t i = 0; i < len; i++)
+        {
+            value = value * 10 + (uint32_t)(out->args[at + i] - '0');
+        }
+        out->args[at > 0 ? at - 1 : 0] = '\0';
+        r = ml_chal_answer(ch, out->cmd, out->args, value, (int)len, now_us);
         v = (r == ML_CH_OK) ? ML_V_ACCEPT : ML_V_BAD_CODE;
     }
     else
     {
         r = ml_chal_request(ch, out->cmd, out->args, now_us, rng, &out->code);
-        v = ML_V_CHALLENGE;
     }
     return (r == ML_CH_SILENT) ? ML_V_CHAL_LIMIT : v;
 }
@@ -406,10 +423,10 @@ static bool seen_has(const ml_auth_state_t *st, uint32_t from, uint32_t id)
     return false;
 }
 
-ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
-                           const ml_packet_t *pkt, uint32_t my_node,
-                           int64_t now, bool clock_valid, int64_t now_us,
-                           ml_rng_fn rng, ml_cmd_t *out)
+static ml_verdict_t auth_inner(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
+                               const ml_packet_t *pkt, uint32_t my_node,
+                               int64_t now, bool clock_valid, int64_t now_us,
+                               ml_rng_fn rng, ml_cmd_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->sender = -1;
@@ -445,6 +462,12 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
         return ML_V_KEY;
     }
 
+    /* the seen ring first (2026-12-10): a repeat of a packet we answered
+     * or ran is a replay, whatever it says */
+    if (seen_has(st, pkt->from, pkt->id))
+    {
+        return ML_V_REPLAY;
+    }
     if (!parse_text(pkt->payload, pkt->payload_len, out))
     {
         return ML_V_FORMAT;
@@ -456,9 +479,11 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
     {
         return ML_V_UNKNOWN_CMD;
     }
-    if (seen_has(st, pkt->from, pkt->id))
+    /* the same open word runs at most once per 10 s per sender */
+    if (open && !ml_chal_open_run_ok(&st->chal[out->sender], out->cmd, now_us))
     {
-        return ML_V_REPLAY;
+        seen_add(st, pkt);
+        return ML_V_CHAL_LIMIT;
     }
 
     if (!open)
@@ -498,4 +523,27 @@ ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
 
     seen_add(st, pkt);
     return ML_V_ACCEPT;
+}
+
+/* Every reply to an allowed sender shares one 20 s gap (2026-12-10): a
+ * refusal that would be answered is silent beyond it, and its packet is
+ * remembered so that an immediate repeat is a replay. */
+ml_verdict_t ml_auth_check(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
+                           const ml_packet_t *pkt, uint32_t my_node,
+                           int64_t now, bool clock_valid, int64_t now_us,
+                           ml_rng_fn rng, ml_cmd_t *out)
+{
+    ml_verdict_t v = auth_inner(cfg, st, pkt, my_node, now, clock_valid, now_us,
+                                rng, out);
+
+    if (v == ML_V_FORMAT || v == ML_V_UNKNOWN_CMD || v == ML_V_NO_CLOCK ||
+        v == ML_V_FUTURE)
+    {
+        seen_add(st, pkt);
+        if (!ml_chal_take_gap(&st->chal[out->sender], now_us))
+        {
+            v = ML_V_CHAL_LIMIT;
+        }
+    }
+    return v;
 }
