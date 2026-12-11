@@ -433,6 +433,147 @@ static void test_one_open_command_per_ten_seconds(void)
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("status", 21 * SEC));
 }
 
+static void test_reply_is_the_answer_to_send_back(void)
+{
+    char buf[96];
+
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, true, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("LOCK 482193", buf);
+    /* pasting the exact reply back runs it */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user(buf, 5 * SEC));
+    TEST_ASSERT_EQUAL_STRING("LOCK", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_STRING("", s_cmd.args);
+
+    chal_setup();                            /* with args, and a re-sent code */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello  there", 0));
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, true, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("ECHO hello there 482193", buf);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello there", 25 * SEC));
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, true, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("ECHO hello there 482193", buf);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user(buf, 26 * SEC));
+    TEST_ASSERT_EQUAL_STRING("hello there", s_cmd.args);
+
+    chal_setup();                            /* leading zeros, lower case paste */
+    s_next_rand = 7;
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 0));
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, true, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("UNLOCK 000007", buf);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("unlock 000007", 1 * SEC));
+}
+
+static void test_bare_code_matches_the_right_slot(void)
+{
+    chal_setup();                            /* four live slots, four words */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 63 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482195", 64 * SEC));
+    TEST_ASSERT_EQUAL_STRING("ECHO", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_STRING("hello", s_cmd.args);
+    TEST_ASSERT_EQUAL_INT64(0, s_cmd.t);
+    TEST_ASSERT_EQUAL_INT(0, s_cmd.sender);
+    /* spaces around it are trimmed; the other slots live on; the used one is gone */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("  482193  ", 65 * SEC));
+    TEST_ASSERT_EQUAL_STRING("LOCK", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482195", 66 * SEC));
+    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("start 482196", 67 * SEC));
+    /* an accepted bare code clears the reply gap, like a full answer */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482193", 3 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 5 * SEC));
+    /* the seen ring applies first */
+    TEST_ASSERT_EQUAL_INT(ML_V_REPLAY, run_pkt(true, 60 * SEC));
+}
+
+static void test_bare_wrong_code_is_counted_and_replied_once(void)
+{
+    char buf[64];
+
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("111111", 21 * SEC));
+    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
+    TEST_ASSERT_TRUE(ml_reply_text(ML_V_BAD_CODE, true, &s_cmd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("CODE refused: bad_code", buf);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("222222", 30 * SEC));  /* counted */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("333333", 41 * SEC));    /* third */
+    /* the live code was not spent, but the path is locked now */
+    TEST_ASSERT_FALSE(user("482193", 70 * SEC) == ML_V_ACCEPT);
+    TEST_ASSERT_TRUE(is_locked(user("lock 482193", 90 * SEC)));
+
+    chal_setup();                            /* nothing pending at all */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482193", 1 * SEC));
+    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
+}
+
+static void test_bare_code_expired_locked_and_other_senders(void)
+{
+    chal_setup();                            /* expiry */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482193", 121 * SEC));
+
+    chal_setup();                            /* locked: silent, nothing runs */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    for (int i = 1; i <= 3; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 100001", i * 21 * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("482193", 70 * SEC));    /* in the gap */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCK_NOTICE, user("482193", 83 * SEC));  /* once */
+    TEST_ASSERT_EQUAL_INT(ML_V_LOCKED, user("482193", 120 * SEC));
+
+    chal_setup();                            /* codes are per sender */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, send_dm(HA, KEY_X, "482193", 1 * SEC));
+    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
+    s_next_rand = 999999;
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, send_dm(HA, KEY_X, "stop", 30 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("999999", 31 * SEC));      /* not HA's */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, send_dm(HA, KEY_X, "999999", 32 * SEC));
+    TEST_ASSERT_EQUAL_STRING("STOP", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_INT(1, s_cmd.sender);
+
+    /* strangers and unproven senders never reach it */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_STRANGER, send_dm(0x11223344u, KEY_J, "482193", 1 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_NOT_PKI, send_dm(USER, NULL, "482193", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_KEY, send_dm(USER, KEY_X, "482193", 3 * SEC));
+}
+
+static void test_bare_number_other_lengths_and_ambiguity(void)
+{
+    chal_setup();                            /* 5 and 7 digits: not an answer */
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("48219", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("4821930", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("12345678", 42 * SEC));
+    for (int i = 0; i < 5; i++)              /* and never counted */
+    {
+        TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("48219", (63 + i * 21) * SEC));
+    }
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 200 * SEC));
+
+    chal_setup();                            /* with any word allowed: a word */
+    s_cfg.commands[0] = '\0';
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("48219", 0));
+    TEST_ASSERT_EQUAL_STRING("48219", s_cmd.cmd);
+    /* 6 digits plus args is a word with args, not a bare code */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("482193 lock", 0));
+
+    chal_setup();                            /* two live slots, one code: refused */
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    s_st.chal[0].slot[1].code = s_st.chal[0].slot[0].code;
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482193", 42 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 43 * SEC));
+}
+
 void run_chal_tests_2(void)
 {
     RUN_TEST(test_lockout_after_three_bad_answers);
@@ -445,4 +586,9 @@ void run_chal_tests_2(void)
     RUN_TEST(test_level_kept_across_accepts_and_decays);
     RUN_TEST(test_refusal_replies_share_the_gap);
     RUN_TEST(test_one_open_command_per_ten_seconds);
+    RUN_TEST(test_reply_is_the_answer_to_send_back);
+    RUN_TEST(test_bare_code_matches_the_right_slot);
+    RUN_TEST(test_bare_wrong_code_is_counted_and_replied_once);
+    RUN_TEST(test_bare_code_expired_locked_and_other_senders);
+    RUN_TEST(test_bare_number_other_lengths_and_ambiguity);
 }

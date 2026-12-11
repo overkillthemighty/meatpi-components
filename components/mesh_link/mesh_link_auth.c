@@ -67,8 +67,9 @@ bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
 {
     if (v == ML_V_CHALLENGE)
     {
-        snprintf(buf, cap, "%s code %06u (%d min)", c->cmd, (unsigned)c->code,
-                 ML_CHAL_TTL_S / 60);
+        /* exactly the answer to send back: WORD [args] CODE (2026-12-10) */
+        snprintf(buf, cap, "%s%s%s %06u", c->cmd, c->args[0] ? " " : "", c->args,
+                 (unsigned)c->code);
         return true;
     }
     if (v == ML_V_LOCK_NOTICE)
@@ -376,6 +377,47 @@ static bool is_answer(const ml_chal_t *ch, const ml_cmd_t *c, int64_t now_us,
            memcmp(pa, c->args, head) == 0;
 }
 
+/* the one lockout notice (or silence) for a locked sender */
+static ml_verdict_t locked_verdict(ml_chal_t *ch, int64_t now_us, ml_cmd_t *out)
+{
+    out->code = ml_chal_lock_minutes(ch, now_us);
+    return ml_chal_lock_notice(ch, now_us) ? ML_V_LOCK_NOTICE : ML_V_LOCKED;
+}
+
+/* a DM that is only 6 digits (2026-12-10): the code alone, matched against
+ * the sender's live slots. The reply word of a refusal is "CODE". */
+static bool is_bare_code(const ml_cmd_t *c)
+{
+    return c->args[0] == '\0' && c->t == 0 && strlen(c->cmd) == ML_CHAL_DIGITS &&
+           all_digits(c->cmd, ML_CHAL_DIGITS);
+}
+
+static ml_verdict_t bare_path(ml_auth_state_t *st, const ml_packet_t *pkt,
+                              int64_t now_us, ml_cmd_t *out)
+{
+    ml_chal_t *ch = &st->chal[out->sender];
+    uint32_t value = 0;
+    ml_chal_res_t r;
+
+    for (int i = 0; i < ML_CHAL_DIGITS; i++)
+    {
+        value = value * 10 + (uint32_t)(out->cmd[i] - '0');
+    }
+    seen_add(st, pkt);
+    if (ml_chal_locked(ch, now_us))
+    {
+        snprintf(out->cmd, sizeof(out->cmd), "CODE");
+        return locked_verdict(ch, now_us, out);
+    }
+    r = ml_chal_answer_bare(ch, value, out->cmd, out->args, now_us);
+    if (r == ML_CH_OK)
+    {
+        return ML_V_ACCEPT;
+    }
+    snprintf(out->cmd, sizeof(out->cmd), "CODE");
+    return (r == ML_CH_SILENT) ? ML_V_CHAL_LIMIT : ML_V_BAD_CODE;
+}
+
 /* a timed word without an epoch (2026-12-10): ask for a code, or answer
  * one. No wall clock needed: the expiry runs on the monotonic now_us. A
  * locked sender gets one notice per lockout; anything inside the 20 s
@@ -392,8 +434,7 @@ static ml_verdict_t challenge_path(ml_auth_state_t *st, const ml_packet_t *pkt,
     seen_add(st, pkt);
     if (ml_chal_locked(ch, now_us))
     {
-        out->code = ml_chal_lock_minutes(ch, now_us);
-        return ml_chal_lock_notice(ch, now_us) ? ML_V_LOCK_NOTICE : ML_V_LOCKED;
+        return locked_verdict(ch, now_us, out);
     }
     if (code_token(out, &at, &len) && is_answer(ch, out, now_us, at, len))
     {
@@ -474,6 +515,11 @@ static ml_verdict_t auth_inner(const ml_auth_cfg_t *cfg, ml_auth_state_t *st,
     if (!parse_text(pkt->payload, pkt->payload_len, out))
     {
         return ML_V_FORMAT;
+    }
+
+    if (is_bare_code(out))
+    {
+        return bare_path(st, pkt, now_us, out);
     }
 
     bool open = in_list(cfg->open_cmds, out->cmd);
