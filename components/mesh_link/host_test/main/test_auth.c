@@ -293,7 +293,7 @@ static void test_parse_node_key_and_words(void)
     ml_node_str(USER, b, sizeof(b));
     TEST_ASSERT_EQUAL_STRING("!1a2b3c9c", b);
 
-    for (int v = ML_V_ACCEPT; v <= ML_V_BAD_CODE; v++)
+    for (int v = ML_V_ACCEPT; v <= ML_V_LOCKED; v++)
     {
         TEST_ASSERT_NOT_EQUAL(0, strcmp("?", ml_verdict_word((ml_verdict_t)v)));
     }

@@ -29,39 +29,131 @@
 #include <stdio.h>
 #include <string.h>
 
-bool ml_chal_request(ml_chal_t *c, const char *cmd, const char *args,
-                     int64_t now_us, ml_rng_fn rng, uint16_t *code)
+static bool in_hist(const ml_chal_t *c, uint32_t code)
 {
-    if (c->issued && now_us - c->issued_us < ML_CHAL_GAP_US)
+    for (int i = 0; i < c->hist_n; i++)
     {
-        return false;
+        if (c->hist[i] == code)
+        {
+            return true;
+        }
     }
-
-    uint32_t r = (rng != NULL) ? rng() : 0;
-
-    memset(c, 0, sizeof(*c));
-    c->active = true;
-    c->issued = true;
-    c->issued_us = now_us;
-    c->code = (uint16_t)(r % 10000u);
-    snprintf(c->cmd, sizeof(c->cmd), "%s", cmd);
-    snprintf(c->args, sizeof(c->args), "%s", args);
-    *code = c->code;
-    return true;
+    return false;
 }
 
-bool ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
-                    uint16_t code, int64_t now_us)
+/* a code not among the last 16: re-draw a few times, then step up from
+ * the last draw (always ends: 16 entries against 10^6 codes) */
+static uint32_t draw(const ml_chal_t *c, ml_rng_fn rng)
 {
-    bool ok = c->active && now_us - c->issued_us <= ML_CHAL_TTL_US &&
-              c->code == code && strcmp(c->cmd, cmd) == 0 &&
-              strcmp(c->args, args) == 0;
+    uint32_t r = 0;
 
-    c->active = false;                       /* right or wrong: used up */
-    if (ok)
+    for (int i = 0; i < 8; i++)
     {
-        c->issued = false;   /* a person finished one command: the next
-                              * request gets its code at once (2026-12-10) */
+        r = ((rng != NULL) ? rng() : 0) % ML_CHAL_MOD;
+        if (!in_hist(c, r))
+        {
+            return r;
+        }
     }
-    return ok;
+    while (in_hist(c, r))
+    {
+        r = (r + 1) % ML_CHAL_MOD;
+    }
+    return r;
+}
+
+bool ml_chal_locked(ml_chal_t *c, int64_t now_us)
+{
+    if (c->locked && now_us >= c->lock_until_us)
+    {
+        c->locked = false;
+    }
+    return c->locked;
+}
+
+bool ml_chal_pending(const ml_chal_t *c, const char *cmd, int64_t now_us)
+{
+    return c->active && now_us - c->issued_us <= ML_CHAL_TTL_US &&
+           strcmp(c->cmd, cmd) == 0;
+}
+
+static bool gap_open(const ml_chal_t *c, int64_t now_us)
+{
+    return !c->replied || now_us - c->reply_us >= ML_CHAL_GAP_US;
+}
+
+ml_chal_res_t ml_chal_request(ml_chal_t *c, const char *cmd, const char *args,
+                              int64_t now_us, ml_rng_fn rng, uint32_t *code)
+{
+    if (!gap_open(c, now_us))
+    {
+        return ML_CH_SILENT;
+    }
+    if (!ml_chal_pending(c, cmd, now_us) || strcmp(c->args, args) != 0)
+    {
+        c->code = draw(c, rng);
+        c->hist[c->hist_next] = c->code;
+        c->hist_next = (uint8_t)((c->hist_next + 1) % ML_CHAL_HIST);
+        if (c->hist_n < ML_CHAL_HIST)
+        {
+            c->hist_n++;
+        }
+        c->active = true;
+        c->issued_us = now_us;
+        snprintf(c->cmd, sizeof(c->cmd), "%s", cmd);
+        snprintf(c->args, sizeof(c->args), "%s", args);
+    }
+    c->replied = true;
+    c->reply_us = now_us;
+    *code = c->code;
+    return ML_CH_OK;
+}
+
+static void lock_out(ml_chal_t *c, int64_t now_us)
+{
+    int64_t s = (int64_t)ML_CHAL_LOCK_S << c->level;
+
+    if (s > ML_CHAL_LOCK_MAX_S)
+    {
+        s = ML_CHAL_LOCK_MAX_S;
+    }
+    c->locked = true;
+    c->lock_until_us = now_us + s * 1000000;
+    if (c->level < 8)
+    {
+        c->level++;
+    }
+    c->bad = 0;
+}
+
+ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
+                             uint32_t value, int ndigits, int64_t now_us)
+{
+    if (ml_chal_pending(c, cmd, now_us) && ndigits == ML_CHAL_DIGITS &&
+        c->code == value && strcmp(c->args, args) == 0)
+    {
+        c->active = false;
+        c->replied = false;                  /* lock, code, answer, unlock */
+        ml_chal_reset(c);
+        return ML_CH_OK;
+    }
+
+    if (++c->bad >= ML_CHAL_BAD_MAX)
+    {
+        lock_out(c, now_us);
+    }
+    if (!gap_open(c, now_us))
+    {
+        return ML_CH_SILENT;
+    }
+    c->replied = true;
+    c->reply_us = now_us;
+    return ML_CH_BAD;
+}
+
+void ml_chal_reset(ml_chal_t *c)
+{
+    c->bad = 0;
+    c->level = 0;
+    c->locked = false;
 }

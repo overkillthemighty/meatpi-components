@@ -39,7 +39,7 @@
  *      command (one timed command per second per sender), and (sender,
  *      packet id) was not seen yet. Or, 2026-12-10, a challenge code
  *      (mesh_link_chal.h): a timed word without a time is answered with a
- *      4-digit code, and the word with that code appended runs. A command that would have to be cut
+ *      6-digit code, and the word with that code appended runs. A command that would have to be cut
  *      (over 200 bytes, 24 words, or 47 characters of args) is FORMAT.
  * The packet id is inside the encryption nonce, so a replay is always the
  * same id: the seen-list catches it inside the window, the time outside it.
@@ -108,6 +108,7 @@ typedef enum
     ML_V_CHALLENGE,          /* timed word, no time: code issued (2026-12-10) */
     ML_V_CHAL_LIMIT,         /* asked again within 20 s: silent           */
     ML_V_BAD_CODE,           /* wrong, expired, used or mismatched code   */
+    ML_V_LOCKED,             /* 3 bad answers: challenge path locked      */
 } ml_verdict_t;
 
 typedef struct
@@ -116,7 +117,7 @@ typedef struct
     char    args[ML_ARGS_MAX];   /* the words between cmd and the epoch   */
     int64_t t;                   /* 0 when none                           */
     int     sender;              /* index in cfg->allow, -1 = stranger    */
-    uint16_t code;               /* ML_V_CHALLENGE: the code to send back */
+    uint32_t code;               /* ML_V_CHALLENGE: the code to send back */
 } ml_cmd_t;
 
 void ml_auth_state_init(ml_auth_state_t *st);
