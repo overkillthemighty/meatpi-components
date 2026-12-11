@@ -10,6 +10,7 @@ idf_component_register(
          "test_pb.c"
          "test_auth.c"
          "test_chal.c"
+         "test_chal2.c"
          "test_report.c"
          "test_pki.c"
          "test_nodecfg.c"
