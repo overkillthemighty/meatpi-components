@@ -79,8 +79,9 @@ A text DM to our node becomes a command only if:
 | at most one accepted open command per sender per 10 s, whatever the word; a second inside 10 s is silent (`rate_limited`, counted), independent of the 20 s reply gap | a replayed `STATUS` (or any open word) runs at most once per 10 s per sender. **Worst case per sender: one open-command run per 10 s, plus one challenge-path reply per 20 s** |
 | the lockout covers the challenge path only | the epoch form (`WORD [args] <unix time>`, for automations) still works while locked out |
 
-- `lock` (a timed word, no time): no `mesh.cmd`; the reply is `LOCK code 482193 (2 min)` (the word as the gate upper-cases it; `stats.challenges`). The code is valid 120 s, single use, bound to (sender, word, args exactly as parsed).
+- `lock` (a timed word, no time): no `mesh.cmd`; the reply is exactly the answer to send back: `LOCK 482193` (the word as the gate upper-cases it, then the args if any, then the code: `ECHO hello 482193`; `stats.challenges`). The person pastes it back or sends just the code. The code is valid 120 s, single use, bound to (sender, word, args exactly as parsed). A re-sent code uses the same format.
 - `lock 482193` (or `echo hello 482193`): when the sender's pending, unexpired code for that word matches, with the same args, the command runs like an open one (`t` is 0) and the code is consumed. Otherwise `bad_code` (reply `LOCK refused: bad_code`, when `reply_refusals` is on).
+- **A bare code (2026-12-10):** a DM that is only a 6-digit number (spaces trimmed) from an allowed, proven sender is matched against that sender's live slots by code value. Exactly one live slot has it: that slot's word and args run (`mesh.cmd` with that `cmd` and `args`, `t` is 0), the slot is consumed and the reply gap cleared, like a full answer. No live slot (never issued, used, expired, another sender's) or, impossibly, two: `bad_code`, counted toward the lockout, replied once per 20 s as `CODE refused: bad_code`. While locked it is handled like any answer (silent, one notice per lockout). The seen ring applies first. A bare number of any other length is what it was before (an unknown word, or a word when `commands` is empty).
 - **An accepted answer clears the 20 s gap**, so `lock`, its code, then `unlock` seconds later gets its code at once. A bad answer does not.
 - **Locked state and pending codes are RAM only:** a reboot clears them.
 - The (sender, packet id) seen ring applies first to every DM, requests and answers included.
@@ -91,6 +92,7 @@ A text DM to our node becomes a command only if:
 | Last token | Code pending for this sender and word | Nothing pending |
 |---|---|---|
 | exactly 6 digits | an answer (a wrong one counts toward the lockout) | an answer attempt: `bad_code` (counts) |
+| the whole DM is exactly 6 digits (no word) | a bare code: matched against all this sender's live slots by value; a miss is a counted `bad_code` (`CODE refused: bad_code`) | the same: `bad_code` |
 | 1 to 5 or 7 to 8 digits | an answer (`bad_code`, not counted) when the pending code has args and the args before the token are the same; with other args, or a pending code without args (`START` then `START 10`), a new request with all of them (the owner changed their mind) | an arg: a request, e.g. `START 1500` |
 | 9 to 12 digits | the epoch (the path above, unchanged) | the epoch |
 | 13 or more digits, or not all digits | an arg | an arg |
@@ -335,7 +337,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 89 tests, built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 94 tests, built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
@@ -361,7 +363,7 @@ Host suite (`host_test/`, 89 tests, built with AddressSanitizer + UBSan):
   - commands that would be cut (args over 47 characters, 25 words, over 200 bytes);
   - the seen ring wrapping;
   - **challenge codes (2026-12-10):**
-    - a 6-digit code per timed word without a time (word upper-cased, leading zeros kept, any 32-bit draw reduced mod 10^6), no wall clock needed, and its exact reply `LOCK code 482193 (2 min)`;
+    - a 6-digit code per timed word without a time (word upper-cased, leading zeros kept, any 32-bit draw reduced mod 10^6), no wall clock needed, and its exact reply, which is the answer to send back (`LOCK 482193`, `ECHO hello there 482193`, `UNLOCK 000007`; the re-sent code alike), accepted when pasted back;
     - a correct code accepted once, the second use `bad_code`; 120 s still valid, 121 s expired;
     - a bad answer does not spend the pending code (the owner's code still works after a replayed wrong answer);
     - bound to the word and to the args (changed, dropped, added; spacing normalised);
@@ -376,6 +378,7 @@ Host suite (`host_test/`, 89 tests, built with AddressSanitizer + UBSan):
     - refusal replies (`format`, `unknown_cmd`, `no_clock`, `future`) under a flood and mixed with challenge replies: one per 20 s per sender, the other sender independent; a replied refusal's packet repeats as `replay`;
     - one open command per sender per 10 s, whatever the word (another sender independent; a replayed capture 100 times runs once; the limited packet is remembered; trailing digits stay args; independent of the 20 s gap both ways);
     - the token table (1 to 8 digits with and without a pending code, exactly 6, 7, 8, 9 to 12, 13 digits; per word; an expired code is no code pending);
+    - **bare code:** accepted for the right slot among four live words (spaces trimmed, other slots live on, a used one gone, gap cleared, seen ring first); a wrong one counted and replied once per 20 s as `CODE refused: bad_code`, three lock; expired is `bad_code`; silent while locked (one notice); never another sender's slot; strangers and unproven senders never reach it; 5-, 7- and 8-digit numbers and `482193 lock` are not answers (an unknown word, never counted; a word when `commands` is empty); two live slots with one code are refused;
     - independent senders; a stranger, `not_pki` and `wrong_key` never get a challenge, a bad-answer count or a gap slot; an unknown word never gets a code;
     - the seen ring applies first (a replayed request or answer is `replay`);
     - the reply rules (`LOCK refused: bad_code`, none for stale, replay, before_boot, locked or a gap-limited request, a challenge answered with `reply_refusals` off) and the UTF-8 cut of a reply;

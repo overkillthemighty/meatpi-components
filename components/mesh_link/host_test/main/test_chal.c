@@ -137,12 +137,12 @@ static void test_challenge_issued_and_reply_text(void)
     TEST_ASSERT_EQUAL_UINT32(482193, s_cmd.code);
     TEST_ASSERT_EQUAL_INT64(0, s_cmd.t);
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, false, &s_cmd, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("LOCK code 482193 (2 min)", buf);
+    TEST_ASSERT_EQUAL_STRING("LOCK 482193", buf);
 
     s_next_rand = 7;                         /* leading zeros are kept */
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, send_dm(HA, KEY_X, "unlock", 5 * SEC));
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, false, &s_cmd, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("UNLOCK code 000007 (2 min)", buf);
+    TEST_ASSERT_EQUAL_STRING("UNLOCK 000007", buf);
 
     s_next_rand = 4000123456u;               /* 6 digits from any 32 bits */
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 40 * SEC));
@@ -515,7 +515,7 @@ static void test_reply_text_rules(void)
     c.code = 42;
     strcpy(c.cmd, "START");
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_CHALLENGE, false, &c, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("START code 000042 (2 min)", buf);
+    TEST_ASSERT_EQUAL_STRING("START 000042", buf);
 }
 
 static void test_utf8_cut(void)
