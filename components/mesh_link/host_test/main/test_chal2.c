@@ -464,24 +464,36 @@ static void test_reply_is_the_answer_to_send_back(void)
     TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("unlock 000007", 1 * SEC));
 }
 
-static void test_bare_code_matches_the_right_slot(void)
+static void test_bare_code_matches_the_newest_slot_only(void)
 {
     chal_setup();                            /* four live slots, four words */
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello", 42 * SEC));
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 63 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482195", 64 * SEC));
-    TEST_ASSERT_EQUAL_STRING("ECHO", s_cmd.cmd);
-    TEST_ASSERT_EQUAL_STRING("hello", s_cmd.args);
+    /* an OLDER slot's code is a miss: bad_code, counted, CODE */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482195", 84 * SEC));
+    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_INT(1, s_st.chal[0].bad);
+    /* the newest (START) is accepted */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482196", 85 * SEC));
+    TEST_ASSERT_EQUAL_STRING("START", s_cmd.cmd);
     TEST_ASSERT_EQUAL_INT64(0, s_cmd.t);
     TEST_ASSERT_EQUAL_INT(0, s_cmd.sender);
-    /* spaces around it are trimmed; the other slots live on; the used one is gone */
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("  482193  ", 65 * SEC));
-    TEST_ASSERT_EQUAL_STRING("LOCK", s_cmd.cmd);
-    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482195", 66 * SEC));
-    TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("start 482196", 67 * SEC));
+    /* then the next newest is ECHO (spaces trimmed) */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("  482195  ", 86 * SEC));
+    TEST_ASSERT_EQUAL_STRING("ECHO", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_STRING("hello", s_cmd.args);
+    /* LOCK is the oldest: a bare code misses, the full answer still works */
+    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482193", 87 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 108 * SEC));
+    /* the re-sent code of a word is not newer than a later one */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 42 * SEC));      /* re-sent */
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482194", 43 * SEC));
+    TEST_ASSERT_EQUAL_STRING("UNLOCK", s_cmd.cmd);
     /* an accepted bare code clears the reply gap, like a full answer */
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
@@ -546,7 +558,7 @@ static void test_bare_code_expired_locked_and_other_senders(void)
     TEST_ASSERT_EQUAL_INT(ML_V_KEY, send_dm(USER, KEY_X, "482193", 3 * SEC));
 }
 
-static void test_bare_number_other_lengths_and_ambiguity(void)
+static void test_bare_number_other_lengths(void)
 {
     chal_setup();                            /* 5 and 7 digits: not an answer */
     TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("48219", 0));
@@ -565,13 +577,45 @@ static void test_bare_number_other_lengths_and_ambiguity(void)
     /* 6 digits plus args is a word with args, not a bare code */
     chal_setup();
     TEST_ASSERT_EQUAL_INT(ML_V_UNKNOWN_CMD, user("482193 lock", 0));
+}
 
-    chal_setup();                            /* two live slots, one code: refused */
-    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock", 0));
-    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock", 21 * SEC));
-    s_st.chal[0].slot[1].code = s_st.chal[0].slot[0].code;
-    TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("482193", 42 * SEC));
-    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("lock 482193", 43 * SEC));
+static void test_trailing_punctuation_is_stripped(void)
+{
+    char t[40];
+
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("lock.", 0));
+    TEST_ASSERT_EQUAL_STRING("LOCK", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_STRING("", s_cmd.args);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("LOCK 482193.", 1 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("unlock!", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("482194.", 3 * SEC));      /* bare */
+    TEST_ASSERT_EQUAL_STRING("UNLOCK", s_cmd.cmd);
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("start", 4 * SEC));
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user("  482195 ?!., ", 5 * SEC));
+    TEST_ASSERT_EQUAL_STRING("START", s_cmd.cmd);
+    /* the epoch form too */
+    snprintf(t, sizeof(t), "lock %lld.", NOW);
+    TEST_ASSERT_EQUAL_INT(ML_V_ACCEPT, user(t, 6 * SEC));
+    TEST_ASSERT_EQUAL_INT64(NOW, s_cmd.t);
+
+    /* only at the end: punctuation inside stays */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hi. there", 0));
+    TEST_ASSERT_EQUAL_STRING("hi. there", s_cmd.args);
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo a.b, c", 0));
+    TEST_ASSERT_EQUAL_STRING("a.b, c", s_cmd.args);
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_CHALLENGE, user("echo hello!", 0));
+    TEST_ASSERT_EQUAL_STRING("hello", s_cmd.args);
+    /* a mid-text mark does not make a bare code: 482.193 is a word */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, user("482.193", 0));
+    /* nothing but punctuation is empty */
+    chal_setup();
+    TEST_ASSERT_EQUAL_INT(ML_V_FORMAT, user("...", 0));
+    TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user(" ?! ", 5 * SEC));
 }
 
 void run_chal_tests_2(void)
@@ -587,8 +631,9 @@ void run_chal_tests_2(void)
     RUN_TEST(test_refusal_replies_share_the_gap);
     RUN_TEST(test_one_open_command_per_ten_seconds);
     RUN_TEST(test_reply_is_the_answer_to_send_back);
-    RUN_TEST(test_bare_code_matches_the_right_slot);
+    RUN_TEST(test_bare_code_matches_the_newest_slot_only);
     RUN_TEST(test_bare_wrong_code_is_counted_and_replied_once);
     RUN_TEST(test_bare_code_expired_locked_and_other_senders);
-    RUN_TEST(test_bare_number_other_lengths_and_ambiguity);
+    RUN_TEST(test_bare_number_other_lengths);
+    RUN_TEST(test_trailing_punctuation_is_stripped);
 }

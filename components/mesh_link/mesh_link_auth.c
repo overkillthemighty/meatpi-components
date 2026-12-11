@@ -260,6 +260,14 @@ static bool parse_text(const uint8_t *txt, size_t len, ml_cmd_t *out)
     {
         return false;
     }
+    /* trailing . , ! ? and spaces from a phone keyboard (2026-12-10); only
+     * at the end, never inside */
+    while (len > 0 && (isspace((unsigned char)txt[len - 1]) || txt[len - 1] == '.' ||
+                       txt[len - 1] == ',' || txt[len - 1] == '!' ||
+                       txt[len - 1] == '?'))
+    {
+        len--;
+    }
     memcpy(buf, txt, len);
     buf[len] = '\0';
 

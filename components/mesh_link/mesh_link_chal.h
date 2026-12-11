@@ -82,6 +82,7 @@ typedef struct
     int64_t  issued_us;
     uint32_t code;                   /* 0..999999                          */
     uint32_t lru;
+    uint32_t seq;                    /* issue order: the newest is the bare-code slot */
     char     cmd[ML_CHAL_CMD_MAX];
     char     args[ML_CHAL_ARGS_MAX];
 } ml_chal_slot_t;
@@ -90,6 +91,7 @@ typedef struct
 {
     ml_chal_slot_t slot[ML_CHAL_SLOTS];
     uint32_t       tick;
+    uint32_t       issued;             /* codes issued so far (slot seq) */
     bool     replied;                /* reply_us is meaningful             */
     bool     locked;                 /* lock_until_us is meaningful        */
     bool     notified;               /* this lockout was told to the sender */
@@ -143,11 +145,11 @@ ml_chal_res_t ml_chal_request(ml_chal_t *c, const char *cmd, const char *args,
 ml_chal_res_t ml_chal_answer(ml_chal_t *c, const char *cmd, const char *args,
                              uint32_t value, int ndigits, int64_t now_us);
 
-/** A bare 6-digit code (2026-12-10): `value` against the live slots of this
- *  sender. Exactly one live slot with that code: OK, its word and args are
- *  copied to cmd/args (sizes ML_CHAL_CMD_MAX / ML_CHAL_ARGS_MAX), the slot is
- *  consumed, the gap and the bad counter cleared. Otherwise (none, or two)
- *  a counted bad answer: BAD, or SILENT inside the gap. */
+/** A bare 6-digit code (2026-12-10): `value` against the sender's most
+ *  recently issued live slot ONLY (one code tested per guess). A match: OK,
+ *  its word and args are copied to cmd/args (sizes ML_CHAL_CMD_MAX /
+ *  ML_CHAL_ARGS_MAX), the slot is consumed, the gap and the bad counter
+ *  cleared. Otherwise a counted bad answer: BAD, or SILENT inside the gap. */
 ml_chal_res_t ml_chal_answer_bare(ml_chal_t *c, uint32_t value, char *cmd,
                                   char *args, int64_t now_us);
 
