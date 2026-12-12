@@ -305,6 +305,7 @@ static void poller_task(void *arg)
 
         s_parked = ap_park_step(&pin, s_parked, s_base_owed, poller_base_back,
                                 &s_bus_out);
+
         ap_hs_update(s_params_copy, s_paused_voltage); /* car's-bus filters */
 
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&

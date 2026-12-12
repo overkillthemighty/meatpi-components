@@ -163,8 +163,9 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
  *  carries the poller's own pauses (client, paused_voltage, quiet, busy);
  *  the rest of it is read here. A baseline the chip owes (@p base_owed) is
  *  put back with @p base_back before it may park. @p bus_out is set when a
- *  park ends with the chip on that bus. Nothing while the setting is off
- *  and the chip is not parked. @return true when parked after the call. */
+ *  park ends with the chip on that bus; while it is set (the chip owed
+ *  home) no park starts. Nothing while the setting is off and the chip is
+ *  not parked. @return true when parked after the call. */
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
                   void (*base_back)(bool now), bool *bus_out);
 

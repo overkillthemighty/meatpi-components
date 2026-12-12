@@ -49,6 +49,16 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
         return false;
     }
 
+    if (!was_parked && *bus_out)
+    {
+        /* a row left the chip on another bus: the poller takes it home in
+           this pass (after this step), and the park starts in the next. A
+           park started now would have that way home sent into its monitor
+           (2026-12-11, seen in review: the pause beginning right behind a
+           row on another bus, or the last group of the chip switched off) */
+        return false;
+    }
+
     in->enabled = ap_core_enabled();
     in->pause_all = ap_settings_pause_all();
     in->sleeping = (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0;
@@ -103,5 +113,12 @@ void ap_park_idle(bool parked, uint32_t ticks, ap_param_t *scratch,
         *turn = ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
     }
 
-    (void)ap_park_listen(ticks, scratch, *turn);
+    if (!ap_park_listen(ticks, scratch, *turn) && !ap_park_active())
+    {
+        /* handed over to an app (park_hand_over): the chip is home, and the
+           turn goes back now, so its waiting command reaches the prompt
+           before the poller's next pass could open a window (2026-12-11,
+           review: the turn was kept for the rest of that pass) */
+        ap_park_pass_over(false, turn);
+    }
 }
