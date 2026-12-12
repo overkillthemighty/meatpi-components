@@ -379,9 +379,9 @@ static void poller_task(void *arg)
            diagnostic tool holds the bus (its session is not ours to talk
            over), the reading goes on */
         unsigned classes =
-            (chip_ok ? AP_CLASS_BIT(AP_CLASS_CHIP) : 0u) |
-            (bus_ok ? AP_CLASS_BIT(AP_CLASS_CHIP_BUS) : 0u) |
-            /* parked: no windows, the chip listens on its bus */
+            /* parked: no row and no window, the chip listens on its bus */
+            ((chip_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_CHIP) : 0u) |
+            ((bus_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_CHIP_BUS) : 0u) |
             ((listen_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS)
                                       : 0u) |
             (passive_ok ? (AP_CLASS_BIT(AP_CLASS_PASSIVE) |

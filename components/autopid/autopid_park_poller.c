@@ -65,7 +65,8 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
     in->waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0;
 
     if (!was_parked && base_owed && (in->paused_voltage || in->quiet) &&
-        !in->client && !in->busy)
+        in->enabled && !in->client && !in->busy && !in->sleeping &&
+        !in->waiters)
     {
         base_back(true); /* an app's ATS0 etc.: the baseline first */
     }
