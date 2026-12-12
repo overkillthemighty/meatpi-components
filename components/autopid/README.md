@@ -1086,6 +1086,12 @@ of that bus feeds it, at once when its bytes changed and else once per its
   the last line, -1 = none yet: a sleeping bus prints nothing). `fed`
   counts a line once per filter it feeds, also when the filter's period
   then keeps the frame from being evaluated.
+- **Memory** (measured 2026-12-11, the object files of the WiCAN PRO
+  build): 9,256 B of PSRAM `.bss` (the chip's chunk queue, the line buffer,
+  what was seen per filter, and the 1,856 B of can.send's listen copy),
+  177 B of internal RAM (the queue's control block, counters, flags),
+  5,722 B of code and 777 B of strings (`autopid_park.c`, `_core`,
+  `_poller`). No task, no heap.
 - **Files.** `autopid_park.c` (the session on the chip, in the poller task
   alone), `autopid_park_poller.c` (the poller's park step, its idle wait
   and the turn's end of a pass), the pure half `autopid_park_core.c` (the
@@ -1535,7 +1541,7 @@ wait back as it does after the setup's. The route's own limit is far
 longer, so nothing else changes; a request with `wait_ms` simply takes
 that much longer per frame that is not answered.
 
-Memory (measured 2026-12-02, `nm -S` on the WiCAN Pro image): 197 B of
+Memory (measured 2026-12-11, `nm -S` on the WiCAN PRO image): 233 B of
 code (`ap_send_wait_parse`, `ap_send_wait_word`), no RAM.
 
 ```json
@@ -1568,7 +1574,7 @@ and `ch`: the park never listens on the car's own bus, whose filters the
 CAN interface can read all the time (`filters_via_can`). A filter's parameters are copied eight
 at a time in the job's task (the poller's copy buffer is the poller's).
 
-Memory (measured 2026-12-02, `nm -S` on the WiCAN Pro image): PSRAM
+Memory (measured 2026-12-11, `nm -S` on the WiCAN PRO image): PSRAM
 `.bss` 1,856 B for the job's copy of eight filter parameters
 (`s_job_prm`) and 16 B for what it heard (`s_heard`); 354 B of code
 (`ap_park_job_listen`). No task, no heap.
