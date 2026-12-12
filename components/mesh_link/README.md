@@ -2,7 +2,7 @@
 
 > **Using it (flash, set up the radio, configure, Home Assistant):** see
 > `MESH_LINK.md` in the wican-fw fork
-> (https://github.com/overkillthemighty/wican-fw/blob/mesh-link/MESH_LINK.md).
+> (https://github.com/overkillthemighty/wican-fw/blob/mesh-link-2/MESH_LINK.md).
 > This README is the technical reference.
 
 **Research component (2026-12-09), not MeatPi firmware and not upstream.** A
