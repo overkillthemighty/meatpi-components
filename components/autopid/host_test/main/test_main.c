@@ -76,6 +76,9 @@ void run_cut_tests(void);
    (issue #1109): which, the subscription per width, a frame's filter, when
    a frame is evaluated */
 void run_hs_tests(void);
+/* test_park.c: the chip parked on a second bus (issue #1093): when, where,
+   a line's filter, the line splitter, when a frame is evaluated, an app */
+void run_park_tests(void);
 /* test_table_gen.c: a row asked before the tables were replaced records
    nothing in the scheduler of the new tables (2026-12-11) */
 void run_table_gen_tests(void);
@@ -2192,6 +2195,7 @@ void app_main(void)
     run_test_hold_tests();
     run_cut_tests();
     run_hs_tests();
+    run_park_tests();
     run_table_gen_tests();
 
     UNITY_END();

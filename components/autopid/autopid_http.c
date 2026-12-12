@@ -54,6 +54,7 @@
 #include "autopid.h"
 #include "autopid_bus.h"
 #include "autopid_hs.h"
+#include "autopid_park.h"
 #include "autopid_private.h"
 #include "autopid_http_private.h"
 #include "autopid_send.h"
@@ -187,6 +188,7 @@ static esp_err_t autopid_get_handler(httpd_req_t *req)
 
     /* the car's-bus filters read by the CAN interface: only when on */
     ap_hs_status_json(stats);
+    ap_park_status_json(stats); /* the chip parked (autopid_park.h): on only */
 
     /* a type's init with a word the OBD chip stores (autopid_bus.h): the
        setting and the word. The init is not sent, and the rows of that type

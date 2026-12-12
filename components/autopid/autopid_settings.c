@@ -36,6 +36,7 @@
 
 #include "autopid.h" /* autopid_register_cli (settings-gated §6b) */
 #include "autopid_hs.h"
+#include "autopid_park.h"
 #include "autopid_private.h"
 
 static const settings_field_t FIELDS[] =
@@ -88,6 +89,11 @@ static const settings_field_t FIELDS[] =
      * opt-in, off = unchanged. A new key with a default, nothing stored
      * changes its meaning: the version stays (an older build ignores it). */
     SETTINGS_BOOL("filters_via_can", false),
+    /* the chip parked on a second bus while no row needs it on the car's
+     * bus (autopid_park.h, 2026-11-24, GitHub issue #1093): opt-in, off =
+     * unchanged. New keys with defaults: the version stays. */
+    SETTINGS_BOOL("park_listen", false),
+    SETTINGS_STR_ENUM("park_bus", "sw,ms,ch", "sw"),
     SETTINGS_INT("min_event_interval_ms", 10, 600000, 1000),
     SETTINGS_BOOL("cli", true),
     /* DTC scan/report/clear (v3, TASK_dtc.md §6): BOTH gates default
@@ -238,6 +244,7 @@ static esp_err_t on_apply(const cJSON *settings)
 
     ap_dtc_apply_settings(settings); /* dtc_* knobs (TASK_dtc.md §6) */
     ap_hs_apply_settings(settings);  /* filters_via_can (autopid_hs.h) */
+    ap_park_apply_settings(settings); /* park_* (autopid_park.h) */
 
     /* CLI ownership: settings-gated self-registration (Standard §6b) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))

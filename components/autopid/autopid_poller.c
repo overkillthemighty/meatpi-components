@@ -54,6 +54,7 @@
 #include "obd_gate.h"
 #include "autopid_bus.h"
 #include "autopid_hs.h"
+#include "autopid_park.h"
 #include "autopid_private.h"
 #include "autopid_poller.h"
 #include "autopid_transport.h"
@@ -108,6 +109,7 @@ static bool s_bus_out;
    voltage pause kept the baseline from going back: owed to a filter that
    listens through the pause (2026-11-22), before its window */
 static bool s_base_owed;
+static bool s_parked; /* the chip listens on a second bus (autopid_park.h) */
 
 /* the chip's baseline back after somebody else had it, now when this task
    is about to use the chip, else owed */
@@ -125,23 +127,11 @@ static void poller_base_back(bool now)
    app's bytes wait until it is given back. Poller-task only. */
 static bool s_turn;
 
-/** The turn back, before the poller waits for anything and when a pass is
- *  over: an app must never wait for a poller that is not on the chip. */
-static void turn_off(void)
-{
-    if (s_turn)
-    {
-        ap_be()->turn_end();
-        s_turn = false;
-    }
-}
-
-/* nothing to do for @p ticks */
+/* nothing to do for @p ticks; parked, the chip listens meanwhile with the
+   turn kept (autopid_park.h: ap_park_idle) */
 static void poller_idle(TickType_t ticks)
 {
-    dev_status_manager_set(DEV_STATUS_BIT_AUTOPID_IDLE);
-    turn_off();
-    ulTaskNotifyTake(pdTRUE, ticks);
+    ap_park_idle(s_parked, ticks, s_params_copy, &s_turn);
 }
 
 /* ---- the poller task --------------------------------------------------------------- */
@@ -201,7 +191,8 @@ static void poller_task(void *arg)
          * AP_CLIENT_YIELD_MS. */
         bool client;
 
-        turn_off(); /* the pass before this one is over */
+        /* the pass before this one is over: the turn back (kept parked) */
+        ap_park_pass_over(s_parked, &s_turn);
 
         if (ap_be()->turn_begin != NULL)
         {
@@ -210,7 +201,7 @@ static void poller_task(void *arg)
                for the end of this pass, and one that wrote before is seen.
                Until then its first command landed in the row on the wire:
                STOPPED, and the command was lost */
-            s_turn = ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
+            s_turn = s_turn || ap_be()->turn_begin(AP_CLIENT_YIELD_MS);
             client = !s_turn;
         }
         else
@@ -306,7 +297,14 @@ static void poller_task(void *arg)
         bool groups_off = false;
         bool quiet = ap_core_chip_quiet(&groups_off);
         bool gated_off = quiet && groups_off;
+        ap_park_in_t pin = { /* the chip parked on a second bus */
+            .client = s_paused_client, .paused_voltage = s_paused_voltage,
+            .quiet = quiet,
+            .busy = s_scan_pause || s_paused_diag || s_paused_chip_fw,
+        };
 
+        s_parked = ap_park_step(&pin, s_parked, s_base_owed, poller_base_back,
+                                &s_bus_out);
         ap_hs_update(s_params_copy, s_paused_voltage); /* car's-bus filters */
 
         if (s_bus_out && !s_paused_client && !s_paused_chip_fw &&
@@ -382,7 +380,9 @@ static void poller_task(void *arg)
         unsigned classes =
             (chip_ok ? AP_CLASS_BIT(AP_CLASS_CHIP) : 0u) |
             (bus_ok ? AP_CLASS_BIT(AP_CLASS_CHIP_BUS) : 0u) |
-            (listen_ok ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS) : 0u) |
+            /* parked: no windows, the chip listens on its bus */
+            ((listen_ok && !s_parked) ? AP_CLASS_BIT(AP_CLASS_LISTEN_BUS)
+                                      : 0u) |
             (passive_ok ? (AP_CLASS_BIT(AP_CLASS_PASSIVE) |
                            AP_CLASS_BIT(AP_CLASS_BUS_TX)) : 0u);
         bool bus_tx_ok = passive_ok && !s_paused_diag;
@@ -469,15 +469,16 @@ static void poller_task(void *arg)
                and its own init are due again (the baseline goes back first
                when the old rows moved the chip) */
             ap_runner_reset();
+            ap_park_tables_new();
             ap_hs_tables_new();
         }
 
-        if (chip_i < 0 && !gated_off)
+        if (chip_i < 0 && !gated_off && !s_parked)
         {
             /* the chip has no row to poll (empty tables, or a table of
                passive rows only): first contact's probe stands in for the
                poll, paced by itself; not while its rows wait for their
-               groups (2026-12-11) */
+               groups (2026-12-11), nor while the chip is parked */
             ap_runner_idle();
         }
 
