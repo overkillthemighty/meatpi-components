@@ -158,7 +158,13 @@ void ap_send_events_register(void)
             "\"description\":\"a 29-bit id\"},"
             "\"wake\":{\"type\":\"boolean\","
             "\"description\":\"single-wire CAN: high-voltage wake-up\"},"
-            "\"bus_kbps\":{\"type\":\"number\"}},"
+            "\"bus_kbps\":{\"type\":\"number\"},"
+            "\"listen_ms\":{\"type\":\"integer\",\"minimum\":0,"
+            "\"maximum\":5000,\"description\":\"ms, sw, ch: listen on "
+            "the bus after the last frame, for the filters\"},"
+            "\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,"
+            "\"maximum\":1020,\"description\":\"not can: how long the "
+            "chip waits for each frame's answer (4 ms steps)\"}},"
             "\"required\":[\"bus\"]}",
         .run = act_send,
         .blocking = true, /* a chip round-trip: off the dispatcher */
