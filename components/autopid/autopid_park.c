@@ -114,6 +114,10 @@ static uint8_t s_q_store[AP_PARK_Q_LEN * sizeof(obd_chunk_t)]
 static ap_park_lines_t s_lines EXT_RAM_BSS_ATTR;
 static ap_park_seen_t s_seen[AP_MAX_FILTERS] EXT_RAM_BSS_ATTR;
 
+/* a job's listen (can.send's listen_ms): its few parameters at a time */
+#define AP_PARK_JOB_PRM     8
+static ap_param_t s_job_prm[AP_PARK_JOB_PRM] EXT_RAM_BSS_ATTR;
+
 void ap_park_apply_settings(const cJSON *settings)
 {
     const cJSON *on = cJSON_GetObjectItemCaseSensitive(settings,
@@ -173,7 +177,7 @@ static bool park_drain(int64_t us)
 }
 
 /* the monitor stopped (unless @p client's byte did that), the chip let go
-   and its CAN formatting back: the end of a park */
+   and its CAN formatting back: the end of a park and of a job's listen */
 static void park_close(bool client)
 {
     if (!s_prompt)
@@ -386,7 +390,7 @@ bool ap_park_update(ap_park_in_t *in)
 
 /* one monitor line: every filter whose id it carries; @p scratch holds @p cap
    of a filter's parameters at a time (the poller's copy buffer holds them
-   all) */
+   all; a job's listen has a small one, 2026-11-28) */
 static void park_line(const char *line, size_t len, ap_param_t *scratch,
                       uint16_t cap)
 {
@@ -562,6 +566,68 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn)
         (void)ap_be()->send((const uint8_t *)"ATMA\r", 5);
     }
 
+    return true;
+}
+
+bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out)
+{
+    uint32_t lines = s_stats.lines;
+    uint32_t fed = s_stats.fed;
+    uint32_t published = s_stats.published;
+    uint16_t key;
+
+    memset(out, 0, sizeof(*out));
+    ap_core_lock();
+    key = ap_park_bus_key(ap_core_config(), ap_core_sched(), bus);
+    ap_core_unlock();
+
+    if (key == 0)
+    {
+        out->why = "no enabled filter on that bus";
+        return false;
+    }
+
+    if (s_active || !park_open(key))
+    {
+        out->why = "the chip did not start the monitor";
+        return false;
+    }
+
+    int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
+
+    while (esp_timer_get_time() < end && !s_prompt)
+    {
+        obd_chunk_t c;
+
+        if (xQueueReceive(s_q, &c, AP_PARK_SLICE) != pdTRUE)
+        {
+            continue;
+        }
+
+        size_t off = 0;
+
+        while (off < c.len)
+        {
+            size_t used = 0;
+
+            if (!ap_park_lines_feed(&s_lines, c.data + off, c.len - off,
+                                    &used, &s_prompt))
+            {
+                break;
+            }
+
+            off += used;
+            park_line(s_lines.line, s_lines.n, s_job_prm, AP_PARK_JOB_PRM);
+        }
+    }
+
+    park_close(false);
+    out->lines = s_stats.lines - lines;
+    out->fed = s_stats.fed - fed;
+    out->published = s_stats.published - published;
+    ESP_LOGI(TAG, "can.send: listened %lu ms on %s; %lu lines, %lu fed",
+             (unsigned long)ms, ap_bus_label(AP_BUS_OF(key)),
+             (unsigned long)out->lines, (unsigned long)out->fed);
     return true;
 }
 
