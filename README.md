@@ -1,3 +1,5 @@
+> **This is the `volt-build` fork** of MeatPi's components, built together with [overkillthemighty/wican-fw `volt-build`](https://github.com/overkillthemighty/wican-fw/tree/volt-build). See [FORK.md](FORK.md) for how the repositories fit together.
+
 # meatpi-components
 
 Reusable ESP-IDF components for MeatPi Electronics devices (WiCAN Pro,
