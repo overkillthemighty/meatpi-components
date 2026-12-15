@@ -1,3 +1,5 @@
+> **Abandoned (2026-12-15).** This Meshtastic-only branch is no longer maintained. Everything in it continues in the fork's full build, the **`volt-build`** branch: see [FORK.md](https://github.com/overkillthemighty/wican-fw/blob/volt-build/FORK.md). Kept only for history.
+
 # meatpi-components
 
 Reusable ESP-IDF components for MeatPi Electronics devices (WiCAN Pro,
