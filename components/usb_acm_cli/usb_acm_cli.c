@@ -592,6 +592,7 @@ esp_err_t usb_acm_cli_init(void)
 
     log_manager_register(&LOG_DESC);
 
+    usb_acm_cli_cdc_link(); /* keeps the CDC-ACM callbacks in the link */
     s_rx_sb = xStreamBufferCreateStatic(ACM_RX_SB_SIZE, 1, s_rx_sb_store,
                                         &s_rx_sb_buf);
     s_tx_lock = xSemaphoreCreateMutexStatic(&s_tx_lock_buf);

@@ -157,7 +157,7 @@ heap.
 
 ## Testing
 
-Host suite (`host_test/`, 19 tests; unchanged 2026-12-15, the usb events are glue over `event_manager_net_edge()`, tested in event_manager): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 19 tests; unchanged 2026-12-15, the usb events are glue over `event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -197,10 +197,22 @@ publish path run on real hardware.
 streams NMEA; `gps_fix` ("GPS position available") is true while any GPS source
 has a live fix, in the order of the `gps_sources` setting (what `GET /api/gps`
 serves; a cache read). Values `${status.usb_gps}` / `${status.gps_fix}`, event
-`status.changed {id, ready}` (event_manager README). Edges: attach, detach, the
-first NMEA sentence, and the fix cache's one writer. A fix of the link or the
-car that comes or goes does not pass through here: the value is right whenever
-it is read, the event follows the next USB change (a fix aging out between two
-USB changes is read, not announced). `usb_acm_cli.c` was at 700 lines: the two
+`status.changed {id, ready}` (event_manager README). Hints: attach, detach, the
+first NMEA sentence, and the fix cache's one writer; the call leaves a hint only,
+the dispatcher's pass reads both providers and announces the edge (event_manager
+README), so a fix of the link or the car that comes or goes, or one that ages
+out, is announced by the next pass too. `usb_acm_cli.c` was at 700 lines: the two
 CDC-ACM class callbacks moved to `usb_acm_cli_cdc.c`, which paid for the three
 one-line calls. New requirement: `event_manager`.
+
+**Link anchor (2026-12-15).** `usb_acm_cli_cdc.c` holds only the strong
+`usbh_cdc_acm_run/stop`, which override CherryUSB's WEAK no-ops. In a static
+archive the linker pulls an object only for a symbol that is still missing, and the
+weak definition already satisfies it, so with nothing referring to the file the
+overrides were never linked and no CDC-ACM device bound. `usb_acm_cli_init()` now
+calls the empty `usb_acm_cli_cdc_link()` in that file; the object is then needed
+and its strong symbols win. (`WHOLE_ARCHIVE` on the component would do the same
+for every object; one anchor is the smaller change.) `usb_acm_cli_cp210x.c` is
+referred to by `usb_acm_cli.c` (the bulk in/out calls), so it was never at risk.
+The check on a build is `nm` on the ELF: `usbh_cdc_acm_run` must come from
+`usb_acm_cli_cdc.c.obj`.

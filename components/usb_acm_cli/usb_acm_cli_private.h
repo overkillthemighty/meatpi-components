@@ -44,6 +44,11 @@ void usb_acm_cli_port_detach(void *dev);
 /** May the ESPNetLink poll talk to the bound device (usb_acm_port_takes_poll). */
 bool usb_acm_cli_takes_poll(void);
 
+/** An empty anchor in usb_acm_cli_cdc.c, called at init: without a reference
+ *  the linker never pulls that object and CherryUSB's weak usbh_cdc_acm_run/
+ *  stop win (see the comment there). */
+void usb_acm_cli_cdc_link(void);
+
 /** "cdc_acm" / "cp210x" for the bound device, NULL when none. */
 const char *usb_acm_cli_port(void);
 

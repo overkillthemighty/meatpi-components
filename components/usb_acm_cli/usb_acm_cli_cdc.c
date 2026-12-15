@@ -39,6 +39,19 @@
 
 static const char *TAG = "usb_acm_cli";
 
+/* LINKER ANCHOR (2026-12-15). usbh_cdc_acm_run/stop below override WEAK no-ops
+ * in CherryUSB's usbh_cdc_acm.c. This file sits in a static archive, and the
+ * linker pulls an archive member only for a symbol somebody still misses: a
+ * weak definition already satisfies the reference, so with nothing else
+ * pointing at this object the strong overrides were never pulled and no
+ * CDC-ACM device ever bound. usb_acm_cli_init() calls this empty function,
+ * which makes the object a member the link needs; the strong symbols then
+ * replace the weak ones. (WHOLE_ARCHIVE would pull every object of the
+ * component for the same effect; one anchor is the smaller change.) */
+void usb_acm_cli_cdc_link(void)
+{
+}
+
 void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
 {
     uint16_t vid = 0;

@@ -41,9 +41,6 @@
 #include "usb_acm_cli.h"
 #include "usb_acm_cli_private.h"
 
-static volatile uint8_t s_gps_edge;
-static volatile uint8_t s_fix_edge;
-
 static bool read_usb_gps(void)
 {
     return usb_acm_cli_connected() && strcmp(usb_acm_cli_mode(), "nmea") == 0;
@@ -66,12 +63,7 @@ void usb_acm_cli_events_register(void)
 
 void usb_acm_cli_events_changed(void)
 {
-    if (event_manager_status_edge(&s_gps_edge, read_usb_gps()))
-    {
-        event_manager_status_changed("usb_gps");
-    }
-    if (event_manager_status_edge(&s_fix_edge, read_gps_fix()))
-    {
-        event_manager_status_changed("gps_fix");
-    }
+    /* hints only: the dispatcher reads both and announces (2026-12-15) */
+    event_manager_status_changed("usb_gps");
+    event_manager_status_changed("gps_fix");
 }

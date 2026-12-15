@@ -148,7 +148,6 @@ static esp_err_t bind_send(const char *to, const char *text, char *out,
 /* The "mesh" status (a ready node session) and the value `${mesh.node}`
  * (2026-12-15). This add-on registers them itself: a build without mesh_link
  * has neither. */
-static volatile uint8_t s_ready_edge;
 
 static bool read_ready(void)
 {
@@ -167,10 +166,8 @@ static esp_err_t read_node(const char *name, char *out, size_t len)
 
 void ml_events_ready(bool ready)
 {
-    if (event_manager_status_edge(&s_ready_edge, ready))
-    {
-        event_manager_status_changed("mesh");
-    }
+    (void)ready;    /* the reader asks the session itself */
+    event_manager_status_changed("mesh");   /* a hint; 2026-12-15 */
 }
 
 void ml_events_register(void)
