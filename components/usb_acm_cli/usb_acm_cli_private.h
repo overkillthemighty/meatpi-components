@@ -65,6 +65,14 @@ int usb_acm_cli_cp210x_out(void *dev, uint8_t *buf, uint32_t len,
 
 esp_err_t usb_acm_cli_register_cli(void);
 
+/* ---- events (usb_acm_cli_events.c, 2026-12-15) ----------------------------- */
+
+/** The status providers usb_gps and gps_fix. Init time. */
+void usb_acm_cli_events_register(void);
+
+/** After the port or the fix cache changed: status.changed on an edge. */
+void usb_acm_cli_events_changed(void);
+
 /* ---- settings (usb_acm_cli_settings.c) --------------------------------------- */
 
 /** Register the "usb_acm_cli" descriptor with settings_manager. */

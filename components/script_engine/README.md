@@ -109,10 +109,11 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 51 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 54 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
-its record, a run's budget).
+its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
+each refusal with its sentence).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)
 
@@ -378,3 +379,21 @@ the reference (`script_engine_doc.c`) is the description a user reads.
 
 Bench: `python tools/testbench/can/script_can_bench.py` (in the firmware
 repository; PCAN as the witness, prints `SCRIPT CAN PASS`).
+
+## `led()` and `led_clear()` (2026-12-15)
+
+`led(r, g, b[, mode])` sets the status LED, `led_clear()` releases it: the same
+thing as the rule actions `led.indicate` / `led.clear`, in the ALERT slot of the
+LED arbiter (never STATUS or CRITICAL). `r`, `g`, `b` are integers 0..255;
+`mode` is `solid` (default), `off`, `blink_slow` or `blink_fast`. Both return
+`true`, or `nil` when the LED manager refused. A wrong type or a value out of
+range raises `led_error` with the sentence of the field and its range, for
+example `led(r, g, b[, mode]): r must be 0..255`. With a rule on `status.changed`
+(event_manager README) one script can show Wi-Fi / VPN / USB / mesh state:
+`components/mesh_link/examples/led_status.be`. The two are not in the
+reference table of the web UI (`script_engine_doc.c`): `se_bindings_selfcheck()`
+in `script_engine_bind.c` reports a documented binding that is not in its own
+list, and that file is over the line limit; like `value()` and `mesh_reply()`
+they live in `script_engine_ext.c` / `script_engine_led.c`. Files:
+`script_engine_led.c` (the Berry glue, `led_manager` is a new requirement),
+`script_engine_led_core.c` (pure, host-tested).

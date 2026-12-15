@@ -24,7 +24,7 @@
  * @file usb_acm_cli.c
  * @brief CDC-ACM host glue + RX task + the request/response console.
  *
- * CherryUSB calls usbh_cdc_acm_run/stop (WEAK, overridden here) when an
+ * CherryUSB calls usbh_cdc_acm_run/stop (usb_acm_cli_cdc.c) when an
  * ACM interface enumerates/detaches. On run: store the instance, assert
  * DTR/RTS, start the RX task. The RX task reads bulk-in into a DMA-safe
  * internal buffer and pushes bytes to a stream buffer (for the
@@ -269,6 +269,7 @@ static void feed_nmea(const uint8_t *data, size_t len)
     if (!s_nmea_mode && s_nmea.sentences > 0)
     {
         s_nmea_mode = true;
+        usb_acm_cli_events_changed();
         ESP_LOGI(TAG, "NMEA on the console: a GNSS receiver, reading its "
                  "sentences (nothing is sent to it)");
     }
@@ -345,6 +346,7 @@ void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
     usb_acm_nmea_init(&s_nmea);   /* a new device: console until it says NMEA */
     s_nmea_mode = false;
     port_publish(slot);
+    usb_acm_cli_events_changed();
 
     /* the reader starts with the device while either switch is on (the
      * DMA buffers may come a moment later at start(): the task waits) */
@@ -368,43 +370,10 @@ void usb_acm_cli_port_detach(void *dev)
     if (port != NULL && port->dev == dev)
     {
         port_publish(NULL);
+        usb_acm_cli_events_changed();
         s_nmea_mode = false;
         ESP_LOGI(TAG, "%s device detached", usb_acm_port_word(port->kind));
     }
-}
-
-/* ---- CherryUSB CDC-ACM class callbacks -------------------------------------- */
-
-void usbh_cdc_acm_run(struct usbh_cdc_acm *cdc_acm_class)
-{
-    uint16_t vid = 0;
-    uint16_t pid = 0;
-
-    if (cdc_acm_class->hport != NULL)
-    {
-        vid = cdc_acm_class->hport->device_desc.idVendor;
-        pid = cdc_acm_class->hport->device_desc.idProduct;
-    }
-
-    /* An ESP32-S3's ROM/bootloader USB-Serial-JTAG (303A:1001) is on the
-     * pads for ~1.5 s after a power-on: the ESPNetLink's app detaches
-     * it before its real composite device (303A:4007) enumerates. Never
-     * bind it: the DTR/RTS line sequence below is exactly what resets
-     * the chip (espnetlink-fw docs, 2026-08-23). */
-    if (usb_acm_port_skip(USB_ACM_PORT_CDC_ACM, vid, pid))
-    {
-        ESP_LOGD(TAG, "ignoring ESP32 serial-JTAG (boot window)");
-        return;
-    }
-
-    (void)usbh_cdc_acm_set_line_state(cdc_acm_class, true, true); /* DTR+RTS */
-    usb_acm_cli_port_attach(USB_ACM_PORT_CDC_ACM, cdc_acm_class, vid, pid,
-                            cdc_acm_class->intf);
-}
-
-void usbh_cdc_acm_stop(struct usbh_cdc_acm *cdc_acm_class)
-{
-    usb_acm_cli_port_detach(cdc_acm_class);
 }
 
 /* ---- public API ------------------------------------------------------------ */
@@ -629,6 +598,7 @@ esp_err_t usb_acm_cli_init(void)
     s_cmd_lock = xSemaphoreCreateMutexStatic(&s_cmd_lock_buf);
     s_subs_lock = xSemaphoreCreateMutexStatic(&s_subs_lock_buf);
     (void)usb_acm_cli_poll_init();
+    usb_acm_cli_events_register();
 
     return usb_acm_cli_settings_register();
 }

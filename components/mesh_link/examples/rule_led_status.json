@@ -1,0 +1,7 @@
+{
+  "name": "led_status",
+  "enabled": true,
+  "on": "status.changed",
+  "do": "script.run",
+  "with": {"name": "led_status"}
+}

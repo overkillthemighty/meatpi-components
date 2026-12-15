@@ -73,6 +73,9 @@ void se_bind_can_globals(bvm *vm);
  * (script_engine_ext.c, 2026-12-09) */
 void se_ext_bindings_register(bvm *vm);
 
+/* led() and led_clear() (script_engine_led.c, 2026-12-15) */
+void se_led_bindings_register(bvm *vm);
+
 esp_err_t script_engine_register_cli(void);
 
 /* ---- settings (script_engine_settings.c) ------------------------------------ */

@@ -306,7 +306,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_auth.c` | the gate (pure) |
 | `mesh_link_chal.c` | challenge codes for timed commands (pure) |
 | `mesh_link_settings.c` | the settings |
-| `mesh_link_events.c` | the event source and action |
+| `mesh_link_events.c` | the event source and action, the `mesh` status, the value `mesh.node`, `status.changed {id:mesh}` |
 | `mesh_link_http.c` | the HTTP routes |
 | `mesh_link_status.c` | the `GET /api/mesh` document, from an engine snapshot |
 | `mesh_link_report.c` | the telemetry frame and its report list (pure) |
@@ -319,7 +319,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `tools/check_meshtastic_contract.py` | checks the C code's protobuf assumptions against the official `meshtastic` package |
 | `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
 | `ha/wican_mesh_telemetry.yaml` | the Home Assistant blueprint that decodes the frame |
-| `examples/` | the scripts `mesh_STATUS/HELP/ECHO/REPORT.be` and the rules `mesh_dispatch`, `mesh_report_offline` (JSON) the user guide uses |
+| `examples/` | the scripts `mesh_STATUS/HELP/ECHO/REPORT.be` and the the script `led_status.be` and its rule `rule_led_status.json`, rules `mesh_dispatch`, `mesh_report_offline` (JSON) the user guide uses |
 
 ## Memory footprint (estimated)
 
@@ -339,7 +339,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 95 tests, built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 95 tests; unchanged 2026-12-15, the new code is glue over `event_manager_net_edge()`, tested in event_manager; built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;
@@ -413,3 +413,18 @@ python components/mesh_link/tools/check_meshtastic_contract.py
 ```
 
 Run it when a new Meshtastic release comes out, before trusting the new firmware on the car's node.
+
+## The "mesh" status and the status LED (2026-12-15)
+
+mesh_link registers the status `mesh` ("Meshtastic radio ready"; `${status.mesh}`,
+`value('status.mesh')`, listed by `GET /api/events/status`) and the value
+`${mesh.node}` (the node, `!1a2b3c9c`, empty when none is known). It is an
+add-on: a build without mesh_link has neither. The task announces
+`status.changed {id:mesh}` on an edge of ready (session ready, lost, port gone,
+stopped; `ml_events_ready()`, once per task lap). One rule and one script drive
+the LED from every provider: `examples/rule_led_status.json` runs
+`examples/led_status.be` on `status.changed` (Wi-Fi + VPN up: solid green;
+Wi-Fi up, VPN down: orange slow blink; Wi-Fi down, a USB device: green slow
+blink; Wi-Fi down, none: red fast blink). Keep a separate rule on
+`sleep.entering` that runs `led.clear`. `status.changed` is an edge: nothing
+shows before the first change after boot (see the comment in the script).

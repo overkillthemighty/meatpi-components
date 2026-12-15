@@ -477,6 +477,7 @@ static void task(void *arg)
             s_stats.heartbeats++;
         }
         was_up = up;
+        ml_events_ready(s_state == ST_READY);
 
         /* a full queue means usb_acm_cli may have dropped a chunk (it never
          * blocks): alignment can no longer be trusted */
@@ -685,5 +686,6 @@ esp_err_t mesh_link_stop(void)
         }
     }
     s_state = ST_OFF;
+    ml_events_ready(false);
     return (s_task == NULL) ? ESP_OK : ESP_ERR_TIMEOUT;
 }

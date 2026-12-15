@@ -1,5 +1,7 @@
 idf_component_register(
     SRCS "usb_acm_cli.c"
+         "usb_acm_cli_cdc.c"
+         "usb_acm_cli_events.c"
          "usb_acm_cli_cp210x.c"
          "usb_acm_cli_tap.c"
          "usb_acm_port.c"
@@ -22,5 +24,5 @@ idf_component_register(
     # CONFIG_CHERRYUSB_HOST_CP210X), feeding the same port.
     PRIV_REQUIRES cherryusb bridge_manager settings_manager log_manager
                   esp_mm http_server_manager esp_http_server espressif__cjson
-                  cmdline_manager console
+                  cmdline_manager console event_manager
 )

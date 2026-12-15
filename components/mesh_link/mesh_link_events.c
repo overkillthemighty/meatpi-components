@@ -145,6 +145,34 @@ static esp_err_t bind_send(const char *to, const char *text, char *out,
     return mesh_link_send(to, text, false, NULL);
 }
 
+/* The "mesh" status (a ready node session) and the value `${mesh.node}`
+ * (2026-12-15). This add-on registers them itself: a build without mesh_link
+ * has neither. */
+static volatile uint8_t s_ready_edge;
+
+static bool read_ready(void)
+{
+    return mesh_link_session(NULL, 0);
+}
+
+static esp_err_t read_node(const char *name, char *out, size_t len)
+{
+    char node[16];
+
+    (void)name;
+    (void)mesh_link_session(node, sizeof(node));
+    snprintf(out, len, "%s", node);
+    return ESP_OK;
+}
+
+void ml_events_ready(bool ready)
+{
+    if (event_manager_status_edge(&s_ready_edge, ready))
+    {
+        event_manager_status_changed("mesh");
+    }
+}
+
 void ml_events_register(void)
 {
     static const em_key_decl_t CMD_KEYS[] =
@@ -205,6 +233,9 @@ void ml_events_register(void)
 
     (void)event_manager_register_action(&SEND);
     (void)event_manager_register_action(&REPORT);
+    (void)event_manager_register_status("mesh", "Meshtastic radio ready",
+                                        read_ready);
+    (void)event_manager_register_value("mesh.node", read_node);
     (void)script_engine_register_text_binding("mesh_reply", bind_reply);
     (void)script_engine_register_text_binding("mesh_send", bind_send);
     (void)script_engine_register_text_binding("mesh_report", bind_report);

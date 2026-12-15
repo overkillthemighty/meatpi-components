@@ -152,6 +152,7 @@ static void reg(bvm *vm, const char *name, bntvfunc f)
 void se_ext_bindings_register(bvm *vm)
 {
     reg(vm, "value", b_value);
+    se_led_bindings_register(vm);
     for (int i = 0; i < s_n_ext; i++)
     {
         reg(vm, s_ext[i].name, TRAMPOLINES[i]);

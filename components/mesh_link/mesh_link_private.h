@@ -66,6 +66,10 @@ void ml_events_cmd(const char *from, const char *sender, const ml_cmd_t *cmd,
 void ml_events_refused(const char *from, const char *sender, const char *cmd,
                        const char *reason);
 
+/** The session state, once per task lap (2026-12-15): status.changed {id:mesh}
+ *  on an edge of ready. Any task; never blocks. */
+void ml_events_ready(bool ready);
+
 /* ---- HTTP (mesh_link_http.c) -------------------------------------------- */
 
 esp_err_t ml_http_register(void);
