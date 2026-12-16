@@ -47,6 +47,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+
 #include "autopid_private.h"
 
 #ifdef __cplusplus
@@ -133,6 +136,31 @@ bool ap_park_due(ap_park_seen_t *seen, const uint8_t *data, size_t len,
  *  for the turn, so the park ends and goes home before they go out. */
 bool ap_park_app_waits(bool turn, bool has_clock, uint32_t idle_ms);
 
+/* ---- the park gives the chip back (autopid_park_back.c, pure) ----------------- */
+
+/** The steps of ap_park_chip_back (PURE, autopid_park_back.c, host-tested). */
+typedef struct
+{
+    bool (*away)(void);    /* the chip is not on the car's bus               */
+    bool (*waiting)(void); /* a task waits for the chip                      */
+    bool (*lapsed)(void);  /* the keep ran out: stop                         */
+    void (*caf1)(void);    /* ATCAF1                                         */
+    void (*leave)(void);   /* the chip home (ap_bus_leave)                   */
+    void (*abandon)(void); /* what is owed is left to the next normal pass   */
+    void (*restored)(void);/* end the keep (obd_chip_monitor_restored)       */
+} ap_park_back_ops_t;
+
+void ap_park_back_run(const ap_park_back_ops_t *ops, bool caf1_sent,
+                      bool home);
+
+/** A task waits for the chip's claim (ap_be()->waiters). */
+bool ap_park_command_waits(void);
+
+/** A filter's window ends early for a command that waits: the poller's own
+ *  windows (@p poller_window), not a test's. */
+bool ap_window_ends_for_command(bool poller_window);
+
+
 /* ---- the chip half (autopid_park.c) ----------------------------------------- */
 #ifndef AUTOPID_HOST_TEST
 #include "cJSON.h"
@@ -171,11 +199,22 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
                   void (*base_back)(bool now), bool *bus_out);
 
-/** The park has let the chip go (2026-12-15, autopid_park_poller.c): when a
- *  task waits for it and @p leave, the chip goes home first; then the chip is
- *  given to the command that waited for the monitor to end
- *  (obd_chip_monitor_restored). */
-void ap_park_chip_back(bool leave);
+/** The park's monitor ended and its claim released (2026-12-15): hand the
+ *  chip back, restored, to whatever waited for it (autopid_park_poller.c).
+ *  When a task waits for it, or @p home, and the chip is away from the car's
+ *  bus, it goes home first (`ATCAF1` unless @p caf1_sent, then
+ *  ap_bus_leave), and only then is the keep ended
+ *  (obd_chip_monitor_restored). Stops, and leaves the chip to the next
+ *  normal pass, when the keep ran out. Used by every end of a session
+ *  and of a filter's window. */
+void ap_park_chip_back(bool caf1_sent, bool home);
+
+/** The end of a session on the chip (autopid_park_close.c): the monitor
+ *  stopped and drained from @p q (an app's byte stopped it when @p client),
+ *  the claim released, `ATCAF1`. @return `ATCAF1` was sent and taken. */
+bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client);
+
+#define AP_PARK_SETUP pdMS_TO_TICKS(2000)
 
 /** Poller task, at the end of a pass: the chip's turn given back (@p turn),
  *  unless @p parked: an app's write let go then would land in the monitor,

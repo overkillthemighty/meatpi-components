@@ -119,7 +119,7 @@ void test_claim_park_monitor_yields_to_a_command(void)
     obd_chip_monitor_restored();
 }
 
-/* Any other monitor (AutoPID's filter window, a bridge test) is not
+/* Any other monitor (a can.send listen, a test's window, a bridge test) is not
  * marked: a COMMAND claim fails at once, counted by nobody, as before.
  * A mark does not survive the release it belonged to. */
 void test_claim_other_monitor_does_not_yield(void)
@@ -170,16 +170,23 @@ void test_claim_park_restore_keep_runs_out(void)
 
     start_command(100); /* kept out, though the chip is free */
     wait_step(2);
-    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, s_cmd_claim);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, s_cmd_claim); /* "busy" too */
     TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+    TEST_ASSERT_FALSE(obd_chip_restore_lapsed());
 
     start_command(OBD_YIELD_RESTORE_MAX_MS + 2000);
     wait_step(2);
     TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
     TEST_ASSERT_TRUE(s_cmd_wait_ms >= OBD_YIELD_RESTORE_MAX_MS - 400);
     TEST_ASSERT_TRUE(s_cmd_wait_ms < OBD_YIELD_RESTORE_MAX_MS + 1000);
+
+    /* the park's late steps see that the keep is gone and stop */
+    TEST_ASSERT_TRUE(obd_chip_restore_lapsed());
     s_step = 3;
     wait_step(4);
+    TEST_ASSERT_TRUE(obd_chip_restore_lapsed());
+    obd_chip_monitor_restored();
+    TEST_ASSERT_FALSE(obd_chip_restore_lapsed());
     TEST_ASSERT_EQUAL(0, obd_core_claim_state());
 }
 
@@ -213,5 +220,84 @@ void test_claim_command_at_park_start_is_a_waiter_never_refused(void)
     TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim); /* not ESP_ERR_INVALID_STATE */
     s_step = 3;
     wait_step(4);
+    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+}
+
+/* A third task during the keep (2026-12-15): the park has released and not
+ * yet restored; the waiting command stays first in line and a second claim
+ * (here a COMMAND, as a job's claim would be) is kept out with "busy". */
+static volatile esp_err_t s_third;
+
+static void third_task(void *arg)
+{
+    (void)arg;
+    s_third = obd_chip_claim(OBD_CHIP_CLAIM_COMMAND, pdMS_TO_TICKS(150));
+    vTaskDelete(NULL);
+}
+
+void test_claim_third_task_is_kept_out_during_the_keep(void)
+{
+    rq_engine_up();
+    park_takes_the_chip();
+    start_command(4000);
+    wait_step(1);
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
+
+    s_third = ESP_FAIL;
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(third_task, "third", 4096, NULL, 5,
+                                          NULL));
+
+    for (int i = 0; i < 100 && s_third == ESP_FAIL; i++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, s_third);
+    TEST_ASSERT_EQUAL(1, s_step);
+    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+
+    obd_chip_monitor_restored();
+    wait_step(2);
+    TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
+    s_step = 3;
+    wait_step(4);
+}
+
+/* The park's setup runs in one transaction and turns into the yielding
+ * monitor in one step (2026-12-15): a command that waits behind the setup
+ * is never refused, and a plain conversion refuses it at once as any
+ * monitor does. Without a transaction the conversion is refused. */
+void test_claim_txn_to_monitor_in_one_step(void)
+{
+    rq_engine_up();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, obd_chip_txn_to_monitor(true));
+
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_txn_begin(pdMS_TO_TICKS(500)));
+    start_command(4000);
+    wait_step(1);
+
+    for (int i = 0; i < 100 && obd_chip_waiters() == 0; i++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    TEST_ASSERT_EQUAL(1, obd_chip_waiters());
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_txn_to_monitor(true));
+    TEST_ASSERT_EQUAL(2, obd_core_claim_state()); /* MONITOR */
+    vTaskDelay(pdMS_TO_TICKS(60));
+    TEST_ASSERT_EQUAL(1, s_step);                 /* waiting, not refused */
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
+    obd_chip_monitor_restored();
+    wait_step(2);
+    TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
+    s_step = 3;
+    wait_step(4);
+
+    /* not marked: a command that comes now is refused at once */
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_txn_begin(pdMS_TO_TICKS(500)));
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_txn_to_monitor(false));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      obd_chip_claim(OBD_CHIP_CLAIM_COMMAND, T_SHORT));
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
     TEST_ASSERT_EQUAL(0, obd_core_claim_state());
 }

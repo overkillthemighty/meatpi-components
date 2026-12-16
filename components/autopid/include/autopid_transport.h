@@ -90,6 +90,17 @@ typedef struct
      *  notion (claim_monitor is used: every monitor fails a command at
      *  once). */
     esp_err_t (*claim_monitor_yielding)(TickType_t timeout);
+    /** The park's setup as one hold (obd_chip, 2026-12-15): txn_begin takes
+     *  the command claim for the calling task, txn_to_monitor turns it into
+     *  the monitor claim in one step (marked as one that gives way when
+     *  @p yields), txn_end gives the hold up when the setup failed. No
+     *  command comes in between the setup's steps. NULL = no such notion. */
+    esp_err_t (*txn_begin)(TickType_t timeout);
+    esp_err_t (*txn_to_monitor)(bool yields);
+    void      (*txn_end)(void);
+    /** True when the keep after the park's release ran out (a waiting claim
+     *  has the chip): what is left of the restore stops. NULL = never. */
+    bool      (*restore_lapsed)(void);
     /** The park's restore after that release is done (the chip is kept for
      *  it until then). NULL = no such notion. */
     void      (*monitor_restored)(void);

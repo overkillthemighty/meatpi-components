@@ -39,6 +39,7 @@
 #include "autopid_bus.h"
 #include "autopid_poller.h"
 #include "autopid_private.h"
+#include "autopid_runner_private.h"
 #include "autopid_transport.h"
 
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
@@ -62,7 +63,7 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
     in->enabled = ap_core_enabled();
     in->pause_all = ap_settings_pause_all();
     in->sleeping = (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0;
-    in->waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0;
+    in->waiters = ap_park_command_waits();
     in->held = ap_be()->command_held != NULL && ap_be()->command_held();
 
     if (!was_parked && base_owed && (in->paused_voltage || in->quiet) &&
@@ -87,19 +88,59 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
     return parked;
 }
 
-void ap_park_chip_back(bool leave)
+static bool back_away(void)
 {
-    if (leave && ap_be()->waiters != NULL && ap_be()->waiters() > 0)
-    {
-        /* a command waits for the chip (2026-12-15): it must find it home
-           on the car's bus, not left on the park's */
-        ap_bus_leave(NULL);
-    }
+    return ap_bus_now() != AP_BUS_OBD;
+}
 
+static bool back_lapsed(void)
+{
+    return ap_be()->restore_lapsed != NULL && ap_be()->restore_lapsed();
+}
+
+static void back_caf1(void)
+{
+    char resp[64];
+
+    (void)ap_base_request_tr("ATCAF1", resp, sizeof(resp), AP_PARK_SETUP,
+                             NULL);
+}
+
+static void back_leave(void)
+{
+    ap_bus_leave(NULL);
+}
+
+static void back_abandon(void)
+{
+    /* the keep ran out (a waiting command has the chip): the rest of the
+       restore must not follow as commands between its requests */
+    ap_base_mem()->moved |= AP_SETS_RAW;
+    ap_runner_reset();
+}
+
+static void back_restored(void)
+{
     if (ap_be()->monitor_restored != NULL)
     {
         ap_be()->monitor_restored(); /* the command may take it now */
     }
+}
+
+void ap_park_chip_back(bool caf1_sent, bool home)
+{
+    static const ap_park_back_ops_t ops =
+    {
+        .away = back_away,
+        .waiting = ap_park_command_waits,
+        .lapsed = back_lapsed,
+        .caf1 = back_caf1,
+        .leave = back_leave,
+        .abandon = back_abandon,
+        .restored = back_restored,
+    };
+
+    ap_park_back_run(&ops, caf1_sent, home);
 }
 
 void ap_park_pass_over(bool parked, bool *turn)

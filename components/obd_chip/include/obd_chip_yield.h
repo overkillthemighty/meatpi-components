@@ -61,6 +61,18 @@ extern "C" {
  *  meet it taken and unmarked. The mark ends with the release. */
 esp_err_t obd_chip_claim_monitor_yielding(TickType_t timeout);
 
+/** True when the keep of the calling task (after its yielding monitor's
+ *  release) has run out: a waiting claim took the chip, so what is left of
+ *  the restore must not follow as commands between that claim's requests
+ *  (2026-12-15). */
+bool obd_chip_restore_lapsed(void);
+
+/** The calling task holds a transaction (obd_chip_txn_begin): turn it into
+ *  a MONITOR claim in one step, marked as one that gives way when @p yields.
+ *  No other claim can come between the two (2026-12-15). Release as any
+ *  monitor. ESP_ERR_INVALID_STATE without a transaction. */
+esp_err_t obd_chip_txn_to_monitor(bool yields);
+
 /** The holder of a yielding monitor has restored the chip after its
  *  release: the claims kept waiting meanwhile may take it. Harmless when
  *  nothing is kept. */

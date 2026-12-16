@@ -50,6 +50,10 @@ static const ap_transport_t BE_OBD =
     .turn_begin = obd_chip_turn_begin,
     .turn_end = obd_chip_turn_end,
     .claim_monitor_yielding = obd_chip_claim_monitor_yielding,
+    .txn_begin = obd_chip_txn_begin,
+    .txn_to_monitor = obd_chip_txn_to_monitor,
+    .txn_end = obd_chip_txn_end,
+    .restore_lapsed = obd_chip_restore_lapsed,
     .monitor_restored = obd_chip_monitor_restored,
     .command_held = obd_chip_command_held,
 };

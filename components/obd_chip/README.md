@@ -424,12 +424,26 @@ bridge_manager; production replaces it with a configured bridge.
   releasing task until `obd_chip_monitor_restored()` (the park's `ATCAF1`
   and the way home go first; at most 3 s, fail-open), and the holder's own
   requests are let through meanwhile. The mark ends with the release.
-  Everything else is as before: a monitor nobody marked (a filter's window
-  of AutoPID's, a test) fails a COMMAND at once, and a monitor an app opened
+  Everything else is as before: a monitor nobody marked (a can.send
+  listen, a test's window) fails a COMMAND at once, and a monitor an app opened
   holds no claim at all (`obd_chip_client_write`, issue #1078). All under
   `s_claim_lock`; nobody blocks longer than the claim's own timeout.
   Host cases `test_claim_park_*` and `test_claim_other_monitor_does_not_yield`
   (`test_claim_park.c`).
+  Review follow-ups, 2026-12-15: (a) the poller's own filter window is
+  marked too, with the same keep (it opens on the same bus right behind a
+  park). (b) `obd_chip_txn_to_monitor(yields)` turns the caller's
+  transaction into the MONITOR claim in one step: the park's setup (`ATH1`,
+  `ATCRA`, `ATCAF0`, `ATCSM1`, ...) runs as one hold, so no command comes in
+  between and none meets the monitor unmarked. (c) A keep that runs out
+  fails open as before, now with one warning, and its holder asks
+  `obd_chip_restore_lapsed()` before each late step: it stops, and the next
+  normal pass sets the chip right, so ATCAF1 and the way home do not land
+  between the requests of the claim that took the chip. (d) A claim that
+  waits out a keep or a still-held yielding monitor ends with
+  `ESP_ERR_INVALID_STATE` ("busy") either way, with a log line naming which;
+  a TIMEOUT stays for the other waits. (e) A third claim during the keep is
+  kept out (`test_claim_third_task_is_kept_out_during_the_keep`).
 ## An app and the poller: how the chip changes hands (2026-11-25, GitHub issue #1078)
 
 An app on a bridge writes raw bytes; the firmware's requesters ask through
@@ -941,7 +955,7 @@ voltage at the connector) wakes the chip and no control unit of the car.
   the reset, the monitor's hold, the app that goes away, the silent app,
   the cap: `APP CHIP PASS`), the row and the page in the app repo's
   TESTING.md.
-- **Host (`host_test/`, 91 tests; five on a monitor that gives way,
+- **Host (`host_test/`, 93 tests; seven on a monitor that gives way,
   `test_claim_park.c`, 2026-12-15: the park's monitor yields to a COMMAND
   that is counted, kept out until the restore is done and then let in, no
   second park claim while it holds, the chip free for the park after the

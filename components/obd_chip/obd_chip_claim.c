@@ -56,12 +56,15 @@
  */
 #include "obd_chip.h"
 
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "obd_chip_private.h"
 #include "obd_chip_yield.h"
+
+static const char *TAG = "obd_chip";
 
 typedef enum
 {
@@ -86,6 +89,7 @@ static volatile uint8_t s_waiters; /* tasks inside a claim's wait right now */
 static bool         s_monitor_yields;
 static TaskHandle_t s_restore_task;
 static int64_t      s_restore_until_us;
+static TaskHandle_t s_lapsed_task; /* the keep ran out, its holder not done */
 
 /** Book a granted claim (the claim lock held). */
 static void claim_take(int type, TaskHandle_t self, bool yields)
@@ -109,6 +113,8 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
         bool granted = false;
         bool monitor_blocks = false;
         bool yielding = false;
+        bool restoring = false;
+        bool lapsed_note = false;
         bool kept_out = false;
 
         portENTER_CRITICAL(&s_claim_lock);
@@ -138,11 +144,19 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
         else if (s_restore_task != NULL && s_restore_task != self &&
                  esp_timer_get_time() < s_restore_until_us)
         {
-            /* polled again below */
+            restoring = true; /* polled again below */
         }
         else if (s_claim == CLAIM_NONE)
         {
-            /* the restore's own requests (the same task) keep the keep */
+            /* the restore's own requests (the same task) keep the keep; a
+               keep that ran out fails open (2026-12-15): its holder's late
+               steps see obd_chip_restore_lapsed() and stop */
+            if (s_restore_task != NULL && s_restore_task != self)
+            {
+                lapsed_note = true;
+                s_lapsed_task = s_restore_task;
+            }
+
             s_restore_task = (s_restore_task == self) ? self : NULL;
             claim_take(type, self, yields);
             granted = true;
@@ -164,6 +178,13 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
 
         portEXIT_CRITICAL(&s_claim_lock);
 
+        if (lapsed_note)
+        {
+            ESP_LOGW(TAG, "claim: the chip's keep for the park's restore ran "
+                          "out after %d ms: the claim goes first",
+                     OBD_YIELD_RESTORE_MAX_MS);
+        }
+
         if (granted)
         {
             result = ESP_OK;
@@ -181,7 +202,16 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
 
         if (xTaskGetTickCount() >= deadline)
         {
-            result = (s_claim == CLAIM_EXCLUSIVE || yielding)
+            /* "busy" for every wait that ended on the park (2026-12-15):
+               its monitor still held, or the keep for its restore */
+            if (yielding || restoring)
+            {
+                ESP_LOGI(TAG, "claim: busy, %s",
+                         yielding ? "the park's monitor is still held"
+                                  : "the chip is kept for the park's restore");
+            }
+
+            result = (s_claim == CLAIM_EXCLUSIVE || yielding || restoring)
                          ? ESP_ERR_INVALID_STATE
                          : ESP_ERR_TIMEOUT;
             break;
@@ -345,10 +375,46 @@ void obd_chip_monitor_restored(void)
         s_restore_task = NULL;
     }
 
+    if (s_lapsed_task == xTaskGetCurrentTaskHandle())
+    {
+        s_lapsed_task = NULL;
+    }
+
     portEXIT_CRITICAL(&s_claim_lock);
 }
 
 bool obd_chip_command_held(void)
 {
     return s_claim == CLAIM_COMMAND;
+}
+
+bool obd_chip_restore_lapsed(void)
+{
+    bool lapsed;
+
+    portENTER_CRITICAL(&s_claim_lock);
+    lapsed = (s_lapsed_task == xTaskGetCurrentTaskHandle()) ||
+             (s_restore_task == xTaskGetCurrentTaskHandle() &&
+              esp_timer_get_time() >= s_restore_until_us);
+    portEXIT_CRITICAL(&s_claim_lock);
+    return lapsed;
+}
+
+esp_err_t obd_chip_txn_to_monitor(bool yields)
+{
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+
+    portENTER_CRITICAL(&s_claim_lock);
+
+    if (s_txn_task != NULL && s_txn_task == xTaskGetCurrentTaskHandle() &&
+        s_claim == CLAIM_COMMAND)
+    {
+        /* one step: no claim can meet the chip between the two */
+        s_txn_task = NULL;
+        claim_take(CLAIM_MONITOR, xTaskGetCurrentTaskHandle(), yields);
+        err = ESP_OK;
+    }
+
+    portEXIT_CRITICAL(&s_claim_lock);
+    return err;
 }

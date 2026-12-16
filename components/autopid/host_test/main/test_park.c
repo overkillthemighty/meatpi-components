@@ -242,6 +242,8 @@ static void test_park_app_waits(void)
     TEST_ASSERT_FALSE(ap_park_app_waits(true, false, 5));
 }
 
+void run_park_back_tests(void);
+
 void run_park_tests(void)
 {
     RUN_TEST(test_park_may);
@@ -249,4 +251,5 @@ void run_park_tests(void)
     RUN_TEST(test_park_lines);
     RUN_TEST(test_park_due);
     RUN_TEST(test_park_app_waits);
+    run_park_back_tests();
 }

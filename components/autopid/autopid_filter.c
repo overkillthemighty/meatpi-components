@@ -66,6 +66,7 @@
 
 #include "autopid_bus.h"
 #include "autopid_chain_private.h"
+#include "autopid_park.h"
 #include "autopid_poller.h"
 #include "autopid_private.h"
 #include "autopid_runner_private.h"
@@ -322,7 +323,15 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
 
     (void)battery_monitor_voltage(&volts);
 
-    if (ap_be()->claim_monitor(AP_FLT_CLAIM_TIMEOUT) != ESP_OK)
+    /* the poller's own window gives way to a command (2026-12-15): marked
+       as it is taken, ended early by a waiting command, and the chip handed
+       back restored. A test's window is the user's own call: unmarked */
+    bool yielding = (tr == NULL && ap_be()->claim_monitor_yielding != NULL);
+    esp_err_t claimed = yielding
+        ? ap_be()->claim_monitor_yielding(AP_FLT_CLAIM_TIMEOUT)
+        : ap_be()->claim_monitor(AP_FLT_CLAIM_TIMEOUT);
+
+    if (claimed != ESP_OK)
     {
         flt_settings_back(tr, proto_back);
         ap_runner_reset();      /* ATCRA changed under the PID runner */
@@ -356,6 +365,11 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
                     ap_sched_client_hold(ap_be()->client_idle_ms()))
                 {
                     break;
+                }
+
+                if (ap_window_ends_for_command(tr == NULL))
+                {
+                    break; /* a command waits: the normal close follows */
                 }
 
                 if (xQueueReceive(s_q, &c, pdMS_TO_TICKS(50)) != pdTRUE)
@@ -418,6 +432,11 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
        since 2026-10-24) */
     flt_settings_back(tr, proto_back);
     ap_runner_reset();          /* replay PID inits on the next poll    */
+
+    if (yielding)
+    {
+        ap_park_chip_back(true, false); /* the keep ends, the chip home */
+    }
 
     return got ? ESP_OK : listened ? ESP_ERR_TIMEOUT : ESP_FAIL;
 }

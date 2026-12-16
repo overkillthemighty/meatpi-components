@@ -47,6 +47,8 @@ void test_claim_other_monitor_does_not_yield(void);
 void test_claim_park_monitor_held_past_the_wait_is_busy(void);
 void test_claim_park_restore_keep_runs_out(void);
 void test_claim_command_at_park_start_is_a_waiter_never_refused(void);
+void test_claim_third_task_is_kept_out_during_the_keep(void);
+void test_claim_txn_to_monitor_in_one_step(void);
 void test_request_bringup_clears_what_is_owed(void);
 void test_bus_request_classification(void);
 void test_save_lost_answer_is_not_written_twice(void);
@@ -145,6 +147,8 @@ void app_main(void)
     RUN_TEST(test_claim_park_monitor_held_past_the_wait_is_busy);
     RUN_TEST(test_claim_park_restore_keep_runs_out);
     RUN_TEST(test_claim_command_at_park_start_is_a_waiter_never_refused);
+    RUN_TEST(test_claim_third_task_is_kept_out_during_the_keep);
+    RUN_TEST(test_claim_txn_to_monitor_in_one_step);
     RUN_TEST(test_request_bringup_clears_what_is_owed);
     RUN_TEST(test_bus_request_classification);
     RUN_TEST(test_save_lost_answer_is_not_written_twice);
