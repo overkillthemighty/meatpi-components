@@ -8,6 +8,7 @@ idf_component_register(
          "autopid_bounds.c"
          "autopid_baseline.c"
          "autopid_publish.c"
+         "autopid_ext_core.c"
          "autopid_transcript.c"
          "autopid_runner_j1939.c"
          "autopid_j1939_core.c"

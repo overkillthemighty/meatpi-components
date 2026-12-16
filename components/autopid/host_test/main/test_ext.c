@@ -1,0 +1,249 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file test_ext.c
+ * @brief The external-value table (2026-12-16): put / get / expiry / reuse,
+ *        the cap of 4 script values beside the 6 GPS names, every refusal,
+ *        a system put taking a script's name, clear, and `changed` on
+ *        re-appearance.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "unity.h"
+
+#include "autopid_ext_core.h"
+
+#define SEC 1000000LL
+
+static ap_ext_slot_t t[AP_MAX_EXTERNAL];
+
+static void fresh(void)
+{
+    memset(t, 0, sizeof(t));
+}
+
+static int put_s(const char *n, double v, uint32_t ttl_s, int64_t now,
+                 bool *ch)
+{
+    return ap_ext_table_put(t, AP_MAX_EXTERNAL, n, "u", v,
+                            AP_EXT_OWNER_SCRIPT, ap_ext_ttl_us(ttl_s), now,
+                            ch);
+}
+
+static int put_g(const char *n, double v, int64_t now)
+{
+    return ap_ext_table_put(t, AP_MAX_EXTERNAL, n, "", v,
+                            AP_EXT_OWNER_SYSTEM, 0, now, NULL);
+}
+
+static int live_count(int64_t now)
+{
+    int c = 0;
+
+    for (int i = 0; i < AP_MAX_EXTERNAL; i++)
+    {
+        c += ap_ext_live(&t[i], now) ? 1 : 0;
+    }
+
+    return c;
+}
+
+static void put_gps(void)
+{
+    static const char *const g[6] = {"gps_latitude", "gps_longitude",
+                                     "gps_altitude", "gps_speed",
+                                     "gps_heading", "gps_satellites"};
+
+    for (int i = 0; i < 6; i++)
+    {
+        TEST_ASSERT_TRUE(put_g(g[i], i, 5 * SEC) >= 0);
+    }
+}
+
+static void test_ext_put_get_expiry_reuse(void)
+{
+    bool ch = false;
+
+    fresh();
+    int s = put_s("SOC_BEST", 71.5, 120, 10 * SEC, &ch);
+    TEST_ASSERT_TRUE(s >= 0);
+    TEST_ASSERT_TRUE(ch);
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, 12, "SOC_BEST", 10 * SEC));
+    TEST_ASSERT_EQUAL_INT64(130 * SEC, t[s].expires_us);
+    TEST_ASSERT_EQUAL_STRING("u", t[s].unit);
+    /* live one tick before the expiry, gone at it */
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, 12, "SOC_BEST",
+                                               130 * SEC - 1));
+    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, 12, "SOC_BEST", 130 * SEC));
+    TEST_ASSERT_FALSE(ap_ext_live(&t[s], 130 * SEC));
+    TEST_ASSERT_EQUAL_INT(0, live_count(131 * SEC));
+
+    /* the expired slot is a free slot: another name takes it */
+    TEST_ASSERT_EQUAL_INT(s, put_s("OTHER", 1, 0, 131 * SEC, NULL));
+    TEST_ASSERT_EQUAL_STRING("OTHER", t[s].name);
+    TEST_ASSERT_EQUAL_INT64(0, t[s].expires_us); /* ttl 0 = never */
+    TEST_ASSERT_TRUE(ap_ext_live(&t[s], 100000 * SEC));
+}
+
+static void test_ext_refresh_and_changed(void)
+{
+    bool ch = false;
+
+    fresh();
+    int s = put_s("A", 5, 10, 0, &ch);
+    TEST_ASSERT_TRUE(ch);
+    TEST_ASSERT_EQUAL_INT(s, put_s("A", 5, 10, 4 * SEC, &ch));
+    TEST_ASSERT_FALSE(ch);                              /* same value */
+    TEST_ASSERT_EQUAL_INT64(14 * SEC, t[s].expires_us); /* refreshed */
+    TEST_ASSERT_EQUAL_INT64(4 * SEC, t[s].ts_us);
+    put_s("A", 6, 10, 5 * SEC, &ch);
+    TEST_ASSERT_TRUE(ch);
+    /* back after its expiry with the same value: changed */
+    put_s("A", 6, 10, 20 * SEC, &ch);
+    TEST_ASSERT_TRUE(ch);
+}
+
+static void test_ext_ttl_clamp(void)
+{
+    TEST_ASSERT_EQUAL_INT64(0, ap_ext_ttl_us(0));
+    TEST_ASSERT_EQUAL_INT64(1 * SEC, ap_ext_ttl_us(1));
+    TEST_ASSERT_EQUAL_INT64(300 * SEC, ap_ext_ttl_us(300));
+    TEST_ASSERT_EQUAL_INT64(86400 * SEC, ap_ext_ttl_us(86400));
+    TEST_ASSERT_EQUAL_INT64(86400 * SEC, ap_ext_ttl_us(86401));
+    TEST_ASSERT_EQUAL_INT64(86400 * SEC, ap_ext_ttl_us(0xFFFFFFFFu));
+}
+
+static void test_ext_cap_of_four_beside_gps(void)
+{
+    fresh();
+    put_gps();
+    TEST_ASSERT_TRUE(put_s("S1", 1, 60, 6 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S2", 2, 60, 6 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S3", 3, 60, 6 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S4", 4, 60, 6 * SEC, NULL) >= 0);
+    TEST_ASSERT_EQUAL_INT(10, live_count(6 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S5", 5, 60, 6 * SEC, NULL));
+    /* a live name is updated, not counted again */
+    TEST_ASSERT_TRUE(put_s("S4", 44, 60, 7 * SEC, NULL) >= 0);
+    /* cleared: room for one again; expired: the same */
+    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, 12, "S1", 8 * SEC));
+    TEST_ASSERT_TRUE(put_s("S5", 5, 60, 8 * SEC, NULL) >= 0);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S6", 6, 60, 8 * SEC, NULL));
+    TEST_ASSERT_TRUE(put_s("S6", 6, 60, 70 * SEC, NULL) >= 0);
+}
+
+static void test_ext_table_full(void)
+{
+    fresh();
+
+    for (int i = 0; i < 12; i++)
+    {
+        char n[8];
+
+        snprintf(n, sizeof(n), "g%d", i);
+        TEST_ASSERT_TRUE(put_g(n, i, SEC) >= 0);
+    }
+
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_FULL, put_g("one_more", 1, SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_FULL, put_s("S", 1, 5, SEC, NULL));
+}
+
+static void test_ext_system_owns_its_names(void)
+{
+    bool ch = false;
+
+    fresh();
+    put_gps();
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED,
+                          put_s("gps_latitude", 1, 60, 6 * SEC, NULL));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED,
+                          ap_ext_table_clear(t, 12, "gps_latitude", 6 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
+                          ap_ext_table_clear(t, 12, "nothing", 6 * SEC));
+    TEST_ASSERT_EQUAL_DOUBLE(0, t[0].value);
+
+    /* a system put takes a live script name: system wins, never expires */
+    int s = put_s("X", 1, 10, 6 * SEC, &ch);
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_put(t, 12, "X", "", 9,
+                          AP_EXT_OWNER_SYSTEM, 0, 7 * SEC, &ch));
+    TEST_ASSERT_TRUE(ch);
+    TEST_ASSERT_EQUAL_UINT8(AP_EXT_OWNER_SYSTEM, t[s].owner);
+    TEST_ASSERT_EQUAL_INT64(0, t[s].expires_us);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED, put_s("X", 2, 10, 8 * SEC, NULL));
+    /* and it no longer counts against the script cap */
+    TEST_ASSERT_TRUE(put_s("S1", 1, 60, 8 * SEC, NULL) >= 0);
+}
+
+static void test_ext_clear(void)
+{
+    fresh();
+    put_s("C", 1, 0, SEC, NULL);
+    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, 12, "C", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, 12, "C", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
+                          ap_ext_table_clear(t, 12, "C", 2 * SEC));
+    /* an expired one is not found either */
+    put_s("D", 1, 5, SEC, NULL);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
+                          ap_ext_table_clear(t, 12, "D", 6 * SEC));
+}
+
+static void test_ext_name_check(void)
+{
+    char n32[40];
+    char n31[40];
+
+    memset(n32, 'a', 32);
+    n32[32] = '\0';
+    memset(n31, 'b', 31);
+    n31[31] = '\0';
+
+    TEST_ASSERT_NULL(ap_ext_name_check("SOC_BEST"));
+    TEST_ASSERT_NULL(ap_ext_name_check("a1_Z9"));
+    TEST_ASSERT_NULL(ap_ext_name_check(n31));
+    TEST_ASSERT_EQUAL_STRING("name is empty", ap_ext_name_check(NULL));
+    TEST_ASSERT_EQUAL_STRING("name is empty", ap_ext_name_check(""));
+    TEST_ASSERT_EQUAL_STRING("name is longer than 31 characters",
+                             ap_ext_name_check(n32));
+    TEST_ASSERT_EQUAL_STRING("name may hold only A-Z, a-z, 0-9 and _",
+                             ap_ext_name_check("a b"));
+    TEST_ASSERT_EQUAL_STRING("name may hold only A-Z, a-z, 0-9 and _",
+                             ap_ext_name_check("a.b"));
+    TEST_ASSERT_EQUAL_STRING("name may hold only A-Z, a-z, 0-9 and _",
+                             ap_ext_name_check("a-b"));
+    TEST_ASSERT_EQUAL_STRING("name may hold only A-Z, a-z, 0-9 and _",
+                             ap_ext_name_check("na\xC3\xA9"));
+}
+
+void run_ext_tests(void)
+{
+    RUN_TEST(test_ext_put_get_expiry_reuse);
+    RUN_TEST(test_ext_refresh_and_changed);
+    RUN_TEST(test_ext_ttl_clamp);
+    RUN_TEST(test_ext_cap_of_four_beside_gps);
+    RUN_TEST(test_ext_table_full);
+    RUN_TEST(test_ext_system_owns_its_names);
+    RUN_TEST(test_ext_clear);
+    RUN_TEST(test_ext_name_check);
+}

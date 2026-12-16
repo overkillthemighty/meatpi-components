@@ -33,16 +33,21 @@
  * value(name) reads any pull value the rules' templates see
  * ("autopid.SOC", "battery.voltage", "time.iso"): the string, or nil when
  * nothing provides it.
+ *
+ * setvalue(name, value[, unit[, ttl_s]]) / clearvalue(name) (2026-12-16) put a
+ * script's number among the AutoPID values, where it expires after ttl_s.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "berry.h"
 
+#include "autopid.h"
 #include "event_manager.h"
 
 #include "script_engine.h"
 #include "script_engine_private.h"
+#include "script_engine_value_core.h"
 
 #define SE_EXT_MAX   6
 #define SE_EXT_OUT   256
@@ -142,6 +147,56 @@ static int b_value(bvm *vm)
     be_return(vm);
 }
 
+/* setvalue(name, value[, unit[, ttl_s]]) -> true, or false when autopid
+ * refused it (one warning line names the reason: scripts run on timers and
+ * keep going). A wrong type raises, like value(). 2026-12-16 */
+static int b_setvalue(bvm *vm)
+{
+    se_check_budget(vm);
+
+    int top = be_top(vm);
+
+    if (top < 2 || top > 4 || !be_isstring(vm, 1) ||
+        !(be_isint(vm, 2) || be_isreal(vm, 2)) ||
+        (top >= 3 && !be_isstring(vm, 3)) || (top == 4 && !be_isint(vm, 4)))
+    {
+        be_raise(vm, "type_error", "setvalue(name, value[, unit[, ttl_s]])");
+    }
+
+    uint32_t ttl = SE_SETVALUE_TTL_DEFAULT;
+
+    if (top == 4)
+    {
+        const char *why = se_setvalue_ttl_check(be_toint(vm, 4), &ttl);
+
+        if (why != NULL)
+        {
+            be_raise(vm, "type_error", why);
+        }
+    }
+
+    double v = be_isint(vm, 2) ? (double)be_toint(vm, 2) : be_toreal(vm, 2);
+    esp_err_t err = autopid_set_script_value(
+        be_tostring(vm, 1), top >= 3 ? be_tostring(vm, 3) : "", v, ttl);
+
+    be_pushbool(vm, err == ESP_OK);
+    be_return(vm);
+}
+
+/* clearvalue(name) -> true when a script value of that name was removed */
+static int b_clearvalue(bvm *vm)
+{
+    se_check_budget(vm);
+
+    if (be_top(vm) != 1 || !be_isstring(vm, 1))
+    {
+        be_raise(vm, "type_error", "clearvalue(name)");
+    }
+
+    be_pushbool(vm, autopid_clear_script_value(be_tostring(vm, 1)) == ESP_OK);
+    be_return(vm);
+}
+
 static void reg(bvm *vm, const char *name, bntvfunc f)
 {
     be_pushntvfunction(vm, f);
@@ -152,6 +207,8 @@ static void reg(bvm *vm, const char *name, bntvfunc f)
 void se_ext_bindings_register(bvm *vm)
 {
     reg(vm, "value", b_value);
+    reg(vm, "setvalue", b_setvalue);
+    reg(vm, "clearvalue", b_clearvalue);
     se_led_bindings_register(vm);
     for (int i = 0; i < s_n_ext; i++)
     {

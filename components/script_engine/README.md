@@ -109,11 +109,12 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 54 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 56 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
 its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
-each refusal with its sentence).
+each refusal with its sentence); since 2026-12-16 the `setvalue()` ttl rule (`test_value.c`: 0, 1, 300 and
+86400 as given, above 86400 clamped, a negative refused with its sentence).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)
 
@@ -397,3 +398,41 @@ list, and that file is over the line limit; like `value()` and `mesh_reply()`
 they live in `script_engine_ext.c` / `script_engine_led.c`. Files:
 `script_engine_led.c` (the Berry glue, `led_manager` is a new requirement),
 `script_engine_led_core.c` (pure, host-tested).
+
+## `setvalue()` and `clearvalue()` (2026-12-16)
+
+`setvalue(name, value[, unit[, ttl_s]])` publishes a number of the script as an
+AutoPID value: it is in `GET /api/autopid` (`external: true`), the HA
+`autopid_data`, the SD log, the `autopid.param` event, `${autopid.NAME}` and
+`value('autopid.NAME')`, like a polled parameter. `name` is a string of 1..31
+characters `A-Z a-z 0-9 _`; `value` an int or a real; `unit` a string (default
+`""`); `ttl_s` an int, default 300, `0` = never expires, above 86400 it is
+86400. A value nobody refreshes within `ttl_s` goes missing everywhere. It
+returns `true`, or `false` when autopid refused it (one warning line in the log
+gives the reason: the name is a configured parameter or a system value such as
+`gps_latitude`, a 5th script value (4 at most), the value is NaN/inf, a bad
+name); the script goes on. A wrong argument type, or a negative `ttl_s`, raises
+`type_error`. `clearvalue(name)` removes one: `true` when it was there. Like
+`value()` and `led()` they are in `script_engine_ext.c`, not in the reference
+table of the web UI (`se_bindings_selfcheck()` in `script_engine_bind.c`).
+
+```
+# SOC_BEST: the single-wire SOC unless it is the 0xFF sentinel, else the UDS one
+def best()
+  var sw = value('autopid.SW_SOC')
+  if sw != nil && real(sw) < 99.7
+    setvalue('SOC_BEST', real(sw), '%', 120)
+    return
+  end
+  var d = value('autopid.SOC_D')
+  if d != nil
+    setvalue('SOC_BEST', real(d), '%', 120)
+    return
+  end
+  clearvalue('SOC_BEST')
+end
+```
+
+Files: `script_engine_ext.c` (the Berry glue), `script_engine_value_core.c`
+(the ttl rule, pure, host-tested). The glue itself is not host-tested: the
+host suite has no Berry VM.

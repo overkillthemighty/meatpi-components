@@ -46,6 +46,10 @@ void test_led_modes(void);
 void test_led_bounds(void);
 void test_led_refusals(void);
 
+/* test_value.c: setvalue() ttl rule (2026-12-16) */
+void test_value_ttl_ok(void);
+void test_value_ttl_clamp_and_refusal(void);
+
 /* test_flash.c: ISO-TP frames, the flash lock, the checksums */
 void test_tp_single_frame_padded(void);
 void test_tp_extended_address_single(void);
@@ -196,6 +200,8 @@ void app_main(void)
     RUN_TEST(test_led_modes);
     RUN_TEST(test_led_bounds);
     RUN_TEST(test_led_refusals);
+    RUN_TEST(test_value_ttl_ok);
+    RUN_TEST(test_value_ttl_clamp_and_refusal);
 
     UNITY_END();
 }

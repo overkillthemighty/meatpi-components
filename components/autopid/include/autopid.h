@@ -120,10 +120,32 @@ esp_err_t autopid_get_value(const char *param, double *out_value,
  * (→ data_logger), emits `autopid.param` on change (→ event rules), and
  * is readable via `autopid_get_value()` (→ dashboard). So a published
  * value reaches everywhere polled parameters do, with no per-consumer
- * work. Up to 12 distinct names; ESP_ERR_NO_MEM when that table is full.
+ * work. Up to 12 distinct names (4 of them may be a script's); ESP_ERR_NO_MEM
+ * when that table is full. A system value never expires and takes over the
+ * name of a live script value.
  */
 esp_err_t autopid_publish_external(const char *name, const char *unit,
                                    double value);
+
+/**
+ * Publish a value from a script (Berry `setvalue()`, 2026-12-16): the same
+ * downstream as autopid_publish_external() (snapshot, detail with
+ * `external: true`, value sink, `autopid.param` event, autopid_get_value()),
+ * but it EXPIRES: @p ttl_s seconds after the last call the value is gone
+ * from all of them, so a script that stops never leaves a stale number.
+ * @p ttl_s 0 = never expires, else clamped to 1..86400. @p name is 1..31
+ * characters of [A-Za-z0-9_]; @p unit may be NULL. A value that comes back
+ * after expiring counts as changed. A script may hold 4 names at a time.
+ * ESP_ERR_INVALID_ARG: bad name or a NaN/inf value. ESP_ERR_INVALID_STATE:
+ * the name is a configured AutoPID parameter or a live system value (GPS).
+ * ESP_ERR_NO_MEM: a 5th script value, or the table (12) is full.
+ */
+esp_err_t autopid_set_script_value(const char *name, const char *unit,
+                                   double value, uint32_t ttl_s);
+
+/** Remove a script's value now. ESP_ERR_NOT_FOUND when no live script value
+ *  has that name; ESP_ERR_INVALID_STATE for a system name. */
+esp_err_t autopid_clear_script_value(const char *name);
 
 /**
  * Value sink: called for EVERY accepted sample (post-plausibility-

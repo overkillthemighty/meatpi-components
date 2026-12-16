@@ -56,6 +56,7 @@
 
 #include "autopid_hs.h"
 #include "autopid_private.h"
+#include "autopid_ext_core.h"
 #include "autopid_poller.h"
 #include "autopid_runner_private.h" /* ap_base_proto */
 
@@ -500,7 +501,7 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
 
     bool changed = false;
 
-    if (ap_ext_put(name, unit, value, esp_timer_get_time(), &changed) < 0)
+    if (ap_ext_put(name, unit, value, AP_EXT_OWNER_SYSTEM, 0, &changed) < 0)
     {
         return ESP_ERR_NO_MEM; /* external table full */
     }
@@ -509,6 +510,69 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
        the autopid.param event (event_manager rules) */
     ap_events_external(name, unit != NULL ? unit : "", value, changed);
     return ESP_OK;
+}
+
+/* 2026-12-16: a script's value; the refusals are the table's (core) plus the
+ * two that need the config: a name of a configured parameter. */
+esp_err_t autopid_set_script_value(const char *name, const char *unit,
+                                   double value, uint32_t ttl_s)
+{
+    const char *why = ap_ext_name_check(name);
+
+    if (why == NULL && !isfinite(value))
+    {
+        why = "value is not a finite number";
+    }
+
+    if (why != NULL)
+    {
+        ESP_LOGW(TAG, "script value refused: %s", why);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int cfg_slot = ap_cache_find(&s_cfg, name);
+    xSemaphoreGive(s_lock);
+
+    if (cfg_slot >= 0)
+    {
+        ESP_LOGW(TAG, "script value refused: %s is a configured parameter",
+                 name);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    bool changed = false;
+    int rc = ap_ext_put(name, unit, value, AP_EXT_OWNER_SCRIPT,
+                        ap_ext_ttl_us(ttl_s), &changed);
+
+    if (rc == AP_EXT_ERR_OWNED)
+    {
+        ESP_LOGW(TAG, "script value refused: %s belongs to the system", name);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (rc < 0)
+    {
+        ESP_LOGW(TAG, "script value refused: %s",
+                 rc == AP_EXT_ERR_CAP ? "4 script values are already set"
+                                      : "the value table is full");
+        return ESP_ERR_NO_MEM;
+    }
+
+    ap_events_external(name, unit != NULL ? unit : "", value, changed);
+    return ESP_OK;
+}
+
+esp_err_t autopid_clear_script_value(const char *name)
+{
+    int rc = ap_ext_clear(name);
+
+    if (rc == AP_EXT_ERR_OWNED)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return rc == 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t autopid_stats(autopid_stats_t *out)

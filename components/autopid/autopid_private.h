@@ -326,7 +326,8 @@ int   ap_cache_find(const ap_config_t *cfg, const char *param);
  * they ride the same autopid_data push, ${autopid.*} pulls, value sink,
  * and autopid.param events as polled parameters. */
 int   ap_ext_put(const char *name, const char *unit, double value,
-                 int64_t ts_us, bool *out_changed);
+                 uint8_t owner, int64_t ttl_us, bool *out_changed);
+int   ap_ext_clear(const char *name);
 bool  ap_ext_get(const char *name, double *value, int64_t *ts_us);
 
 /* config file IO (autopid_config.c, target half) */

@@ -8,6 +8,7 @@ idf_component_register(
          "script_engine_ext.c"
          "script_engine_led.c"
          "script_engine_led_core.c"
+         "script_engine_value_core.c"
          "script_engine_gpio.c"
          "script_engine_doc.c"
          "script_engine_examples.c"

@@ -27,11 +27,13 @@
  *        (API, CLI, ${autopid.data}, Phase-3 events).
  */
 #include "autopid_private.h"
+#include "autopid_ext_core.h"
 
 #include <math.h>
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -62,18 +64,9 @@ static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
  * belong to other tables. */
 static uint32_t s_gen;
 
-/* External injected values (GPS etc.): small, name-keyed, config-agnostic.
- * Shares s_lock with the slot cache. */
-#define AP_MAX_EXTERNAL 12
-
-typedef struct
-{
-    char    name[AP_NAME_LEN];
-    char    unit[AP_UNIT_LEN];
-    double  value;
-    int64_t ts_us;
-    bool    valid;
-} ap_ext_slot_t;
+/* External injected values (GPS etc., and a script's setvalue()): small,
+ * name-keyed, config-agnostic. Shares s_lock with the slot cache. The table
+ * logic (owner, expiry, refusals) is autopid_ext_core.c, 2026-12-16. */
 
 static ap_ext_slot_t s_ext[AP_MAX_EXTERNAL] EXT_RAM_BSS_ATTR;
 
@@ -99,60 +92,35 @@ void ap_cache_clear(uint32_t gen)
 }
 
 int ap_ext_put(const char *name, const char *unit, double value,
-               int64_t ts_us, bool *out_changed)
+               uint8_t owner, int64_t ttl_us, bool *out_changed)
 {
     if (name == NULL || name[0] == '\0')
     {
-        return -1;
+        return AP_EXT_ERR_FULL;
     }
+
+    int64_t now = esp_timer_get_time();
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    int slot = -1;
-    int free_slot = -1;
-
-    for (int i = 0; i < AP_MAX_EXTERNAL; i++)
-    {
-        if (s_ext[i].valid && strcmp(s_ext[i].name, name) == 0)
-        {
-            slot = i;
-            break;
-        }
-
-        if (free_slot < 0 && !s_ext[i].valid)
-        {
-            free_slot = i;
-        }
-    }
-
-    if (slot < 0)
-    {
-        slot = free_slot;
-    }
-
-    if (slot < 0)
-    {
-        xSemaphoreGive(s_lock); /* table full */
-        return -1;
-    }
-
-    bool changed = !(s_ext[slot].valid && s_ext[slot].value == value);
-
-    strlcpy(s_ext[slot].name, name, sizeof(s_ext[slot].name));
-    strlcpy(s_ext[slot].unit, unit != NULL ? unit : "",
-            sizeof(s_ext[slot].unit));
-    s_ext[slot].value = value;
-    s_ext[slot].ts_us = ts_us;
-    s_ext[slot].valid = true;
-
+    int slot = ap_ext_table_put(s_ext, AP_MAX_EXTERNAL, name, unit, value,
+                                owner, ttl_us, now, out_changed);
     xSemaphoreGive(s_lock);
+    return slot;
+}
 
-    if (out_changed != NULL)
+int ap_ext_clear(const char *name)
+{
+    if (name == NULL)
     {
-        *out_changed = changed;
+        return AP_EXT_ERR_NOTFOUND;
     }
 
-    return slot;
+    int64_t now = esp_timer_get_time();
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int rc = ap_ext_table_clear(s_ext, AP_MAX_EXTERNAL, name, now);
+    xSemaphoreGive(s_lock);
+    return rc;
 }
 
 bool ap_ext_get(const char *name, double *value, int64_t *ts_us)
@@ -162,31 +130,27 @@ bool ap_ext_get(const char *name, double *value, int64_t *ts_us)
         return false;
     }
 
+    int64_t now = esp_timer_get_time();
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    bool found = false;
+    int i = ap_ext_table_find(s_ext, AP_MAX_EXTERNAL, name, now);
 
-    for (int i = 0; i < AP_MAX_EXTERNAL; i++)
+    if (i >= 0)
     {
-        if (s_ext[i].valid && strcmp(s_ext[i].name, name) == 0)
+        if (value != NULL)
         {
-            if (value != NULL)
-            {
-                *value = s_ext[i].value;
-            }
+            *value = s_ext[i].value;
+        }
 
-            if (ts_us != NULL)
-            {
-                *ts_us = s_ext[i].ts_us;
-            }
-
-            found = true;
-            break;
+        if (ts_us != NULL)
+        {
+            *ts_us = s_ext[i].ts_us;
         }
     }
 
     xSemaphoreGive(s_lock);
-    return found;
+    return i >= 0;
 }
 
 bool ap_cache_put(uint32_t gen, uint16_t slot, double value, int64_t ts_us)
@@ -264,9 +228,11 @@ cJSON *ap_cache_snapshot(const ap_config_t *cfg)
     }
 
     /* injected values (GPS etc.) ride the same autopid_data object */
+    int64_t now = esp_timer_get_time();
+
     for (int i = 0; i < AP_MAX_EXTERNAL; i++)
     {
-        if (s_ext[i].valid)
+        if (ap_ext_live(&s_ext[i], now))
         {
             cJSON_AddNumberToObject(out, s_ext[i].name, s_ext[i].value);
         }
@@ -315,9 +281,11 @@ cJSON *ap_cache_detail(const ap_config_t *cfg)
     }
 
     /* external injected values (GPS etc.), listed like real params */
+    int64_t now = esp_timer_get_time();
+
     for (int i = 0; i < AP_MAX_EXTERNAL; i++)
     {
-        if (!s_ext[i].valid)
+        if (!ap_ext_live(&s_ext[i], now))
         {
             continue;
         }

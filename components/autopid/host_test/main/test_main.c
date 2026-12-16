@@ -81,6 +81,8 @@ void run_hs_tests(void);
 /* test_park.c: the chip parked on a second bus (issue #1093): when, where,
    a line's filter, the line splitter, when a frame is evaluated, an app */
 void run_park_tests(void);
+/* test_ext.c: the external-value table (script values, expiry) */
+void run_ext_tests(void);
 /* test_table_gen.c: a row asked before the tables were replaced records
    nothing in the scheduler of the new tables (2026-12-11) */
 void run_table_gen_tests(void);
@@ -2200,6 +2202,7 @@ void app_main(void)
     run_hs_tests();
     run_park_tests();
     run_table_gen_tests();
+    run_ext_tests();
 
     UNITY_END();
 }
