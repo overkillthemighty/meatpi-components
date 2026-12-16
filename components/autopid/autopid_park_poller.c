@@ -63,6 +63,7 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
     in->pause_all = ap_settings_pause_all();
     in->sleeping = (dev_status_manager_get() & DEV_STATUS_BIT_SLEEP) != 0;
     in->waiters = ap_be()->waiters != NULL && ap_be()->waiters() > 0;
+    in->held = ap_be()->command_held != NULL && ap_be()->command_held();
 
     if (!was_parked && base_owed && (in->paused_voltage || in->quiet) &&
         in->enabled && !in->client && !in->busy && !in->sleeping &&
@@ -84,6 +85,21 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
     }
 
     return parked;
+}
+
+void ap_park_chip_back(bool leave)
+{
+    if (leave && ap_be()->waiters != NULL && ap_be()->waiters() > 0)
+    {
+        /* a command waits for the chip (2026-12-15): it must find it home
+           on the car's bus, not left on the park's */
+        ap_bus_leave(NULL);
+    }
+
+    if (ap_be()->monitor_restored != NULL)
+    {
+        ap_be()->monitor_restored(); /* the command may take it now */
+    }
 }
 
 void ap_park_pass_over(bool parked, bool *turn)

@@ -66,6 +66,7 @@ extern "C" {
 /** RX fan-out chunk: small, copied by value into each subscriber's queue. */
 #include "obd_chip_guard.h" /* the EEPROM guard (pure) every TX path runs */
 #include "obd_chip_client.h" /* an app on a bridge and the poller (2026-11-25) */
+#include "obd_chip_yield.h" /* a monitor that gives way (2026-12-15) */
 
 #define OBD_CHIP_CHUNK_SIZE 128
 

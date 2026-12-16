@@ -71,6 +71,8 @@ typedef struct
     bool sleeping;      /* the device is going to sleep                     */
     bool waiters;       /* a task waits for the chip's claim                */
     bool backoff;       /* gave way to somebody a moment ago                */
+    bool held;          /* a command claim is held: not parked behind it
+                           (2026-12-15)                                     */
     uint16_t key;       /* where (ap_park_bus_key): 0 = no filter to feed   */
 } ap_park_in_t;
 
@@ -168,6 +170,12 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
  *  not parked. @return true when parked after the call. */
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
                   void (*base_back)(bool now), bool *bus_out);
+
+/** The park has let the chip go (2026-12-15, autopid_park_poller.c): when a
+ *  task waits for it and @p leave, the chip goes home first; then the chip is
+ *  given to the command that waited for the monitor to end
+ *  (obd_chip_monitor_restored). */
+void ap_park_chip_back(bool leave);
 
 /** Poller task, at the end of a pass: the chip's turn given back (@p turn),
  *  unless @p parked: an app's write let go then would land in the monitor,

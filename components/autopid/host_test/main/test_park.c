@@ -56,6 +56,16 @@ static void test_park_may(void)
     in = ok; in.backoff = true;       TEST_ASSERT_FALSE(ap_park_may(&in));
     in = ok; in.key = 0;              TEST_ASSERT_FALSE(ap_park_may(&in));
 
+    /* a command claim is held (2026-12-15: it ended the park, the UDS Tool
+       or the console has the chip): no park behind it; released, the park
+       comes back on the normal rules, quiet or in the pause */
+    in = ok; in.held = true;          TEST_ASSERT_FALSE(ap_park_may(&in));
+    in.held = false;                  TEST_ASSERT_TRUE(ap_park_may(&in));
+    in = ok; in.paused_voltage = false; in.quiet = true; in.held = true;
+    TEST_ASSERT_FALSE(ap_park_may(&in));
+    in.held = false;                  TEST_ASSERT_TRUE(ap_park_may(&in));
+    in.waiters = true;                TEST_ASSERT_FALSE(ap_park_may(&in));
+
     /* no row for the chip on the car's bus (2026-11-26: its groups
        switched off, ap_sched_chip_quiet): it parks without the pause, and
        pause_mode "all" (a word about the pause) does not stop that */

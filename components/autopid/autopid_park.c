@@ -223,6 +223,8 @@ static void park_close(bool client)
 static void park_end(bool client, const char *why)
 {
     park_close(client);
+
+    ap_park_chip_back(!client);
     s_active = false;
     s_stats.last_end = why;
     ESP_LOGI(TAG, "park: off %s (%s); %lu lines, %lu fed",
@@ -243,6 +245,7 @@ static bool open_failed(void)
     (void)ap_base_request_tr("ATCAF1", resp, sizeof(resp), AP_PARK_SETUP,
                              NULL);
     ap_runner_reset();
+    ap_park_chip_back(false);
     s_left_bus = true;
     return false;
 }
@@ -255,7 +258,7 @@ bool ap_park_left_bus(void)
     return left;
 }
 
-static bool park_open(uint16_t key)
+static bool park_open(uint16_t key, bool yields)
 {
     char resp[64];
 
@@ -291,7 +294,13 @@ static bool park_open(uint16_t key)
                                   AP_PARK_SETUP, NULL) == ESP_OK &&
                strstr(resp, "OK") != NULL;
 
-    if (ap_be()->claim_monitor(AP_PARK_CLAIM) != ESP_OK)
+    /* the park's own monitor gives way to a command (2026-12-15), marked
+       as it is taken; a job's listen and a filter's window do not */
+    esp_err_t claimed = (yields && ap_be()->claim_monitor_yielding != NULL)
+                            ? ap_be()->claim_monitor_yielding(AP_PARK_CLAIM)
+                            : ap_be()->claim_monitor(AP_PARK_CLAIM);
+
+    if (claimed != ESP_OK)
     {
         return open_failed();
     }
@@ -324,7 +333,7 @@ static bool park_start(uint16_t key)
        up; the poller's next idle wait sets the bit again */
     dev_status_manager_clear(DEV_STATUS_BIT_AUTOPID_IDLE);
 
-    if (!park_open(key))
+    if (!park_open(key, true))
     {
         return false;
     }
@@ -507,6 +516,13 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn)
             return true; /* a job wants the chip, or the tables changed */
         }
 
+        if (ap_be()->waiters != NULL && ap_be()->waiters() > 0)
+        {
+            /* a command waits for the monitor to end (2026-12-15): the
+               poller's next look ends the park (ap_park_update) */
+            return true;
+        }
+
         if (ap_park_app_waits(turn, ap_be()->client_idle_ms != NULL,
                               (ap_be()->client_idle_ms != NULL)
                                   ? ap_be()->client_idle_ms()
@@ -587,7 +603,7 @@ bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out)
         return false;
     }
 
-    if (s_active || !park_open(key))
+    if (s_active || !park_open(key, false))
     {
         out->why = "the chip did not start the monitor";
         return false;

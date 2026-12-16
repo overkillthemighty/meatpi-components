@@ -44,7 +44,7 @@ bool ap_park_may(const ap_park_in_t *in)
 
     return in->on && in->enabled && idle &&
            !in->busy && !in->client && !in->sleeping && !in->waiters &&
-           !in->backoff &&
+           !in->backoff && !in->held &&
            in->key != 0;
 }
 
