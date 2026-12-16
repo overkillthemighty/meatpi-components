@@ -158,7 +158,8 @@ static int b_setvalue(bvm *vm)
 
     if (top < 2 || top > 4 || !be_isstring(vm, 1) ||
         !(be_isint(vm, 2) || be_isreal(vm, 2)) ||
-        (top >= 3 && !be_isstring(vm, 3)) || (top == 4 && !be_isint(vm, 4)))
+        (top >= 3 && !be_isstring(vm, 3) && !be_isnil(vm, 3)) ||
+        (top == 4 && !be_isint(vm, 4) && !be_isreal(vm, 4)))
     {
         be_raise(vm, "type_error", "setvalue(name, value[, unit[, ttl_s]])");
     }
@@ -167,17 +168,27 @@ static int b_setvalue(bvm *vm)
 
     if (top == 4)
     {
-        const char *why = se_setvalue_ttl_check(be_toint(vm, 4), &ttl);
+        /* 60 and 60.0 alike; a fraction is cut to whole seconds, and a
+           negative or huge real is kept out of range before the cast */
+        long long t = (long long)be_toint(vm, 4);
+
+        if (be_isreal(vm, 4))
+        {
+            breal r = be_toreal(vm, 4);
+            t = (r < 0) ? -1 : (r > 86400) ? 86400 : (long long)r;
+        }
+        const char *why = se_setvalue_ttl_check(t, &ttl);
 
         if (why != NULL)
         {
-            be_raise(vm, "type_error", why);
+            be_raise(vm, "value_error", why);
         }
     }
 
     double v = be_isint(vm, 2) ? (double)be_toint(vm, 2) : be_toreal(vm, 2);
     esp_err_t err = autopid_set_script_value(
-        be_tostring(vm, 1), top >= 3 ? be_tostring(vm, 3) : "", v, ttl);
+        be_tostring(vm, 1), (top >= 3 && be_isstring(vm, 3)) ? be_tostring(vm, 3) : "",
+        v, ttl);
 
     be_pushbool(vm, err == ESP_OK);
     be_return(vm);

@@ -1086,6 +1086,9 @@ of that bus feeds it, at once when its bytes changed and else once per its
   or not (one that comes a moment later finds the chip home), except behind
   an app's byte: that byte is on the wire, nothing of ours follows it (no
   `ATCAF1`, no way home; the baseline restore owes it), the hold only ends.
+  Known gap (2026-12-16 review): a command that waited through such an end
+  runs on the park's bus with `ATCAF0`/`ATH1`; the app shares the chip with
+  it anyway, and the restore puts the chip back once the app is idle.
   While a command claim is held the chip does not park again
   (`ap_park_in_t.held`, `obd_chip_command_held()`), nor does the poller's
   baseline prelude run; released, the park comes back on the normal rules,

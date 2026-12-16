@@ -405,14 +405,16 @@ they live in `script_engine_ext.c` / `script_engine_led.c`. Files:
 AutoPID value: it is in `GET /api/autopid` (`external: true`), the HA
 `autopid_data`, the SD log, the `autopid.param` event, `${autopid.NAME}` and
 `value('autopid.NAME')`, like a polled parameter. `name` is a string of 1..31
-characters `A-Z a-z 0-9 _`; `value` an int or a real; `unit` a string (default
-`""`); `ttl_s` an int, default 300, `0` = never expires, above 86400 it is
-86400. A value nobody refreshes within `ttl_s` goes missing everywhere. It
+characters `A-Z a-z 0-9 _`; `value` an int or a real; `unit` a string or nil
+(default `""`); `ttl_s` an int or a real (cut to whole seconds), default 300,
+`0` = never expires, above 86400 it is 86400. A value nobody refreshes within
+`ttl_s` goes missing everywhere (HA's webhook sends it once as null, and the
+sensor reads unknown). It
 returns `true`, or `false` when autopid refused it (one warning line in the log
 gives the reason: the name is a configured parameter or a system value such as
 `gps_latitude`, a 5th script value (4 at most), the value is NaN/inf, a bad
-name); the script goes on. A wrong argument type, or a negative `ttl_s`, raises
-`type_error`. `clearvalue(name)` removes one: `true` when it was there. Like
+name); the script goes on. A wrong argument type raises `type_error`, a
+negative `ttl_s` `value_error`. `clearvalue(name)` removes one: `true` when it was there. Like
 `value()` and `led()` they are in `script_engine_ext.c`, not in the reference
 table of the web UI (`se_bindings_selfcheck()` in `script_engine_bind.c`).
 

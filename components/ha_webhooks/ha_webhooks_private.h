@@ -346,6 +346,18 @@ void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap);
  *  were added. @p curr may be NULL (everything went away). */
 int hw_diff_add_gone(cJSON *out, const cJSON *curr, const cJSON *prev);
 
+/** A full autopid_data after a resync: the values that went away since
+ *  @p base (the autopid_data of the last push that was taken, as JSON
+ *  text; NULL = none) are added to @p curr as null. Returns how many. */
+int hw_gone_after_full(cJSON *curr, const char *base);
+
+/** The last build's autopid_data was taken by the receiver: it becomes the
+ *  base of the nulls after a lost push (ha_webhooks_payload.c). */
+void hw_payload_taken(void);
+
+/** A new receiver: forget what the old one took (no nulls from its keys). */
+void hw_payload_forget_taken(void);
+
 #ifdef __cplusplus
 }
 #endif

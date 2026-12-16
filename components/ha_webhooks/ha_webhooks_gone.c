@@ -63,3 +63,17 @@ int hw_diff_add_gone(cJSON *out, const cJSON *curr, const cJSON *prev)
 
     return n;
 }
+
+int hw_gone_after_full(cJSON *curr, const char *base)
+{
+    if (base == NULL || curr == NULL)
+    {
+        return 0;
+    }
+
+    cJSON *prev = cJSON_Parse(base);
+    int n = hw_diff_add_gone(curr, curr, prev);
+
+    cJSON_Delete(prev);
+    return n;
+}

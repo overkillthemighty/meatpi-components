@@ -266,6 +266,7 @@ esp_err_t hw_config_apply_live(const hw_config_t *cfg, bool resync)
     if (resync)
     {
         hw_poster_resync(); /* next post = full snapshot for the new HA */
+        hw_payload_forget_taken(); /* no nulls from the old HA's keys */
     }
 
     return ESP_OK;

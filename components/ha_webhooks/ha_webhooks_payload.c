@@ -70,6 +70,22 @@ static char *s_prev_autopid EXT_RAM_BSS_ATTR;
 static char *s_prev_config EXT_RAM_BSS_ATTR;
 static char *s_prev_gps EXT_RAM_BSS_ATTR;
 static volatile bool s_resync; /* next build = full snapshot */
+/* autopid_data as the last push that was TAKEN carried it (2026-12-16):
+   the base of the nulls in a full push after a lost one. Poster task
+   only; another task asks for it to be forgotten through the flag. */
+static char *s_taken_autopid EXT_RAM_BSS_ATTR;
+static volatile bool s_forget_taken;
+
+void hw_payload_taken(void)
+{
+    free(s_taken_autopid);
+    s_taken_autopid = s_prev_autopid != NULL ? strdup(s_prev_autopid) : NULL;
+}
+
+void hw_payload_forget_taken(void)
+{
+    s_forget_taken = true; /* acted on by the next build (poster task) */
+}
 
 /* the firmware update keys' provider (the composition root's, 2026-10-18) */
 static ha_webhooks_fw_provider_t s_fw_provider;
@@ -494,25 +510,6 @@ static cJSON *diff_object(const cJSON *curr, const char *prev_json,
     return out;
 }
 
-/** A full autopid_data after a resync: the values that went away since
- *  @p base (the last diff baseline, NULL = none) are added to @p curr as
- *  null, so the full push carries them too. */
-static void add_gone_after_full(cJSON *curr, const char *base)
-{
-    if (base == NULL || curr == NULL)
-    {
-        return;
-    }
-
-    cJSON *prev = cJSON_Parse(base);
-
-    if (prev != NULL)
-    {
-        (void)hw_diff_add_gone(curr, curr, prev);
-        cJSON_Delete(prev);
-    }
-}
-
 /** Add @p curr to @p root under @p name as full (dup) or diff; update the
  *  matching prev-cache (@p prev_cache NULL = the configured `full` mode,
  *  which keeps none). Empty sections are omitted (legacy behaviour). */
@@ -590,10 +587,15 @@ char *hw_payload_build(bool full_mode)
     if (s_resync)
     {
         s_resync = false;
-        if (!full_mode)
+        if (s_forget_taken)
         {
-            gone_base = s_prev_autopid;
-            s_prev_autopid = NULL;
+            s_forget_taken = false;
+            free(s_taken_autopid);
+            s_taken_autopid = NULL;
+        }
+        if (!full_mode && s_taken_autopid != NULL)
+        {
+            gone_base = strdup(s_taken_autopid);
         }
         drop_prev_caches();
         full = true;
@@ -658,7 +660,7 @@ char *hw_payload_build(bool full_mode)
 
     if (autopid_snapshot(&data) == ESP_OK && data != NULL)
     {
-        add_gone_after_full(data, gone_base);
+        hw_gone_after_full(data, gone_base);
         add_section(root, "autopid_data", data, full, autopid_cache, true);
         cJSON_Delete(data);
     }

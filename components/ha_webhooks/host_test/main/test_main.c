@@ -616,6 +616,20 @@ static void test_gone_skips_keys_already_in_the_diff(void)
     cJSON_Delete(prev);
 }
 
+/* the review's case: X=5 taken, X expires, the push with its null is lost;
+   the full push after it is built against what was TAKEN, so X goes out
+   as null again (the lost build's own baseline no longer has X) */
+static void test_gone_after_a_lost_push(void)
+{
+    cJSON *full = cJSON_Parse("{\"A\":1}");
+
+    TEST_ASSERT_EQUAL(1, hw_gone_after_full(full, "{\"A\":1,\"X\":5}"));
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(full, "X")));
+    TEST_ASSERT_EQUAL(0, hw_gone_after_full(full, NULL));
+    TEST_ASSERT_EQUAL(0, hw_gone_after_full(full, "not json"));
+    cJSON_Delete(full);
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -633,5 +647,6 @@ void app_main(void)
     RUN_TEST(test_gone_key_becomes_null);
     RUN_TEST(test_gone_nothing_to_add);
     RUN_TEST(test_gone_skips_keys_already_in_the_diff);
+    RUN_TEST(test_gone_after_a_lost_push);
     UNITY_END();
 }

@@ -124,6 +124,7 @@ void hw_push_over(bool ok)
     if (ok)
     {
         atomic_store(&s_taken, atomic_load(&s_built));
+        hw_payload_taken(); /* the base of the nulls after a lost push */
         return;
     }
 
