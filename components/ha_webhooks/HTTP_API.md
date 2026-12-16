@@ -309,6 +309,14 @@ then carries `status` (+ `config`) only - a status-only push is valid
   registration always sends a full **resync**, and the push after it is
   a diff (since 2026-10-11; until then the resync never primed the diff
   caches and the next push went out whole once more).
+  **A value that went away is a change** (2026-12-16, `autopid_data`
+  only): a key the previous post had and this one doesn't goes out once
+  as `null`, and HA shows the sensor as unknown instead of keeping the
+  last number. That happens when a script's value (`setvalue()`) expires
+  and when a new AutoPID config drops a parameter. A full push after a
+  resync carries those nulls too, so a lost push doesn't lose them.
+  `status` and `config` keys still just drop out (HA keeps e.g. the last
+  `sta_ip`). In `full` mode a value that went away is simply absent.
 - **`gzip`** (settings, default off, works in EITHER data mode): the
   body is compressed (`Content-Encoding: gzip`) via the ROM miniz
   deflate, contract-v2 ask #9 item 4, the LTE data saver (JSON

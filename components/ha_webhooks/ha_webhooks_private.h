@@ -338,6 +338,14 @@ void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp);
  *  id. */
 void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap);
 
+/* ---- values that went away (ha_webhooks_gone.c, pure) -------------------- */
+
+/** Add a null to @p out for every key of @p prev that @p curr no longer has
+ *  (skipping keys already null in @p prev or already in @p out): a value
+ *  that went away is a change, and HA shows it as unknown. Returns how many
+ *  were added. @p curr may be NULL (everything went away). */
+int hw_diff_add_gone(cJSON *out, const cJSON *curr, const cJSON *prev);
+
 #ifdef __cplusplus
 }
 #endif

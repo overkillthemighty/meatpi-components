@@ -548,6 +548,74 @@ static void test_reply_refused(void)
     TEST_ASSERT_EQUAL_STRING("same", hw_reply_str(HW_REPLY_SAME));
 }
 
+/* ---- values that went away (ha_webhooks_gone.c, 2026-12-16) ------------- */
+
+static int gone_run(const char *curr_json, const char *prev_json, cJSON **out)
+{
+    cJSON *curr = curr_json != NULL ? cJSON_Parse(curr_json) : NULL;
+    cJSON *prev = prev_json != NULL ? cJSON_Parse(prev_json) : NULL;
+
+    *out = cJSON_CreateObject();
+    int n = hw_diff_add_gone(*out, curr, prev);
+
+    cJSON_Delete(curr);
+    cJSON_Delete(prev);
+    return n;
+}
+
+static void test_gone_key_becomes_null(void)
+{
+    cJSON *out = NULL;
+
+    TEST_ASSERT_EQUAL(1, gone_run("{\"A\":1,\"B\":2}",
+                             "{\"A\":1,\"B\":2,\"SOC_BEST\":80.4}", &out));
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(out, "SOC_BEST")));
+    TEST_ASSERT_NULL(cJSON_GetObjectItemCaseSensitive(out, "A"));
+    cJSON_Delete(out);
+
+    /* everything went away (no current object) */
+    TEST_ASSERT_EQUAL(2, gone_run(NULL, "{\"A\":1,\"B\":2}", &out));
+    cJSON_Delete(out);
+}
+
+static void test_gone_nothing_to_add(void)
+{
+    cJSON *out = NULL;
+
+    /* no baseline: a first push has nothing that went away */
+    TEST_ASSERT_EQUAL(0, gone_run("{\"A\":1}", NULL, &out));
+    TEST_ASSERT_EQUAL(0, cJSON_GetArraySize(out));
+    cJSON_Delete(out);
+
+    /* already null in the baseline: sent once, never again */
+    TEST_ASSERT_EQUAL(0, gone_run("{\"A\":1}", "{\"A\":1,\"X\":null}", &out));
+    TEST_ASSERT_EQUAL(0, cJSON_GetArraySize(out));
+    cJSON_Delete(out);
+
+    /* a baseline that isn't an object is ignored */
+    TEST_ASSERT_EQUAL(0, gone_run("{\"A\":1}", "[1,2]", &out));
+    cJSON_Delete(out);
+}
+
+static void test_gone_skips_keys_already_in_the_diff(void)
+{
+    cJSON *curr = cJSON_Parse("{\"A\":1}");
+    cJSON *prev = cJSON_Parse("{\"A\":1,\"B\":2}");
+    cJSON *out = cJSON_CreateObject();
+
+    cJSON_AddNumberToObject(out, "B", 3);
+    TEST_ASSERT_EQUAL(0, hw_diff_add_gone(out, curr, prev));
+    TEST_ASSERT_EQUAL_INT(3, cJSON_GetObjectItemCaseSensitive(out, "B")->valueint);
+
+    /* in place, as the full push after a resync uses it */
+    TEST_ASSERT_EQUAL(1, hw_diff_add_gone(curr, curr, prev));
+    TEST_ASSERT_TRUE(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(curr, "B")));
+
+    cJSON_Delete(out);
+    cJSON_Delete(curr);
+    cJSON_Delete(prev);
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -562,5 +630,8 @@ void app_main(void)
     RUN_TEST(test_reply_refused);
     RUN_TEST(test_gone_clears_the_webhook);
     RUN_TEST(test_gone_left_alone);
+    RUN_TEST(test_gone_key_becomes_null);
+    RUN_TEST(test_gone_nothing_to_add);
+    RUN_TEST(test_gone_skips_keys_already_in_the_diff);
     UNITY_END();
 }

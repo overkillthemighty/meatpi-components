@@ -247,7 +247,9 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 11 tests; the two of
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 14 tests; the three of 2026-12-16:
+  a value that went away goes out as null once, not again, and not over a
+  key the diff already has; the two of
   2026-11-15: what a 410 means, with and without the marker, pinned,
   untrusted, and what clearing the webhook leaves): the pure rules of
   `ha_webhooks_reg.c`. The revision's alphabet and length, the fingerprint

@@ -435,7 +435,8 @@ static void add_gps_section(cJSON *root, cJSON *gps, bool full)
 
 /* ---- diff: keys in curr that are new or changed vs prev ------------------- */
 
-static cJSON *diff_object(const cJSON *curr, const char *prev_json)
+static cJSON *diff_object(const cJSON *curr, const char *prev_json,
+                          bool gone_as_null)
 {
     cJSON *out = cJSON_CreateObject();
 
@@ -478,6 +479,13 @@ static cJSON *diff_object(const cJSON *curr, const char *prev_json)
         }
     }
 
+    /* a value that went away is a change: null, so HA shows unknown
+       (2026-12-16, autopid_data only: status keeps e.g. the last sta_ip) */
+    if (gone_as_null)
+    {
+        (void)hw_diff_add_gone(out, curr, prev);
+    }
+
     if (prev != NULL)
     {
         cJSON_Delete(prev);
@@ -486,11 +494,30 @@ static cJSON *diff_object(const cJSON *curr, const char *prev_json)
     return out;
 }
 
+/** A full autopid_data after a resync: the values that went away since
+ *  @p base (the last diff baseline, NULL = none) are added to @p curr as
+ *  null, so the full push carries them too. */
+static void add_gone_after_full(cJSON *curr, const char *base)
+{
+    if (base == NULL || curr == NULL)
+    {
+        return;
+    }
+
+    cJSON *prev = cJSON_Parse(base);
+
+    if (prev != NULL)
+    {
+        (void)hw_diff_add_gone(curr, curr, prev);
+        cJSON_Delete(prev);
+    }
+}
+
 /** Add @p curr to @p root under @p name as full (dup) or diff; update the
  *  matching prev-cache (@p prev_cache NULL = the configured `full` mode,
  *  which keeps none). Empty sections are omitted (legacy behaviour). */
 static void add_section(cJSON *root, const char *name, cJSON *curr,
-                        bool full, char **prev_cache)
+                        bool full, char **prev_cache, bool gone_as_null)
 {
     if (curr == NULL)
     {
@@ -505,7 +532,8 @@ static void add_section(cJSON *root, const char *name, cJSON *curr,
     }
     else
     {
-        section = diff_object(curr, prev_cache != NULL ? *prev_cache : NULL);
+        section = diff_object(curr, prev_cache != NULL ? *prev_cache : NULL,
+                              gone_as_null);
     }
 
     /* refresh the prev cache from the full current object, after a full
@@ -554,9 +582,19 @@ char *hw_payload_build(bool full_mode)
 
     /* a fresh registration wants the complete state, not a diff against a
        previous HA's baseline */
+    /* the autopid baseline survives a resync for one purpose: the values
+       that went away since it still go out as null (a push nobody took
+       is followed by a full one, which would otherwise lose them) */
+    char *gone_base = NULL;
+
     if (s_resync)
     {
         s_resync = false;
+        if (!full_mode)
+        {
+            gone_base = s_prev_autopid;
+            s_prev_autopid = NULL;
+        }
         drop_prev_caches();
         full = true;
     }
@@ -566,7 +604,7 @@ char *hw_payload_build(bool full_mode)
     /* status */
     cJSON *status = build_status();
 
-    add_section(root, "status", status, full, status_cache);
+    add_section(root, "status", status, full, status_cache, false);
 
     /* contract v2: status.device_id / fw_version / hw_version are
        guaranteed in EVERY push (identity check + update entity), and so is
@@ -620,9 +658,12 @@ char *hw_payload_build(bool full_mode)
 
     if (autopid_snapshot(&data) == ESP_OK && data != NULL)
     {
-        add_section(root, "autopid_data", data, full, autopid_cache);
+        add_gone_after_full(data, gone_base);
+        add_section(root, "autopid_data", data, full, autopid_cache, true);
         cJSON_Delete(data);
     }
+
+    free(gone_base);
 
     /* config (from the PSRAM cache: no flash) */
     char *cfg_json = NULL;
@@ -635,7 +676,7 @@ char *hw_payload_build(bool full_mode)
 
         if (cfg != NULL)
         {
-            add_section(root, "config", cfg, full, config_cache);
+            add_section(root, "config", cfg, full, config_cache, false);
             cJSON_Delete(cfg);
         }
     }
