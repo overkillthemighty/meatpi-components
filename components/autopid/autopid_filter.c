@@ -241,9 +241,10 @@ static char flt_proto_for(bool extended, ap_tr_t *tr)
  *  (may be NULL): the exchange, for a test. @p first_us (may be NULL): from
  *  ATMA to the first frame with the id. ESP_ERR_TIMEOUT = no such frame;
  *  ESP_ERR_INVALID_STATE = the chip is another master's. */
-static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
-                            uint32_t monitor_ms, const ap_flt_want_t *want,
-                            uint16_t n, ap_tr_t *tr, int64_t *first_us)
+static esp_err_t flt_window_held(uint32_t frame_id, bool extended,
+                                 uint16_t bus, uint32_t monitor_ms,
+                                 const ap_flt_want_t *want, uint16_t n,
+                                 ap_tr_t *tr, int64_t *first_us)
 {
     uint16_t pending = 0;
 
@@ -323,15 +324,14 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
 
     (void)battery_monitor_voltage(&volts);
 
-    /* the poller's own window gives way to a command (2026-12-15): marked
-       as it is taken, ended early by a waiting command, and the chip handed
-       back restored. A test's window is the user's own call: unmarked */
-    bool yielding = (tr == NULL && ap_be()->claim_monitor_yielding != NULL);
-    esp_err_t claimed = yielding
-        ? ap_be()->claim_monitor_yielding(AP_FLT_CLAIM_TIMEOUT)
-        : ap_be()->claim_monitor(AP_FLT_CLAIM_TIMEOUT);
+    /* the setup was one hold (flt_window): it becomes the monitor claim in
+       one step. The poller's own window gives way to a command (2026-12-15):
+       marked as it is taken, ended early by a waiting command, and the
+       chip handed back restored. A test's window is the user's own call:
+       unmarked */
+    bool yielding = (tr == NULL);
 
-    if (claimed != ESP_OK)
+    if (ap_be()->txn_to_monitor(yielding) != ESP_OK)
     {
         flt_settings_back(tr, proto_back);
         ap_runner_reset();      /* ATCRA changed under the PID runner */
@@ -425,7 +425,14 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
         ap_be()->unsubscribe(s_q);
     }
 
-    ap_be()->release();
+    /* the window's end is the restore, a hold of this task, when it is the
+       poller's own (a command that waits is let in behind it) */
+    bool held = yielding && ap_park_monitor_end();
+
+    if (!yielding)
+    {
+        ap_be()->release();
+    }
 
     /* restore the polling shape: auto formatting on, receive-all, the
        protocol the chip was on (headers stay on, the CAN prelude's state
@@ -433,12 +440,32 @@ static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
     flt_settings_back(tr, proto_back);
     ap_runner_reset();          /* replay PID inits on the next poll    */
 
-    if (yielding)
+    if (held)
     {
-        ap_park_chip_back(true, false); /* the keep ends, the chip home */
+        ap_park_chip_back(true, false, false); /* home if a task waits */
     }
 
     return got ? ESP_OK : listened ? ESP_ERR_TIMEOUT : ESP_FAIL;
+}
+
+/* the window as one hold (2026-12-15): ATH1, the protocol, ATCRA and ATCAF0
+   are no separate claims a command could run between with the chip on
+   another bus, a one-id filter or CAN formatting off. The hold becomes the
+   monitor claim inside flt_window_held(); on any early exit it ends here. */
+static esp_err_t flt_window(uint32_t frame_id, bool extended, uint16_t bus,
+                            uint32_t monitor_ms, const ap_flt_want_t *want,
+                            uint16_t n, ap_tr_t *tr, int64_t *first_us)
+{
+    if (ap_be()->txn_begin(AP_FLT_CLAIM_TIMEOUT) != ESP_OK)
+    {
+        return ESP_ERR_INVALID_STATE; /* the chip is another master's */
+    }
+
+    esp_err_t err = flt_window_held(frame_id, extended, bus, monitor_ms,
+                                    want, n, tr, first_us);
+
+    ap_be()->txn_end(); /* no effect when the window's own end did it */
+    return err;
 }
 
 bool ap_runner_run_filter(const ap_filter_t *f, const ap_param_t *params)

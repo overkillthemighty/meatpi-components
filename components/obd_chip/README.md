@@ -198,7 +198,7 @@ zero-copy only with numbers.
 | `obd_chip_firmware_update_start(fs_path, any_start)` | (2026-10-28) the user's update (`OBD_FW_RULE_NEWER`) on its own task, NULL = the packaged image; `ESP_ERR_INVALID_STATE` while one runs, `ESP_ERR_INVALID_ARG` for a file whose name carries no version; a reflashed chip comes back through a fresh bring-up. The console / HTTP entry. Since 2026-11-21 (issue #1075) `ESP_ERR_NOT_ALLOWED` in a start that did not begin with the power coming on, unless `any_start` is set (the console's `--any-start`, the route's `"any_start": true`: the bench's and support's word, the web page never sends it). See "The user's update, guarded" below. |
 | `obd_chip_power_on_start()` | (2026-11-21) true in a start whose reset reason is power-on (`esp_reset_reason() == ESP_RST_POWERON`): the chip came up from nothing with the device. `fw.power_on` on `GET /api/obd_chip`. |
 | `obd_chip_waiters()` | (2026-11-21) how many tasks wait for the chip right now. A claim is polled: a requester that claims again at once reads this and leaves a gap (AutoPID, 30 ms) |
-| `obd_chip_claim_monitor_yielding()` / `obd_chip_monitor_restored()` / `obd_chip_command_held()` | (2026-12-15, `obd_chip_yield.h`) the MONITOR claim AutoPID's park holds gives way: the holder takes it with `obd_chip_claim_monitor_yielding()`, which claims and marks in one step under the claim lock, and a COMMAND claim then waits for it (counted by `obd_chip_waiters()`) instead of failing at once; after the release the chip is kept for the holder until it calls `obd_chip_monitor_restored()` (3 s at most, `OBD_YIELD_RESTORE_MAX_MS`). `obd_chip_command_held()` is true while a COMMAND claim is held. Any unmarked MONITOR still fails a COMMAND at once. |
+| `obd_chip_claim_monitor_yielding()` / `obd_chip_txn_to_monitor(yields)` / `obd_chip_monitor_to_txn()` / `obd_chip_command_held()` | (2026-12-15, `obd_chip_yield.h`) the MONITOR claim AutoPID's park (and the poller's own filter window) holds gives way: it is taken marked, in one step under the claim lock (`obd_chip_claim_monitor_yielding()`, or the setup's transaction turned into the monitor, `obd_chip_txn_to_monitor(true)`), and a COMMAND claim then waits for it (counted by `obd_chip_waiters()`) instead of failing at once. Its end is `obd_chip_monitor_to_txn()`: in one step the claim becomes a transaction of the same task, the park's restore, which ends with `obd_chip_txn_end()`. `obd_chip_command_held()` is true while a COMMAND claim is held. Any unmarked MONITOR still fails a COMMAND at once, and cannot become a restore. |
 | `obd_chip_kept_for_update()` | (2026-11-21) true while the chip is kept for a firmware update: the user's job from its first step until the chip is up again behind it, and any run (the start-up's own included) while it writes records. Not during the start-up's version check, which every boot runs. A chip user that polls stays off the chip while it reads true (AutoPID does); whoever asks anyway is refused at once. |
 | `obd_chip_update_in_progress()` / `obd_chip_fw_status()` | (2026-10-28) the update's state: `running`, `lines`/`total` records, `source`, `done_once` + `last_err`. The sleep entry waits on the first, which is true for the whole update JOB since 2026-11-08 (the stream and the fresh bring-up after it: a sleep pin pulled during that bring-up resets the chip); sleep_manager also pushes a running countdown out while it is true. |
 | `obd_chip_probe(cmd, baud, timeout, rx, len, &got, &prompt)` | (2026-10-28, issue #1023) bare-wire diagnostic: send one command at a baud and return every byte that came back, prompt or not; EXCLUSIVE meanwhile, the UART goes back to its baud. The `obd_chip probe` command. |
@@ -417,33 +417,39 @@ bridge_manager; production replaces it with a configured bridge.
   `ESP_ERR_INVALID_STATE` to a COMMAND that meets a MONITOR, and a task that
   is refused is no waiter, so the park never saw it. Now the holder takes
   its monitor marked (`obd_chip_claim_monitor_yielding()`, claim and mark in
-  one step under the lock, so no command meets it taken and unmarked): a COMMAND that meets a marked
-  monitor waits within its own timeout, is counted, and the park ends its
-  session when it sees the count; at its timeout the answer is still
-  `ESP_ERR_INVALID_STATE`. After the release the chip is kept for the
-  releasing task until `obd_chip_monitor_restored()` (the park's `ATCAF1`
-  and the way home go first; at most 3 s, fail-open), and the holder's own
-  requests are let through meanwhile. The mark ends with the release.
-  Everything else is as before: a monitor nobody marked (a can.send
-  listen, a test's window) fails a COMMAND at once, and a monitor an app opened
+  one step under the lock, so no command meets it taken and unmarked): a
+  COMMAND that meets a marked monitor waits within its own timeout, is
+  counted, and the park ends its session when it sees the count; at its
+  timeout the answer is still `ESP_ERR_INVALID_STATE`. The monitor's end is
+  `obd_chip_monitor_to_txn()` (2026-12-16): in one step the claim becomes a
+  transaction of the releasing task, the park's restore (`ATCAF1`, the way
+  home), whose requests nest in it; every other claim waits, and
+  `obd_chip_txn_end()` gives the chip up. Everything else is as before: a
+  monitor nobody marked (a can.send listen, a test's window) fails a COMMAND
+  at once and cannot be turned into a restore, and a monitor an app opened
   holds no claim at all (`obd_chip_client_write`, issue #1078). All under
   `s_claim_lock`; nobody blocks longer than the claim's own timeout.
   Host cases `test_claim_park_*` and `test_claim_other_monitor_does_not_yield`
   (`test_claim_park.c`).
-  Review follow-ups, 2026-12-15: (a) the poller's own filter window is
-  marked too, with the same keep (it opens on the same bus right behind a
-  park). (b) `obd_chip_txn_to_monitor(yields)` turns the caller's
-  transaction into the MONITOR claim in one step: the park's setup (`ATH1`,
-  `ATCRA`, `ATCAF0`, `ATCSM1`, ...) runs as one hold, so no command comes in
-  between and none meets the monitor unmarked. (c) A keep that runs out
-  fails open as before, now with one warning, and its holder asks
-  `obd_chip_restore_lapsed()` before each late step: it stops, and the next
-  normal pass sets the chip right, so ATCAF1 and the way home do not land
-  between the requests of the claim that took the chip. (d) A claim that
-  waits out a keep or a still-held yielding monitor ends with
-  `ESP_ERR_INVALID_STATE` ("busy") either way, with a log line naming which;
-  a TIMEOUT stays for the other waits. (e) A third claim during the keep is
-  kept out (`test_claim_third_task_is_kept_out_during_the_keep`).
+  Review follow-ups, 2026-12-15 and 2026-12-16: (a) the poller's own filter
+  window is marked too (it opens on the same bus right behind a park). (b)
+  `obd_chip_txn_to_monitor(yields)` turns the caller's transaction into the
+  MONITOR claim in one step: the park's setup (`ATH1`, `ATCRA`, `ATCAF0`,
+  `ATCSM1`, ...) and a filter window's setup run as one hold, so no command
+  comes in between and none meets the monitor unmarked. (c) The first
+  version kept the chip for the park's restore with a 3 s reservation that
+  failed open, so a restore that outlived it (the way home is many requests)
+  interleaved with the command that had taken the chip. It is gone: the
+  restore is a transaction, bounded only by the transaction's own 12 s
+  maximum hold, and there is no lapse to thread through `ap_bus_leave`. (d)
+  A claim that waits out a restore or a still-held yielding monitor ends
+  with `ESP_ERR_INVALID_STATE` ("busy") either way, with a log line naming
+  which; a TIMEOUT stays for the other waits. (e) A third claim during the
+  restore is kept out (`test_claim_third_task_is_kept_out_during_the_restore`),
+  and a command waiting at the park's start or end is never refused nor let in
+  between (`test_claim_command_at_park_start_is_a_waiter_never_refused`,
+  60 starts and ends with no pause).
+
 ## An app and the poller: how the chip changes hands (2026-11-25, GitHub issue #1078)
 
 An app on a bridge writes raw bytes; the firmware's requesters ask through
@@ -955,14 +961,13 @@ voltage at the connector) wakes the chip and no control unit of the car.
   the reset, the monitor's hold, the app that goes away, the silent app,
   the cap: `APP CHIP PASS`), the row and the page in the app repo's
   TESTING.md.
-- **Host (`host_test/`, 93 tests; seven on a monitor that gives way,
+- **Host (`host_test/`, 92 tests; six on a monitor that gives way,
   `test_claim_park.c`, 2026-12-15: the park's monitor yields to a COMMAND
   that is counted, kept out until the restore is done and then let in, no
   second park claim while it holds, the chip free for the park after the
   release; an unmarked monitor and a mark that outlived its release still
   fail a COMMAND at once with nobody counted; a park that never lets go ends
-  the command's wait with "busy"; a restore that is never reported keeps
-  the chip 3 s and no longer; a command at the park's start, 60 starts with
+  the command's wait with "busy"; a command at the park's start, 60 starts with
   no pause, counted and never refused; three on obd_gate's bus lock,
   `test_bus_lock.c`, 2026-11-27 and 2026-11-30; three on how long a request
   waits, `test_reply_time.c`, 2026-12-02):** since 2026-11-25 how the chip changes

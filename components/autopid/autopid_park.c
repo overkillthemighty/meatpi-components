@@ -71,7 +71,6 @@ static const char *TAG = "autopid";
 
 #define AP_PARK_Q_LEN       32
 #define AP_PARK_SLICE       pdMS_TO_TICKS(50)
-#define AP_PARK_CLAIM       pdMS_TO_TICKS(100)
 #define AP_PARK_BACKOFF_US  (3LL * 1000 * 1000)
 #define AP_PARK_RESTART_US  (1000LL * 1000)       /* one ATMA again a second */
 
@@ -148,12 +147,13 @@ void ap_park_tables_new(void)
     memset(s_seen, 0, sizeof(s_seen));
 }
 
-/* @p home: the chip goes home before the keep ends (an app's hand-over) */
-static void park_end(bool client, const char *why, bool home)
+/* the session ends: the monitor into the restore (a hold of this task), the
+   chip home inside it unless an app's byte went out, then the hold ends */
+static void park_end(bool client, const char *why)
 {
-    bool caf1 = ap_park_session_close(s_q, s_prompt, client);
+    bool caf1 = ap_park_session_close(s_q, s_prompt, client, true);
 
-    ap_park_chip_back(caf1, home);
+    ap_park_chip_back(caf1, true, client);
     s_active = false;
     s_stats.last_end = why;
     ESP_LOGI(TAG, "park: off %s (%s); %lu lines, %lu fed",
@@ -166,6 +166,7 @@ static void park_end(bool client, const char *why, bool home)
    with its formatting off. ATCAF1 and the runner's baseline as ap_park_session_close
    does, and the poller is told to take it home (ap_park_left_bus) */
 static bool s_left_bus;
+static uint16_t s_open_key; /* the key the start in hand opens */
 
 static bool open_failed(void)
 {
@@ -174,7 +175,7 @@ static bool open_failed(void)
     (void)ap_base_request_tr("ATCAF1", resp, sizeof(resp), AP_PARK_SETUP,
                              NULL);
     ap_runner_reset();
-    ap_park_chip_back(true, false);
+    ap_park_chip_back(true, true, false);
     s_left_bus = true;
     return false;
 }
@@ -215,8 +216,62 @@ static bool park_setup(uint16_t key)
     return true;
 }
 
+/* the steps of a start (ap_park_open_run) for the chip */
+static esp_err_t open_txn_begin(void)
+{
+    return ap_be()->txn_begin(AP_PARK_CLAIM);
+}
+
+static bool open_setup(void)
+{
+    return park_setup(s_open_key);
+}
+
+static esp_err_t open_to_monitor(bool yields)
+{
+    return ap_be()->txn_to_monitor(yields);
+}
+
+static esp_err_t open_subscribe(void)
+{
+    xQueueReset(s_q);
+    return ap_be()->subscribe(s_q, "autopid_park");
+}
+
+static esp_err_t open_atma(void)
+{
+    return ap_be()->send((const uint8_t *)"ATMA\r", 5);
+}
+
+static void open_unsubscribe(void)
+{
+    ap_be()->unsubscribe(s_q);
+}
+
+static void open_monitor_end(void)
+{
+    (void)ap_park_monitor_end();
+}
+
+static void open_fail(void)
+{
+    (void)open_failed();
+}
+
 static bool park_open(uint16_t key, bool yields)
 {
+    static const ap_park_open_ops_t ops =
+    {
+        .txn_begin = open_txn_begin,
+        .setup = open_setup,
+        .to_monitor = open_to_monitor,
+        .subscribe = open_subscribe,
+        .atma = open_atma,
+        .unsubscribe = open_unsubscribe,
+        .monitor_end = open_monitor_end,
+        .failed = open_fail,
+    };
+
     if (s_q == NULL)
     {
         s_q = xQueueCreateStatic(AP_PARK_Q_LEN, sizeof(obd_chunk_t),
@@ -232,32 +287,11 @@ static bool park_open(uint16_t key, bool yields)
        step, marked as one that gives way when it is the park's (2026-12-15):
        no command comes in between the steps, and none meets the monitor
        unmarked. A job's listen is not marked. */
-    if (ap_be()->txn_begin(AP_PARK_CLAIM) != ESP_OK)
+    s_open_key = key;
+
+    if (!ap_park_open_run(&ops, yields))
     {
-        return false; /* nothing was changed on the chip */
-    }
-
-    if (!park_setup(key) || ap_be()->txn_to_monitor(yields) != ESP_OK)
-    {
-        bool failed = open_failed();
-
-        ap_be()->txn_end();
-        return failed;
-    }
-
-    xQueueReset(s_q);
-
-    if (ap_be()->subscribe(s_q, "autopid_park") != ESP_OK)
-    {
-        ap_be()->release();
-        return open_failed();
-    }
-
-    if (ap_be()->send((const uint8_t *)"ATMA\r", 5) != ESP_OK)
-    {
-        ap_be()->unsubscribe(s_q);
-        ap_be()->release();
-        return open_failed();
+        return false;
     }
 
     ap_park_lines_init(&s_lines);
@@ -318,7 +352,7 @@ bool ap_park_update(ap_park_in_t *in)
                         : s_dead ? "the monitor ended"
                         : "the tables changed";
 
-        park_end(in->client, why, false);
+        park_end(in->client, why);
 
         if (in->paused_voltage || in->quiet)
         {
@@ -429,7 +463,7 @@ static void park_hand_over(void)
     int64_t t0 = esp_timer_get_time();
     uint32_t ms;
 
-    park_end(false, "an app", true); /* home inside the keep */
+    park_end(false, "an app"); /* home inside the restore's hold */
     s_backoff_until_us = esp_timer_get_time() + AP_PARK_BACKOFF_US;
     ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
     s_stats.handovers++;
@@ -576,7 +610,7 @@ bool ap_park_job_listen(uint8_t bus, uint32_t ms, ap_park_heard_t *out)
         }
     }
 
-    (void)ap_park_session_close(s_q, s_prompt, false);
+    (void)ap_park_session_close(s_q, s_prompt, false, false);
     out->lines = s_stats.lines - lines;
     out->fed = s_stats.fed - fed;
     out->published = s_stats.published - published;

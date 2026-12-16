@@ -68,7 +68,7 @@ bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
 
     if (!was_parked && base_owed && (in->paused_voltage || in->quiet) &&
         in->enabled && !in->client && !in->busy && !in->sleeping &&
-        !in->waiters)
+        !in->waiters && !in->held)
     {
         base_back(true); /* an app's ATS0 etc.: the baseline first */
     }
@@ -93,11 +93,6 @@ static bool back_away(void)
     return ap_bus_now() != AP_BUS_OBD;
 }
 
-static bool back_lapsed(void)
-{
-    return ap_be()->restore_lapsed != NULL && ap_be()->restore_lapsed();
-}
-
 static void back_caf1(void)
 {
     char resp[64];
@@ -111,36 +106,50 @@ static void back_leave(void)
     ap_bus_leave(NULL);
 }
 
-static void back_abandon(void)
-{
-    /* the keep ran out (a waiting command has the chip): the rest of the
-       restore must not follow as commands between its requests */
-    ap_base_mem()->moved |= AP_SETS_RAW;
-    ap_runner_reset();
-}
-
 static void back_restored(void)
 {
-    if (ap_be()->monitor_restored != NULL)
+    if (ap_be()->txn_end != NULL)
     {
-        ap_be()->monitor_restored(); /* the command may take it now */
+        ap_be()->txn_end(); /* the restore's hold ends: a command may go */
     }
 }
 
-void ap_park_chip_back(bool caf1_sent, bool home)
+void ap_park_chip_back(bool caf1_sent, bool home, bool client)
 {
     static const ap_park_back_ops_t ops =
     {
         .away = back_away,
         .waiting = ap_park_command_waits,
-        .lapsed = back_lapsed,
         .caf1 = back_caf1,
         .leave = back_leave,
-        .abandon = back_abandon,
         .restored = back_restored,
     };
 
-    ap_park_back_run(&ops, caf1_sent, home);
+    ap_park_back_run(&ops, caf1_sent, home, client);
+}
+
+bool ap_park_monitor_end(void)
+{
+    if (ap_be()->monitor_to_txn != NULL && ap_be()->monitor_to_txn() == ESP_OK)
+    {
+        return true;
+    }
+
+    ap_be()->release(); /* a monitor that is not the park's: as it was */
+    return false;
+}
+
+void ap_park_home_for_waiter(void)
+{
+    /* the chip is on another bus (a row, a window) and a task waits for it:
+       home first, as one hold, so what is let through finds it there */
+    if (!ap_park_active() && ap_bus_now() != AP_BUS_OBD &&
+        ap_be()->txn_begin != NULL &&
+        ap_be()->txn_begin(AP_PARK_CLAIM) == ESP_OK)
+    {
+        ap_bus_leave(NULL);
+        ap_be()->txn_end();
+    }
 }
 
 void ap_park_pass_over(bool parked, bool *turn)

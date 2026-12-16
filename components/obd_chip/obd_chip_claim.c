@@ -84,18 +84,17 @@ static TaskHandle_t s_excl_task; /* the EXCLUSIVE holder, NULL without one */
 static TaskHandle_t s_reserved;  /* the chip is kept for this task, or NULL */
 static volatile uint8_t s_waiters; /* tasks inside a claim's wait right now */
 /* a monitor that gives way (obd_chip_yield.h, 2026-12-15): the held MONITOR
-   is the park's; after its release the chip is kept for that task until
-   its restore is done (or the keep runs out). All under the claim lock. */
+   is the park's; its end becomes a transaction of the same task (the
+   restore), so nothing comes in until that ends. All under the claim lock. */
 static bool         s_monitor_yields;
-static TaskHandle_t s_restore_task;
-static int64_t      s_restore_until_us;
-static TaskHandle_t s_lapsed_task; /* the keep ran out, its holder not done */
+static bool         s_txn_restore; /* the held transaction is such a restore */
 
 /** Book a granted claim (the claim lock held). */
 static void claim_take(int type, TaskHandle_t self, bool yields)
 {
     s_claim = (claim_state_t)type;
     s_monitor_yields = yields && type == CLAIM_MONITOR; /* 2026-12-15 */
+    s_txn_restore = false;
     s_excl_task = (type == CLAIM_EXCLUSIVE) ? self : NULL;
 }
 
@@ -114,7 +113,6 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
         bool monitor_blocks = false;
         bool yielding = false;
         bool restoring = false;
-        bool lapsed_note = false;
         bool kept_out = false;
 
         portENTER_CRITICAL(&s_claim_lock);
@@ -139,25 +137,8 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
             claim_take(type, self, yields);
             granted = true;
         }
-        /* the park's monitor has ended and its restore is under way: wait
-           for it (the keep ends by itself, OBD_YIELD_RESTORE_MAX_MS) */
-        else if (s_restore_task != NULL && s_restore_task != self &&
-                 esp_timer_get_time() < s_restore_until_us)
-        {
-            restoring = true; /* polled again below */
-        }
         else if (s_claim == CLAIM_NONE)
         {
-            /* the restore's own requests (the same task) keep the keep; a
-               keep that ran out fails open (2026-12-15): its holder's late
-               steps see obd_chip_restore_lapsed() and stop */
-            if (s_restore_task != NULL && s_restore_task != self)
-            {
-                lapsed_note = true;
-                s_lapsed_task = s_restore_task;
-            }
-
-            s_restore_task = (s_restore_task == self) ? self : NULL;
             claim_take(type, self, yields);
             granted = true;
         }
@@ -175,15 +156,14 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
             yielding = s_monitor_yields;
             monitor_blocks = !yielding;
         }
+        /* the park's restore after its monitor (monitor_to_txn): the claim
+           waits for it as for any hold, and says "busy" at its deadline */
+        else if (s_claim == CLAIM_COMMAND && s_txn_restore)
+        {
+            restoring = true;
+        }
 
         portEXIT_CRITICAL(&s_claim_lock);
-
-        if (lapsed_note)
-        {
-            ESP_LOGW(TAG, "claim: the chip's keep for the park's restore ran "
-                          "out after %d ms: the claim goes first",
-                     OBD_YIELD_RESTORE_MAX_MS);
-        }
 
         if (granted)
         {
@@ -203,12 +183,12 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
         if (xTaskGetTickCount() >= deadline)
         {
             /* "busy" for every wait that ended on the park (2026-12-15):
-               its monitor still held, or the keep for its restore */
+               its monitor still held, or its restore under way */
             if (yielding || restoring)
             {
                 ESP_LOGI(TAG, "claim: busy, %s",
                          yielding ? "the park's monitor is still held"
-                                  : "the chip is kept for the park's restore");
+                                  : "the park's restore is under way");
             }
 
             result = (s_claim == CLAIM_EXCLUSIVE || yielding || restoring)
@@ -257,14 +237,6 @@ void obd_core_release(void)
        transaction owns the claim until obd_chip_txn_end() */
     if (s_txn_task == NULL || s_txn_task != xTaskGetCurrentTaskHandle())
     {
-        if (s_claim == CLAIM_MONITOR && s_monitor_yields)
-        {
-            /* the chip is kept for the park's restore (2026-12-15) */
-            s_restore_task = xTaskGetCurrentTaskHandle();
-            s_restore_until_us = esp_timer_get_time() +
-                                 (int64_t)OBD_YIELD_RESTORE_MAX_MS * 1000;
-        }
-
         s_monitor_yields = false;
         s_claim = CLAIM_NONE;
         s_excl_task = NULL;
@@ -355,6 +327,7 @@ void obd_chip_txn_end(void)
     if (s_txn_task == xTaskGetCurrentTaskHandle())
     {
         s_txn_task = NULL;
+        s_txn_restore = false;
         s_claim = CLAIM_NONE;
     }
 
@@ -366,38 +339,33 @@ esp_err_t obd_chip_claim_monitor_yielding(TickType_t timeout)
     return claim_wait(CLAIM_MONITOR, timeout * portTICK_PERIOD_MS, true);
 }
 
-void obd_chip_monitor_restored(void)
-{
-    portENTER_CRITICAL(&s_claim_lock);
-
-    if (s_restore_task == xTaskGetCurrentTaskHandle())
-    {
-        s_restore_task = NULL;
-    }
-
-    if (s_lapsed_task == xTaskGetCurrentTaskHandle())
-    {
-        s_lapsed_task = NULL;
-    }
-
-    portEXIT_CRITICAL(&s_claim_lock);
-}
-
 bool obd_chip_command_held(void)
 {
     return s_claim == CLAIM_COMMAND;
 }
 
-bool obd_chip_restore_lapsed(void)
+esp_err_t obd_chip_monitor_to_txn(void)
 {
-    bool lapsed;
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
 
     portENTER_CRITICAL(&s_claim_lock);
-    lapsed = (s_lapsed_task == xTaskGetCurrentTaskHandle()) ||
-             (s_restore_task == xTaskGetCurrentTaskHandle() &&
-              esp_timer_get_time() >= s_restore_until_us);
+
+    if (s_claim == CLAIM_MONITOR && s_monitor_yields && s_txn_task == NULL)
+    {
+        /* one step: the park's restore is a hold of this task from the
+           instant the monitor ends; its own requests nest in it, and a
+           command that waits gets the chip at obd_chip_txn_end() */
+        s_claim = CLAIM_COMMAND;
+        s_monitor_yields = false;
+        s_txn_task = self;
+        s_txn_start_us = esp_timer_get_time();
+        s_txn_restore = true;
+        err = ESP_OK;
+    }
+
     portEXIT_CRITICAL(&s_claim_lock);
-    return lapsed;
+    return err;
 }
 
 esp_err_t obd_chip_txn_to_monitor(bool yields)

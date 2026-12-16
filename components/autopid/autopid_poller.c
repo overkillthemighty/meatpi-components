@@ -405,6 +405,7 @@ static void poller_task(void *arg)
             ap_be()->waiters() > 0)
         {
             stats->yields++;
+            ap_park_home_for_waiter(); /* what gets in finds it at home */
             vTaskDelay(pdMS_TO_TICKS(AP_WAITER_GAP_MS));
         }
 

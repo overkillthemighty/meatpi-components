@@ -84,26 +84,19 @@ typedef struct
      *  with it. NULL = no turns, client_idle_ms alone decides. */
     bool      (*turn_begin)(uint32_t yield_ms);
     void      (*turn_end)(void);
-    /** claim_monitor for the park (obd_chip, 2026-12-15): the monitor is
-     *  taken marked as one that gives way to a command, in one step. A task
-     *  that waits for the chip then shows in waiters(). NULL = no such
-     *  notion (claim_monitor is used: every monitor fails a command at
+    /** The park's and a filter window's hold (obd_chip, 2026-12-15):
+     *  txn_begin takes the command claim for the calling task (the setup is
+     *  one hold: no command comes in between its steps), txn_to_monitor
+     *  turns it into the monitor claim in one step (marked as one that gives
+     *  way to a command when @p yields), monitor_to_txn turns such a monitor
+     *  into the session's restore, a hold of the same task, and txn_end
+     *  gives the hold up. A task that waits for the chip then shows in
+     *  waiters(). NULL = no such notion (every monitor fails a command at
      *  once). */
-    esp_err_t (*claim_monitor_yielding)(TickType_t timeout);
-    /** The park's setup as one hold (obd_chip, 2026-12-15): txn_begin takes
-     *  the command claim for the calling task, txn_to_monitor turns it into
-     *  the monitor claim in one step (marked as one that gives way when
-     *  @p yields), txn_end gives the hold up when the setup failed. No
-     *  command comes in between the setup's steps. NULL = no such notion. */
     esp_err_t (*txn_begin)(TickType_t timeout);
     esp_err_t (*txn_to_monitor)(bool yields);
+    esp_err_t (*monitor_to_txn)(void);
     void      (*txn_end)(void);
-    /** True when the keep after the park's release ran out (a waiting claim
-     *  has the chip): what is left of the restore stops. NULL = never. */
-    bool      (*restore_lapsed)(void);
-    /** The park's restore after that release is done (the chip is kept for
-     *  it until then). NULL = no such notion. */
-    void      (*monitor_restored)(void);
     /** True while a command claim is held: the chip does not park behind
      *  it. NULL = no such notion. */
     bool      (*command_held)(void);

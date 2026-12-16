@@ -2,9 +2,9 @@
  * @file test_claim_park.c
  * @brief A monitor that gives way (obd_chip_yield.h, 2026-12-15): the
  *        park's MONITOR claim yields to a COMMAND claim; every other
- *        monitor still fails it at once; the chip is kept for the park's
- *        restore; the claim machinery only (the park's own rules are
- *        autopid's, test_park.c there).
+ *        monitor still fails it at once; a monitor's end is a hold of the
+ *        park's task (its restore); the claim machinery only (the park's own
+ *        rules are autopid's, test_park*.c there).
  */
 #include "obd_chip.h"
 
@@ -71,7 +71,8 @@ static void park_takes_the_chip(void)
 
 /* The park's monitor: a COMMAND claim waits, is counted (the park reads
  * that count and ends its session), and gets the chip once the park has
- * released it AND restored it; not before. */
+ * ended it AND finished its restore; not before. The restore is the park's
+ * own hold: its requests nest in it. */
 void test_claim_park_monitor_yields_to_a_command(void)
 {
     rq_engine_up();
@@ -89,16 +90,16 @@ void test_claim_park_monitor_yields_to_a_command(void)
     TEST_ASSERT_EQUAL(1, obd_chip_waiters());
     TEST_ASSERT_EQUAL(1, s_step);          /* still waiting, not refused */
 
-    /* the park lets go: its restore (the poller's own request, the same
-       task) goes first; the command stays out until the restore is done */
-    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
+    /* the monitor ends into the park's restore: its own requests go first
+       (nested), the command stays out until the restore ends */
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
     vTaskDelay(pdMS_TO_TICKS(60));
     TEST_ASSERT_EQUAL(1, s_step);
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_claim(OBD_CHIP_CLAIM_COMMAND, T_SHORT));
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
     TEST_ASSERT_EQUAL(1, s_step);
 
-    obd_chip_monitor_restored();
+    obd_chip_txn_end();
     wait_step(2);
     TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
     TEST_ASSERT_EQUAL(0, obd_chip_waiters());
@@ -116,12 +117,12 @@ void test_claim_park_monitor_yields_to_a_command(void)
     TEST_ASSERT_EQUAL(2, obd_core_claim_state());
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
     TEST_ASSERT_EQUAL(0, obd_core_claim_state());
-    obd_chip_monitor_restored();
 }
 
-/* Any other monitor (a can.send listen, a test's window, a bridge test) is not
- * marked: a COMMAND claim fails at once, counted by nobody, as before.
- * A mark does not survive the release it belonged to. */
+/* Any other monitor (a can.send listen, a test's window, a bridge test) is
+ * not marked: a COMMAND claim fails at once, counted by nobody, as before,
+ * and the monitor cannot be turned into the park's restore. The mark does
+ * not survive a release (nor a restore) into the next claim. */
 void test_claim_other_monitor_does_not_yield(void)
 {
     rq_engine_up();
@@ -134,12 +135,25 @@ void test_claim_other_monitor_does_not_yield(void)
                                      pdMS_TO_TICKS(2000)));
     TEST_ASSERT_TRUE((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS < 100);
     TEST_ASSERT_EQUAL(0, obd_chip_waiters());
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, obd_chip_monitor_to_txn());
+    TEST_ASSERT_EQUAL(2, obd_core_claim_state());
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
 
-    /* the park's monitor, released; then a plain monitor: refused again */
+    /* the park's monitor, ended through its restore; then a plain monitor:
+       refused again, and no stale mark lets it become a restore */
+    park_takes_the_chip();
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
+    obd_chip_txn_end();
+    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_claim(OBD_CHIP_CLAIM_MONITOR, 0));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
+                      obd_chip_claim(OBD_CHIP_CLAIM_COMMAND, T_SHORT));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, obd_chip_monitor_to_txn());
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
+
+    /* the park's monitor that is released plainly leaves nothing behind */
     park_takes_the_chip();
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-    obd_chip_monitor_restored();
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_claim(OBD_CHIP_CLAIM_MONITOR, 0));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
                       obd_chip_claim(OBD_CHIP_CLAIM_COMMAND, T_SHORT));
@@ -157,75 +171,12 @@ void test_claim_park_monitor_held_past_the_wait_is_busy(void)
                                      pdMS_TO_TICKS(120)));
     TEST_ASSERT_EQUAL(0, obd_chip_waiters());
     TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-    obd_chip_monitor_restored();
 }
 
-/* A park that never says its restore is done cannot keep the chip: the
- * command gets it when OBD_YIELD_RESTORE_MAX_MS has passed (fail-open). */
-void test_claim_park_restore_keep_runs_out(void)
-{
-    rq_engine_up();
-    park_takes_the_chip();
-    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-
-    start_command(100); /* kept out, though the chip is free */
-    wait_step(2);
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, s_cmd_claim); /* "busy" too */
-    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
-    TEST_ASSERT_FALSE(obd_chip_restore_lapsed());
-
-    start_command(OBD_YIELD_RESTORE_MAX_MS + 2000);
-    wait_step(2);
-    TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
-    TEST_ASSERT_TRUE(s_cmd_wait_ms >= OBD_YIELD_RESTORE_MAX_MS - 400);
-    TEST_ASSERT_TRUE(s_cmd_wait_ms < OBD_YIELD_RESTORE_MAX_MS + 1000);
-
-    /* the park's late steps see that the keep is gone and stop */
-    TEST_ASSERT_TRUE(obd_chip_restore_lapsed());
-    s_step = 3;
-    wait_step(4);
-    TEST_ASSERT_TRUE(obd_chip_restore_lapsed());
-    obd_chip_monitor_restored();
-    TEST_ASSERT_FALSE(obd_chip_restore_lapsed());
-    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
-}
-
-/* A COMMAND that arrives right at the park's start (2026-12-15): the park
- * takes the monitor and marks it in one step, so the command is never
- * refused in between. The park starts and ends 60 times with no pause while
- * a command waits for the chip: it is counted, never fails fast, and has the
- * chip when the last restore is done. */
-void test_claim_command_at_park_start_is_a_waiter_never_refused(void)
-{
-    rq_engine_up();
-    park_takes_the_chip();
-    start_command(4000);
-    wait_step(1);
-
-    for (int i = 0; i < 60; i++)
-    {
-        TEST_ASSERT_EQUAL(1, s_step); /* never refused, never granted */
-        TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-        /* a start right behind the end: the command's look may fall in
-           between, and must not find the monitor taken and unmarked */
-        TEST_ASSERT_EQUAL(ESP_OK, obd_chip_claim_monitor_yielding(0));
-        vTaskDelay(1);
-    }
-
-    TEST_ASSERT_EQUAL(1, obd_chip_waiters());
-    TEST_ASSERT_EQUAL(1, s_step);
-    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-    obd_chip_monitor_restored();
-    wait_step(2);
-    TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim); /* not ESP_ERR_INVALID_STATE */
-    s_step = 3;
-    wait_step(4);
-    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
-}
-
-/* A third task during the keep (2026-12-15): the park has released and not
- * yet restored; the waiting command stays first in line and a second claim
- * (here a COMMAND, as a job's claim would be) is kept out with "busy". */
+/* During the restore (2026-12-15) every other claim is kept out and, at its
+ * deadline, answers "busy" like the held monitor did: the waiting command
+ * stays first in line, a third claim (a job's, a second command) is refused
+ * with the same code. After the restore the chip is everybody's. */
 static volatile esp_err_t s_third;
 
 static void third_task(void *arg)
@@ -235,13 +186,13 @@ static void third_task(void *arg)
     vTaskDelete(NULL);
 }
 
-void test_claim_third_task_is_kept_out_during_the_keep(void)
+void test_claim_third_task_is_kept_out_during_the_restore(void)
 {
     rq_engine_up();
     park_takes_the_chip();
     start_command(4000);
     wait_step(1);
-    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
 
     s_third = ESP_FAIL;
     TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(third_task, "third", 4096, NULL, 5,
@@ -254,13 +205,47 @@ void test_claim_third_task_is_kept_out_during_the_keep(void)
 
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, s_third);
     TEST_ASSERT_EQUAL(1, s_step);
-    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+    TEST_ASSERT_EQUAL(1, obd_core_claim_state()); /* COMMAND: the restore */
 
-    obd_chip_monitor_restored();
+    obd_chip_txn_end();
     wait_step(2);
     TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
     s_step = 3;
     wait_step(4);
+    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
+}
+
+/* A COMMAND that arrives right at the park's start or end (2026-12-15):
+ * every change of the chip's hands is one step (claim and mark; monitor to
+ * restore; setup hold to monitor), so a command that waits is counted, never
+ * refused and never let in between. The park starts and ends 60 times with
+ * no pause while a command waits; the last restore ends and it has the
+ * chip. */
+void test_claim_command_at_park_start_is_a_waiter_never_refused(void)
+{
+    rq_engine_up();
+    park_takes_the_chip();
+    start_command(4000);
+    wait_step(1);
+
+    for (int i = 0; i < 60; i++)
+    {
+        TEST_ASSERT_EQUAL(1, s_step); /* never refused, never granted */
+        TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
+        /* the next session's setup is the same hold: monitor again */
+        TEST_ASSERT_EQUAL(ESP_OK, obd_chip_txn_to_monitor(true));
+        vTaskDelay(1);
+    }
+
+    TEST_ASSERT_EQUAL(1, obd_chip_waiters());
+    TEST_ASSERT_EQUAL(1, s_step);
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
+    obd_chip_txn_end();
+    wait_step(2);
+    TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim); /* not ESP_ERR_INVALID_STATE */
+    s_step = 3;
+    wait_step(4);
+    TEST_ASSERT_EQUAL(0, obd_core_claim_state());
 }
 
 /* The park's setup runs in one transaction and turns into the yielding
@@ -286,8 +271,8 @@ void test_claim_txn_to_monitor_in_one_step(void)
     TEST_ASSERT_EQUAL(2, obd_core_claim_state()); /* MONITOR */
     vTaskDelay(pdMS_TO_TICKS(60));
     TEST_ASSERT_EQUAL(1, s_step);                 /* waiting, not refused */
-    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_release());
-    obd_chip_monitor_restored();
+    TEST_ASSERT_EQUAL(ESP_OK, obd_chip_monitor_to_txn());
+    obd_chip_txn_end();
     wait_step(2);
     TEST_ASSERT_EQUAL(ESP_OK, s_cmd_claim);
     s_step = 3;

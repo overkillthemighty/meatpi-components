@@ -71,7 +71,8 @@ static bool park_drain(QueueHandle_t q, int64_t us)
     return false;
 }
 
-bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client)
+bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client,
+                           bool hold)
 {
     if (!prompt_seen)
     {
@@ -99,7 +100,15 @@ bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client)
     }
 
     ap_be()->unsubscribe(q);
-    ap_be()->release();
+
+    if (hold)
+    {
+        (void)ap_park_monitor_end();
+    }
+    else
+    {
+        ap_be()->release();
+    }
 
     char resp[64];
     bool caf1 = !client &&

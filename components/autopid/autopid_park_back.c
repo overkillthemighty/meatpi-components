@@ -23,11 +23,12 @@
 /**
  * @file autopid_park_back.c
  * @brief PURE (host-tested, 2026-12-15): how the park gives the chip back to
- *        a command that waited for its monitor to end, and the two small
- *        decisions around it. The chip must be home (`ATCAF1`, on the car's
- *        bus) before the waiting command is let in, whichever way the park
- *        ended; the steps are injected (ap_park_back_ops_t), the real ones
- *        are in autopid_park_poller.c.
+ *        a command that waited for its monitor to end, the order of a
+ *        session's start, and two small decisions around them. The chip
+ *        must be home (`ATCAF1`, on the car's bus) before the waiting command
+ *        is let in, except behind an app's byte; the steps are injected
+ *        (ap_park_back_ops_t, ap_park_open_ops_t), the real ones are in
+ *        autopid_park.c and autopid_park_poller.c.
  */
 #include "autopid_park.h"
 
@@ -45,29 +46,53 @@ bool ap_window_ends_for_command(bool poller_window)
     return poller_window && ap_park_command_waits();
 }
 
-void ap_park_back_run(const ap_park_back_ops_t *o, bool caf1_sent, bool home)
+void ap_park_back_run(const ap_park_back_ops_t *o, bool caf1_sent, bool home,
+                      bool client)
 {
-    bool away = o->away();
-
-    if (away && (home || o->waiting()))
+    /* an app's byte went out: nothing of ours may follow it, not even the
+       way home; the restore's hold ends and that is all */
+    if (!client && o->away() && (home || o->waiting()))
     {
-        if (!caf1_sent && !o->lapsed())
+        if (!caf1_sent)
         {
             o->caf1();
-        }
-
-        /* what is left of the restore stops when the keep ran out: a
-           waiting claim has the chip, and these would land between its
-           requests; the next normal pass sets the chip right instead */
-        if (o->lapsed())
-        {
-            o->abandon();
-            o->restored();
-            return;
         }
 
         o->leave();
     }
 
     o->restored();
+}
+
+bool ap_park_open_run(const ap_park_open_ops_t *o, bool yields)
+{
+    if (o->txn_begin() != ESP_OK)
+    {
+        return false; /* nothing was changed on the chip */
+    }
+
+    /* the hold is still ours on a failure before the monitor: failed()
+       ends it with the restore */
+    if (!o->setup() || o->to_monitor(yields) != ESP_OK)
+    {
+        o->failed();
+        return false;
+    }
+
+    if (o->subscribe() != ESP_OK)
+    {
+        o->monitor_end();
+        o->failed();
+        return false;
+    }
+
+    if (o->atma() != ESP_OK)
+    {
+        o->unsubscribe();
+        o->monitor_end();
+        o->failed();
+        return false;
+    }
+
+    return true;
 }

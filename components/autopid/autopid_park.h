@@ -47,6 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -143,15 +144,30 @@ typedef struct
 {
     bool (*away)(void);    /* the chip is not on the car's bus               */
     bool (*waiting)(void); /* a task waits for the chip                      */
-    bool (*lapsed)(void);  /* the keep ran out: stop                         */
     void (*caf1)(void);    /* ATCAF1                                         */
     void (*leave)(void);   /* the chip home (ap_bus_leave)                   */
-    void (*abandon)(void); /* what is owed is left to the next normal pass   */
-    void (*restored)(void);/* end the keep (obd_chip_monitor_restored)       */
+    void (*restored)(void);/* end the restore's hold (obd_chip_txn_end)      */
 } ap_park_back_ops_t;
 
+/** The chip given back: see ap_park_chip_back(). */
 void ap_park_back_run(const ap_park_back_ops_t *ops, bool caf1_sent,
-                      bool home);
+                      bool home, bool client);
+
+/** The steps of a session's start (PURE, host-tested): every exit of the
+ *  failure paths ends the setup's hold exactly once (2026-12-15). */
+typedef struct
+{
+    esp_err_t (*txn_begin)(void);       /* the setup's hold                   */
+    bool      (*setup)(void);           /* bus, ATH1, ATCRA, ATCAF0, ATCSM1   */
+    esp_err_t (*to_monitor)(bool yields); /* the hold becomes the monitor     */
+    esp_err_t (*subscribe)(void);
+    esp_err_t (*atma)(void);
+    void      (*unsubscribe)(void);
+    void      (*monitor_end)(void);     /* the monitor becomes the restore    */
+    void      (*failed)(void);          /* ATCAF1, home, the hold ends        */
+} ap_park_open_ops_t;
+
+bool ap_park_open_run(const ap_park_open_ops_t *ops, bool yields);
 
 /** A task waits for the chip's claim (ap_be()->waiters). */
 bool ap_park_command_waits(void);
@@ -199,22 +215,33 @@ bool ap_park_listen(uint32_t ticks, ap_param_t *scratch, bool turn);
 bool ap_park_step(ap_park_in_t *in, bool was_parked, bool base_owed,
                   void (*base_back)(bool now), bool *bus_out);
 
-/** The park's monitor ended and its claim released (2026-12-15): hand the
- *  chip back, restored, to whatever waited for it (autopid_park_poller.c).
- *  When a task waits for it, or @p home, and the chip is away from the car's
- *  bus, it goes home first (`ATCAF1` unless @p caf1_sent, then
- *  ap_bus_leave), and only then is the keep ended
- *  (obd_chip_monitor_restored). Stops, and leaves the chip to the next
- *  normal pass, when the keep ran out. Used by every end of a session
- *  and of a filter's window. */
-void ap_park_chip_back(bool caf1_sent, bool home);
+/** The park's monitor ended (2026-12-15): hand the chip back, restored, to
+ *  whatever waited for it (autopid_park_poller.c). The caller holds the
+ *  restore (ap_park_monitor_end), so no command comes in until this ends it.
+ *  Not @p client (an app's byte went out: nothing of ours may follow it): if
+ *  the chip is away from the car's bus and @p home or a task waits, it goes
+ *  home first (`ATCAF1` unless @p caf1_sent, then ap_bus_leave). The hold
+ *  ends last. Used by every end of a session and of a filter's window. */
+void ap_park_chip_back(bool caf1_sent, bool home, bool client);
+
+/** A monitor of the poller's ends (2026-12-15): into the restore, a hold of
+ *  this task, when it is the park's or a window's marked monitor, else a
+ *  release. @return the restore is held (ends with ap_park_chip_back). */
+bool ap_park_monitor_end(void);
+
+/** Poller task, before it leaves a waiting task a gap: the chip is home
+ *  first, so what is let in finds it on the car's bus (2026-12-15). */
+void ap_park_home_for_waiter(void);
 
 /** The end of a session on the chip (autopid_park_close.c): the monitor
  *  stopped and drained from @p q (an app's byte stopped it when @p client),
- *  the claim released, `ATCAF1`. @return `ATCAF1` was sent and taken. */
-bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client);
+ *  the claim ended (@p hold: into the restore, ap_park_monitor_end), then
+ *  `ATCAF1` unless @p client. @return `ATCAF1` was sent and taken. */
+bool ap_park_session_close(QueueHandle_t q, bool prompt_seen, bool client,
+                           bool hold);
 
 #define AP_PARK_SETUP pdMS_TO_TICKS(2000)
+#define AP_PARK_CLAIM pdMS_TO_TICKS(100)
 
 /** Poller task, at the end of a pass: the chip's turn given back (@p turn),
  *  unless @p parked: an app's write let go then would land in the monitor,
