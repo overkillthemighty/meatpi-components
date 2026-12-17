@@ -47,6 +47,8 @@
 
 /* addon_run only: one call at a time */
 static addon_wire_field_t s_fields[ADDON_WIRE_FIELDS_MAX] EXT_RAM_BSS_ATTR;
+static uint32_t s_calls EXT_RAM_BSS_ATTR;   /* a call inside a call (a
+                                               deinit run by the GC) */
 
 static const uint8_t *bytes_arg(bvm *vm, int i, size_t *len, const char *fn)
 {
@@ -101,11 +103,19 @@ static int w_fields(bvm *vm)
         be_return_nil(vm);
     }
 
+    uint32_t mine = ++s_calls;
+
     be_newobject(vm, "list");
 
     for (size_t i = 0; i < n; i++)
     {
         const addon_wire_field_t *f = &s_fields[i];
+
+        if (s_calls != mine)
+        {
+            /* s_fields was written again by an inner call */
+            be_raise(vm, "internal_error", "wire.fields ran inside itself");
+        }
 
         be_newobject(vm, "list");
         list_push_int(vm, (bint)f->field);

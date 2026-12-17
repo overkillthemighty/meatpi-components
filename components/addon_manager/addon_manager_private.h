@@ -507,6 +507,12 @@ void addon_serial_stopped(addon_slot_t *s);
  *  none). */
 void addon_serial_handler(struct bvm *vm, const char *key, int arg);
 
+/** The result @p r of a serial callback's be_pcall: an exception is
+ *  counted and logged and the add-on goes on; a memory error or its time
+ *  limit stop it (the flags tell protected_run). */
+void addon_serial_soft(struct bvm *vm, addon_slot_t *s, int r,
+                       const char *key);
+
 /** Push serial.info()'s map. */
 void addon_serial_push_info(struct bvm *vm);
 

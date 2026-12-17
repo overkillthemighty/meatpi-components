@@ -83,13 +83,16 @@ static int nil_because(bvm *vm, addon_slot_t *s, const char *reason)
     be_return_nil(vm);
 }
 
-/* opts[key]: an int, a bool (1 or 0) or a one-letter text (its letter);
-   @p def when absent. Raises when out of [lo, hi] or of another kind
-   (@p def itself is always allowed: -1 is "not given") */
-static int64_t opt(bvm *vm, const char *key, int64_t def, int64_t lo,
-                   int64_t hi)
+enum { OPT_INT, OPT_BOOL, OPT_LETTER };
+
+/* opts[key], of @p kind (an int, a bool, a one-letter text: its letter);
+   @p def when absent. Raises for another kind or outside [lo, hi] */
+static int64_t opt(bvm *vm, const char *key, int kind, int64_t def,
+                   int64_t lo, int64_t hi)
 {
     int64_t v = def;
+    bool given = false;
+    bool ok = true;
 
     if (be_top(vm) >= 1 && be_ismapinstance(vm, 1))
     {
@@ -98,33 +101,36 @@ static int64_t opt(bvm *vm, const char *key, int64_t def, int64_t lo,
 
         if (be_getindex(vm, -2) && !be_isnil(vm, -1))
         {
-            if (be_isbool(vm, -1))
+            given = true;
+
+            if (kind == OPT_BOOL && be_isbool(vm, -1))
             {
                 v = be_tobool(vm, -1) ? 1 : 0;
             }
-            else if (be_isint(vm, -1))
+            else if (kind == OPT_INT && be_isint(vm, -1))
             {
                 v = be_toint(vm, -1);
             }
-            else if (be_isstring(vm, -1) && be_strlen(vm, -1) == 1)
+            else if (kind == OPT_LETTER && be_isstring(vm, -1) &&
+                     be_strlen(vm, -1) == 1)
             {
                 v = (unsigned char)be_tostring(vm, -1)[0];
             }
             else
             {
-                v = lo - 1;
+                ok = false;
             }
         }
 
         be_pop(vm, 3);
     }
 
-    if (v != def && (v < lo || v > hi))
+    if (!ok || (given && (v < lo || v > hi)))
     {
         char msg[48];
 
         snprintf(msg, sizeof(msg), "serial.open: %s is not allowed", key);
-        be_raise(vm, "value_error", msg);
+        be_raise(vm, ok ? "value_error" : "type_error", msg);
     }
 
     return v;
@@ -283,7 +289,7 @@ static int p_close(bvm *vm)
     if (be_isfunction(vm, -1))
     {
         be_pushstring(vm, "released");
-        be_call(vm, 1);
+        addon_serial_soft(vm, s, be_pcall(vm, 1), "close");
     }
 
     be_return_nil(vm);
@@ -311,17 +317,17 @@ static int m_open(bvm *vm)
         be_raise(vm, "type_error", "serial.open([map])");
     }
 
-    int32_t vid = (int32_t)opt(vm, "vid", -1, 0, 0xFFFF);
-    int32_t pid = (int32_t)opt(vm, "pid", -1, 0, 0xFFFF);
+    int32_t vid = (int32_t)opt(vm, "vid", OPT_INT, -1, 0, 0xFFFF);
+    int32_t pid = (int32_t)opt(vm, "pid", OPT_INT, -1, 0, 0xFFFF);
     addon_line_t ln =
     {
-        .baud = (uint32_t)opt(vm, "baud", 115200, 300, 4000000),
-        .bits = (uint8_t)opt(vm, "bits", 8, 5, 8),
-        .parity = (char)opt(vm, "parity", 'n', 'a', 'z'),
-        .stop = (uint8_t)opt(vm, "stop", 1, 1, 15),
-        .dtr = opt(vm, "dtr", 1, 0, 1) != 0,
-        .rts = opt(vm, "rts", 1, 0, 1) != 0,
-        .idle_ms = (uint32_t)opt(vm, "idle_ms", 0, 0, 60000),
+        .baud = (uint32_t)opt(vm, "baud", OPT_INT, 115200, 300, 4000000),
+        .bits = (uint8_t)opt(vm, "bits", OPT_INT, 8, 5, 8),
+        .parity = (char)opt(vm, "parity", OPT_LETTER, 'n', 'a', 'z'),
+        .stop = (uint8_t)opt(vm, "stop", OPT_INT, 1, 1, 15),
+        .dtr = opt(vm, "dtr", OPT_BOOL, 1, 0, 1) != 0,
+        .rts = opt(vm, "rts", OPT_BOOL, 1, 0, 1) != 0,
+        .idle_ms = (uint32_t)opt(vm, "idle_ms", OPT_INT, 0, 0, 60000),
     };
     uint32_t gen = 0;
 

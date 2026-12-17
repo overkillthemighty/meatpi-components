@@ -259,7 +259,11 @@ reader had taken everything, so each delivery's `gap`, `dropped` and
 `t_ms` belong to its first byte; bytes the buffer cannot hold are
 `dropped` in the next delivery. `addon_run` delivers 8 calls a pass at
 most, between the rules' actions and the timers. The port is given back
-when the add-on stops (sleep, a crash: nothing called, its VM goes).
+when the add-on stops (sleep, a crash: nothing called, its VM goes). Once
+its device went, bytes that still come (a device bound again under the
+claim) are thrown away, `write()` and `line()` answer `closed`, and a
+device bound is told to `on_attach` only after `on_close("detached")`.
+An option of the wrong kind (`"vid": "0x10c4"`) raises `type_error`.
 
 **An exception in a serial callback** (`on_data`, `on_close`,
 `on_attach`) does not stop the add-on: it is counted (`serial_errors`

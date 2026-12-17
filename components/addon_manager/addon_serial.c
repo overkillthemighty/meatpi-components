@@ -102,6 +102,13 @@ static void post(void)
 static size_t port_rx(const uint8_t *data, size_t len, bool gap,
                       uint32_t dropped, int64_t t_ms, void *ctx)
 {
+    /* the device went: what comes now is a new device's, not this port's
+       (taken and thrown away: no drops to tell) */
+    if (__atomic_load_n(&s_detached, __ATOMIC_ACQUIRE))
+    {
+        return len;
+    }
+
     size_t n = addon_sbuf_put(&((port_t *)ctx)->sb, data, len, gap, dropped,
                               t_ms);
 
@@ -128,6 +135,13 @@ static bool mine(const addon_slot_t *s)
 bool addon_serial_ok(const addon_slot_t *s, uint32_t gen)
 {
     return mine(s) && gen == s_gen;
+}
+
+/* open and its device still there: a write or a line change goes out */
+static bool usable(const addon_slot_t *s, uint32_t gen)
+{
+    return addon_serial_ok(s, gen) &&
+           !__atomic_load_n(&s_detached, __ATOMIC_ACQUIRE);
 }
 
 /* the claim given back (a barrier: no rx after it), the buffer freed */
@@ -206,6 +220,8 @@ const char *addon_serial_open(addon_slot_t *s, int32_t vid, int32_t pid,
 
     addon_sbuf_reset(&p->sb);
     snprintf(name, sizeof(name), "addon:%s", s->man.id);
+    /* before the claim: a detach from its first moment on is kept */
+    __atomic_store_n(&s_detached, false, __ATOMIC_RELEASE);
 
     esp_err_t err = usb_acm_cli_claim(name, &OPS, p, ln->idle_ms);
 
@@ -225,7 +241,6 @@ const char *addon_serial_open(addon_slot_t *s, int32_t vid, int32_t pid,
     s_gen++;
     s_line = *ln;
     memset(&s_tx, 0, sizeof(s_tx));
-    __atomic_store_n(&s_detached, false, __ATOMIC_RELEASE);
 
     int64_t t0 = esp_timer_get_time();
 
@@ -251,7 +266,7 @@ const char *addon_serial_write(addon_slot_t *s, uint32_t gen,
 {
     *written = 0;
 
-    if (!addon_serial_ok(s, gen))
+    if (!usable(s, gen))
     {
         return "closed";
     }
@@ -279,7 +294,7 @@ const char *addon_serial_write(addon_slot_t *s, uint32_t gen,
 bool addon_serial_line(addon_slot_t *s, uint32_t gen, uint32_t baud,
                        bool dtr, bool rts)
 {
-    if (!addon_serial_ok(s, gen))
+    if (!usable(s, gen))
     {
         return false;
     }
@@ -382,6 +397,26 @@ void addon_serial_push_info(bvm *vm)
 
 /* ---- addon_run: deliveries, a device gone, a device come ------------------- */
 
+void addon_serial_soft(bvm *vm, addon_slot_t *s, int r, const char *key)
+{
+    if (r == BE_MALLOC_FAIL)
+    {
+        s->oom = true;
+    }
+    else if (r != BE_OK && !s->over_time && !s->oom)
+    {
+        /* texts only: a conversion would run add-on code */
+        int top = be_top(vm);
+
+        s->serial_errors++;
+        addon_warn(s, "serial %s: %s: %s (it goes on)", key,
+                   (top >= 2 && be_isstring(vm, -2)) ? be_tostring(vm, -2)
+                                                    : "error",
+                   (top >= 1 && be_isstring(vm, -1)) ? be_tostring(vm, -1)
+                                                    : "?");
+    }
+}
+
 /* the handler of @p d. An exception in it is counted and logged and the
    add-on goes on; its time and memory limits stop it as anywhere (the
    flags tell protected_run) */
@@ -428,25 +463,7 @@ static void body_deliver(bvm *vm, void *arg)
         nargs = 2;
     }
 
-    int r = be_pcall(vm, nargs);
-
-    if (r == BE_MALLOC_FAIL)
-    {
-        s->oom = true;
-    }
-    else if (r != BE_OK && !s->over_time && !s->oom)
-    {
-        /* texts only: a conversion would run add-on code */
-        int top = be_top(vm);
-
-        s->serial_errors++;
-        addon_warn(s, "serial %s: %s: %s (it goes on)", key,
-                   (top >= 2 && be_isstring(vm, -2)) ? be_tostring(vm, -2)
-                                                    : "error",
-                   (top >= 1 && be_isstring(vm, -1)) ? be_tostring(vm, -1)
-                                                    : "?");
-    }
-
+    addon_serial_soft(vm, s, be_pcall(vm, nargs), key);
     be_pop(vm, be_top(vm));
 }
 
@@ -509,7 +526,10 @@ void addon_serial_run(bool (*stop_waits)(void))
         deliver(s, &d);
     }
 
-    if (stop_waits() || !attach_news(&dev))
+    /* a device bound is told after the old one's close, so a reopen in
+       on_attach finds the port free */
+    if (stop_waits() || __atomic_load_n(&s_detached, __ATOMIC_ACQUIRE) ||
+        !attach_news(&dev))
     {
         return;
     }

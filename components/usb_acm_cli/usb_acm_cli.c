@@ -124,6 +124,7 @@ static TaskHandle_t s_rx_task;
 static StaticTask_t s_rx_tcb;
 EXT_RAM_BSS_ATTR static StackType_t s_rx_stack[ACM_RX_STACK];
 static volatile bool s_rx_run;
+static bool s_rx_made;                  /* under s_reader_mux */
 static portMUX_TYPE s_reader_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
 
 /* a plain GNSS receiver on the console (2026-10-07): it streams NMEA by
@@ -257,11 +258,13 @@ static void rx_task(void *arg)
 {
     (void)arg;
 
-    while (s_rx_run)
+    /* never ends: a stop parks it (a task that deleted itself could
+       still be on its static stack when a new one is made there) */
+    while (true)
     {
         const acm_port_t *port = port_load();
 
-        if (port == NULL || s_rx_dma == NULL)
+        if (!s_rx_run || port == NULL || s_rx_dma == NULL)
         {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -297,9 +300,6 @@ static void rx_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(50)); /* transfer error; back off */
         }
     }
-
-    s_rx_task = NULL;
-    vTaskDelete(NULL);
 }
 
 /* ---- the port: attach/detach from any chip back-end ------------------------- */
@@ -364,7 +364,7 @@ bool usb_acm_cli_connected(void)
 
 bool usb_acm_cli_reading(void)
 {
-    return port_load() != NULL && s_rx_task != NULL;
+    return port_load() != NULL && s_rx_task != NULL && s_rx_run;
 }
 
 bool usb_acm_cli_takes_poll(void)
@@ -452,11 +452,13 @@ esp_err_t usb_acm_cli_reader_ensure(void)
     /* one task: the USB host's task (attach) and a claimer may both ask */
     portENTER_CRITICAL(&s_reader_mux);
 
-    if (s_rx_task == NULL && !s_rx_run)
+    if (!s_rx_made)
     {
-        s_rx_run = true;
+        s_rx_made = true;               /* one creator, ever */
         create = true;
     }
+
+    s_rx_run = true;                    /* a parked reader goes on */
 
     portEXIT_CRITICAL(&s_reader_mux);
 
