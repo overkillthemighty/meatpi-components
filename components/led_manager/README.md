@@ -197,7 +197,7 @@ the colour back sees what was asked for, not the dimmed PWM value.
 
 ## Tests
 
-Host (`host_test/`, `.\test.ps1 host led_manager`): 23 tests since 2026-12-15.
+Host (`host_test/`, `.\test.ps1 host led_manager`): 32 tests since 2026-12-16 (9 of them the brightness scale, `test_bright.c`).
 The arbiter (7, see `host_test/README.md`), the ALERT preview (6: over no alert,
 over an existing alert it is restored, an alert set during it survives, an alert
 cleared during it stays cleared, back-to-back previews restore the real alert,
