@@ -5,31 +5,81 @@
  *
  * The VM heap lives in PSRAM (internal RAM is the scarce pool and a
  * script's working set can be tens of KB). berry_conf.h routes
- * BE_EXPLICIT_MALLOC/REALLOC/FREE here.
+ * BE_EXPLICIT_MALLOC/REALLOC/FREE here; an optional heap hook
+ * (berry_port.h) sees every call, so an engine can cap a VM's heap.
  */
 #include <stddef.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #include "berry.h"
+#include "berry_port.h"
 
 static const char *TAG = "script_engine";
 
+#define BERRY_HEAP_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+
+/* the heap hook (berry_port.h): set once at boot, read on every call */
+static const berry_port_heap_hook_t *volatile s_hook EXT_RAM_BSS_ATTR;
+
+void berry_port_set_heap_hook(const berry_port_heap_hook_t *hook)
+{
+    s_hook = hook;
+}
+
 void *berry_port_malloc(size_t size)
 {
-    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const berry_port_heap_hook_t *hook = s_hook;
+
+    if (hook != NULL && !hook->admit(size))
+    {
+        return NULL;
+    }
+
+    void *p = heap_caps_malloc(size, BERRY_HEAP_CAPS);
+
+    if (hook != NULL && p != NULL)
+    {
+        hook->account(0, heap_caps_get_allocated_size(p));
+    }
+
+    return p;
 }
 
 void berry_port_free(void *ptr)
 {
+    const berry_port_heap_hook_t *hook = s_hook;
+
+    if (hook != NULL && ptr != NULL)
+    {
+        hook->account(heap_caps_get_allocated_size(ptr), 0);
+    }
+
     heap_caps_free(ptr);
 }
 
 void *berry_port_realloc(void *ptr, size_t size)
 {
-    return heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const berry_port_heap_hook_t *hook = s_hook;
+    size_t old = (hook != NULL && ptr != NULL)
+                 ? heap_caps_get_allocated_size(ptr) : 0;
+
+    if (hook != NULL && size > old && !hook->admit(size - old))
+    {
+        return NULL; /* the block stays as it was */
+    }
+
+    void *p = heap_caps_realloc(ptr, size, BERRY_HEAP_CAPS);
+
+    if (hook != NULL && (p != NULL || size == 0))
+    {
+        hook->account(old, (p != NULL) ? heap_caps_get_allocated_size(p) : 0);
+    }
+
+    return p;
 }
 
 /* Berry calls be_writebuffer for print()/output; route it to a line

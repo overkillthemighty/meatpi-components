@@ -93,8 +93,11 @@ void *berry_port_realloc(void *, size_t);
  * allowing to stop infinite loops or too-long running code.
  * The value is a power of 2.
  * Default: 20 - which translates to 2^20 or ~1 million instructions
+ * WiCAN: 13, a hook every 2^12 = 4096 instructions (under 1 ms), so the
+ * add-on engine's CPU budget stops a loop in time. A VM without a hook
+ * (script_engine's) pays the same mask test per instruction as before.
  **/
-#define BE_VM_OBSERVABILITY_SAMPLING    20
+#define BE_VM_OBSERVABILITY_SAMPLING    13
 
 /* Macro: BE_STACK_TOTAL_MAX
  * Set the maximum total stack size.

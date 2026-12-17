@@ -7,8 +7,9 @@ idf_component_register(
          "default/be_port.c"   # file I/O (bytecode/parser) + be_writebuffer
                                # patched to route through berry_port_write
          "default/be_modtab.c"
-         "berry_esp_port.c"    # PSRAM heap + the capture-able writer
-    INCLUDE_DIRS "src" "default"
+         "berry_esp_port.c"    # PSRAM heap (+ a heap hook) + the
+                               # capture-able writer
+    INCLUDE_DIRS "src" "default" "include"
     PRIV_INCLUDE_DIRS "generate"
     # PSRAM heap via heap_caps; the console hook uses the log.
     PRIV_REQUIRES esp_mm

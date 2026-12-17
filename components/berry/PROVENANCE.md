@@ -27,10 +27,20 @@ bindings: `components/uds_manager/TASK_uds_manager.md` §5 and
    references them regardless of the fs module.
 4. **berry_esp_port.c (NEW):** the ESP glue, PSRAM allocator funcs +
    `berry_port_write` (capture + line-buffered log) + a settable
-   capture sink (`berry_port_set_capture`).
-5. **CMakeLists.txt (NEW):** IDF component; compiles `src/*.c` +
+   capture sink (`berry_port_set_capture`) + the heap hook (item 5).
+5. **2026-12-16, for the add-on engine (`addon_manager`):**
+   `BE_VM_OBSERVABILITY_SAMPLING` 20 → 13 in `berry_conf.h` (the
+   observability hook every 4096 instructions instead of every ~500k; it
+   is a mask test per instruction either way, and no generated header
+   depends on it); `be_fopen` in `be_port.c` returns NULL (no script
+   opens a file: an `import` of an unknown module or
+   `compile(..., "file")` would otherwise open /data from the VM's PSRAM
+   stack, which aborts); a heap hook in `berry_esp_port.c`,
+   `berry_port_set_heap_hook()` in the new `include/berry_port.h`.
+6. **CMakeLists.txt (NEW):** IDF component; compiles `src/*.c` +
    `default/{be_port,be_modtab}.c` + `berry_esp_port.c`; includes
-   `src`, `default`, `generate`. Third-party -Werror relaxations.
+   `src`, `default`, `include`, `generate`. Third-party -Werror
+   relaxations.
 
 The REPL main (`default/berry.c`) and the host tools/tests/examples are
 NOT vendored (only the embeddable VM + our port).

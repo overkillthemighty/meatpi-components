@@ -31,7 +31,13 @@ BERRY_API char* be_readstring(char *buffer, size_t size)
 
 void* be_fopen(const char *filename, const char *modes)
 {
-    return fopen(filename, modes);
+    /* WiCAN: no file is ever opened from Berry. Scripts and add-ons are
+       loaded from memory (be_loadstring); `import` of an unknown module
+       and compile(..., "file") would otherwise open a /data file from the
+       VM's PSRAM stack, which aborts (the flash runs with the cache off). */
+    (void)filename;
+    (void)modes;
+    return NULL;
 }
 
 int be_fclose(void *hfile)
