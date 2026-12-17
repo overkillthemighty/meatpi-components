@@ -87,7 +87,7 @@ leaves the add-on `invalid` with one sentence saying why (GET
 | `events` | the source `<id>` with these names: a rule matches `on: "demo.tick"` | each 1 to 15 of `a-z 0-9 _`. `emit()` of a name not declared is still published (the event log shows it) but no rule can match it: one W line a run says so |
 | `actions` | the action `<id>.<name>` (`demo.ping`; event_manager's names are `<owner>.<verb>`) | `name` 1 to 15 of `a-z 0-9 _`, `label` 31 characters at most. Not undoable, not for a rule that runs asleep |
 | `values` | one prefix reader `<id>.` for all of them: `${demo.count}` | `name` 1 to 15 of `a-z 0-9 _`, `unit` 7 characters at most. Missing (not found) until `set_value()` |
-| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
+| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. All of them together must fit one save (the settings page sends the whole object, and a `PUT` body is 8 KB at most): their JSON at worst, a text's every byte escaped as two and an int as long as `-2147483648`, is 7,168 bytes at most, else the manifest is refused (`settings: a save can take N bytes, more than 7168`); five strings of 600 fit, six do not. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
 
 Each list's items must have different names. **An add-on registers whole
 or not at all**: before it registers anything the engine checks
@@ -161,8 +161,11 @@ copies in the add-on's slot (PSRAM), written by the bindings on
 `addon_run` and read under the engine's spinlock by the event_manager
 task: a status reader reads a bool, the value reader copies one value and
 renders it. A rule's action is fire and forget: its run (on the
-dispatcher, inline) copies the rendered `with` into the engine's action
-queue (16, PSRAM) and returns; `addon_run` runs the handler later in the
+dispatcher, inline) claims an entry of the engine's action queue (16,
+PSRAM) under the lock, copies the rendered `with` into it outside the
+lock, and commits it (the lock is held for a few bytes; addon_run takes
+only a committed entry and copies it out before the entry is freed), and
+returns; `addon_run` runs the handler later in the
 add-on's VM, under the same deadline and CPU share as a timer's callback.
 The action never waits: it answers
 - `ESP_ERR_INVALID_STATE` while the add-on is not running (starting,
@@ -283,7 +286,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (29 tests): the manifest (every key, the defaults, unknown
+`host_test/` (33 tests): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
@@ -301,12 +304,21 @@ registry's and the engine's), the names (`<id>.<name>`, status ids, a
 value's index from its full name), the value cache as a reader sees it
 (missing, each type, cut to the reader's room, cleared), a rule's `with`
 as the handler's arguments (types, what is left out, the 47-character
-text, at most 8), the action queue (full: refused, oldest first, in
-order across the wrap) and the settings' defaults and their text block.
+text, at most 8), the settings' defaults and their text block, the
+settings' JSON at worst against a save's body (five strings of 600 fit,
+six are refused), the action queue (an entry claimed and still filled is
+not taken, the wake asked by the oldest's commit, one taken at a time
+and freed once copied, full, the wrap) and a run as the rules see it
+(`addon_hstate_t`): an action while the add-on does not run refused and
+not counted, without its handler or with the queue full dropped and
+counted, queued for this run and taken with its arguments, dropped and
+counted without a VM; a stop: the statuses that were on named for their
+edges and all false, the values missing, the handlers forgotten, the run
+moved on, a new action refused, and the one queued before the stop
+dropped and counted when taken, even after the next start.
 
 The glue (the registrations, the trampolines, the readers under the
-lock, the handler in its VM, a stop clearing the caches) runs on the
-device: `docs/addon_phase3_device.md` of the Phase 3 notes, with its
+lock, the handler in its VM) runs on the device: `docs/addon_phase3_device.md` of the Phase 3 notes, with its
 round-trip add-on.
 
 The VM side (the deadline raised from the hook, the refused block as a

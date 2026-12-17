@@ -84,7 +84,7 @@ bool addon_reg_status(uint8_t k)
 
     if (k < s_n_st)
     {
-        on = addon_slot(s_st[k].slot)->status_on[s_st[k].idx];
+        on = addon_slot(s_st[k].slot)->hs.status_on[s_st[k].idx];
     }
 
     addon_unlock();
@@ -113,7 +113,7 @@ static esp_err_t read_value(const char *name, char *out, size_t len)
         addon_val_t copy;
 
         addon_lock();
-        copy = s->val[v];
+        copy = s->hs.val[v];            /* one value: 56 bytes */
         addon_unlock();
         return addon_val_render(&copy, out, len);
     }
@@ -123,9 +123,7 @@ static esp_err_t read_value(const char *name, char *out, size_t len)
 
 esp_err_t addon_reg_action(uint8_t k, const cJSON *with)
 {
-    addon_act_msg_t m;
-    esp_err_t err = ESP_OK;
-    bool was_empty = false;
+    int idx = -1;
 
     if (k >= s_n_act)
     {
@@ -134,43 +132,35 @@ esp_err_t addon_reg_action(uint8_t k, const cJSON *with)
 
     addon_slot_t *s = addon_slot(s_act[k].slot);
 
-    memset(&m, 0, sizeof(m));
-    m.slot = s_act[k].slot;
-    m.action = s_act[k].idx;
-    m.n = (uint8_t)addon_args_from_json(with, m.args, ADDON_ARGS_MAX);
-
     addon_lock();
 
-    if (!s->live)
-    {
-        err = ESP_ERR_INVALID_STATE;    /* starting, stopping, stopped,
-                                           crashed, disabled              */
-    }
-    else if ((s->handlers & (1u << m.action)) == 0)
-    {
-        s->actions_dropped++;           /* on_action() not called (yet)   */
-        err = ESP_ERR_NOT_FOUND;
-    }
-    else
-    {
-        m.gen = s->gen;
-        was_empty = (s_actq.n == 0);
-
-        if (!addon_actq_push(&s_actq, &m))
-        {
-            s->actions_dropped++;       /* the queue is full: never wait  */
-            err = ESP_ERR_NO_MEM;
-        }
-    }
+    esp_err_t err = addon_hs_enqueue(&s->hs, &s_actq, s_act[k].slot,
+                                     s_act[k].idx, &idx);
 
     addon_unlock();
 
-    if (err == ESP_OK && was_empty)
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* the entry is FILLING: this task's alone until it is committed */
+    addon_act_msg_t *m = &s_actq.q[idx];
+
+    m->n = (uint8_t)addon_args_from_json(with, m->args, ADDON_ARGS_MAX);
+
+    addon_lock();
+
+    bool wake = addon_actq_commit(&s_actq, idx);
+
+    addon_unlock();
+
+    if (wake)
     {
         addon_wake();
     }
 
-    return err;
+    return ESP_OK;
 }
 
 /* ---- addon_run ----------------------------------------------------------- */
@@ -179,7 +169,7 @@ bool addon_reg_actions_waiting(void)
 {
     addon_lock();
 
-    bool any = s_actq.n > 0;
+    bool any = addon_actq_ready(&s_actq);
 
     addon_unlock();
     return any;
@@ -191,24 +181,32 @@ void addon_reg_run_actions(bool (*stop_waits)(void))
     {
         addon_lock();
 
-        bool got = addon_actq_pop(&s_actq, &s_run_msg);
+        int idx = addon_actq_take(&s_actq);
 
         addon_unlock();
 
-        if (!got)
+        if (idx < 0)
         {
             return;
         }
 
+        /* the entry is TAKING: no sender may claim it until released */
+        memcpy(&s_run_msg, &s_actq.q[idx], sizeof(s_run_msg));
+        addon_lock();
+        addon_actq_release(&s_actq);
+        addon_unlock();
+
         addon_slot_t *s = addon_slot(s_run_msg.slot);
 
-        /* the run it was queued for ended meanwhile */
-        if (s->vm == NULL || s->gen != s_run_msg.gen)
+        addon_lock();
+
+        bool run = addon_hs_current(&s->hs, s_run_msg.gen, s->vm != NULL);
+
+        addon_unlock();
+
+        if (!run)
         {
-            addon_lock();
-            s->actions_dropped++;
-            addon_unlock();
-            continue;
+            continue;                   /* its run ended meanwhile        */
         }
 
         addon_reason_t why = addon_vm_action(s, &s_run_msg);
@@ -222,28 +220,20 @@ void addon_reg_run_actions(bool (*stop_waits)(void))
 
 void addon_reg_stopped(addon_slot_t *s)
 {
-    bool was_on[ADDON_STATUSES_PER_ADDON];
-    uint8_t n = s->man.hooks.n_status;
+    uint8_t hint[ADDON_STATUSES_PER_ADDON];
 
     /* one step: from here an action answers ESP_ERR_INVALID_STATE, and one
        still queued for the run that ends is dropped (and counted) when
-       addon_run takes it, its generation being old. Nothing is compacted
-       here: the lock is a spinlock, held for a few bytes only */
+       addon_run takes it, its generation being old */
     addon_lock();
-    s->live = false;
-    s->gen++;
-    s->handlers = 0;
-    memcpy(was_on, s->status_on, sizeof(was_on));
-    memset(s->status_on, 0, sizeof(s->status_on));
-    memset(s->val, 0, sizeof(s->val));
+
+    uint8_t n = addon_hs_stop(&s->hs, s->man.hooks.n_status, hint);
+
     addon_unlock();
 
     for (uint8_t i = 0; i < n; i++)
     {
-        if (was_on[i])
-        {
-            event_manager_status_changed(s->man.hooks.status[i].id);
-        }
+        event_manager_status_changed(s->man.hooks.status[hint[i]].id);
     }
 }
 
@@ -277,15 +267,66 @@ static void engine_room(addon_room_t *room)
     addon_room_min(room, &engine);
 }
 
-/** A name of the add-on's that the firmware uses: refused. */
+/** The add-on registered before @p s whose id or status is @p name, or
+ *  NULL. Its own id and statuses are kept apart from another add-on's
+ *  by the id rule; this names the one that holds it. */
+static const addon_slot_t *held_by_addon(const addon_slot_t *s,
+                                         const char *name)
+{
+    for (size_t i = 0; i < addon_slot_count(); i++)
+    {
+        const addon_slot_t *o = addon_slot((uint8_t)i);
+
+        if (o == s || !o->hooked)
+        {
+            continue;
+        }
+
+        if (strcmp(o->man.id, name) == 0)
+        {
+            return o;
+        }
+
+        for (uint8_t k = 0; k < o->man.hooks.n_status; k++)
+        {
+            if (strcmp(o->man.hooks.status[k].id, name) == 0)
+            {
+                return o;
+            }
+        }
+    }
+
+    return NULL;
+}
+
+/** Who holds @p name: "add-on <id>" or "the firmware". */
+static void holder(const addon_slot_t *s, const char *name, char *out,
+                   size_t len)
+{
+    const addon_slot_t *o = held_by_addon(s, name);
+
+    if (o != NULL)
+    {
+        snprintf(out, len, "add-on %s", o->man.id);
+    }
+    else
+    {
+        snprintf(out, len, "the firmware");
+    }
+}
+
+/** A name of the add-on's that the firmware or an earlier add-on uses:
+ *  refused, naming which. */
 static bool names_free(addon_slot_t *s)
 {
     const addon_hooks_t *h = &s->man.hooks;
+    char who[ADDON_ID_LEN + 8];
 
     if (event_manager_name_used(s->man.id))
     {
-        snprintf(s->detail, sizeof(s->detail), "the id %s is taken by the "
-                 "firmware", s->man.id);
+        holder(s, s->man.id, who, sizeof(who));
+        snprintf(s->detail, sizeof(s->detail), "the id %s is taken by %s",
+                 s->man.id, who);
         return false;
     }
 
@@ -294,8 +335,9 @@ static bool names_free(addon_slot_t *s)
         if (strcmp(h->status[i].id, s->man.id) != 0 &&
             event_manager_name_used(h->status[i].id))
         {
+            holder(s, h->status[i].id, who, sizeof(who));
             snprintf(s->detail, sizeof(s->detail), "status %s is taken by "
-                     "the firmware", h->status[i].id);
+                     "%s", h->status[i].id, who);
             return false;
         }
     }
@@ -470,15 +512,22 @@ void addon_reg_view(uint8_t i, addon_hooks_view_t *out)
     snprintf(out->settings, sizeof(out->settings), "%s",
              addon_settings_name(i));
 
+    /* a lock for each value (56 bytes), not one for the whole view */
+    for (uint8_t v = 0; v < h->n_values; v++)
+    {
+        addon_lock();
+        out->val[v] = s->hs.val[v];
+        addon_unlock();
+    }
+
     addon_lock();
-    memcpy(out->status_on, s->status_on, sizeof(out->status_on));
-    memcpy(out->val, s->val, sizeof(out->val));
+    memcpy(out->status_on, s->hs.status_on, sizeof(out->status_on));
 
     for (uint8_t a = 0; a < h->n_actions; a++)
     {
-        out->handler[a] = (s->handlers & (1u << a)) != 0;
+        out->handler[a] = (s->hs.handlers & (1u << a)) != 0;
     }
 
-    out->actions_dropped = s->actions_dropped;
+    out->actions_dropped = s->hs.actions_dropped;
     addon_unlock();
 }

@@ -213,45 +213,6 @@ void test_hooks_args_from_with(void)
     cJSON_Delete(w);
 }
 
-void test_hooks_action_queue(void)
-{
-    static addon_actq_t q;
-    addon_act_msg_t m;
-    addon_act_msg_t out;
-
-    memset(&q, 0, sizeof(q));
-    memset(&m, 0, sizeof(m));
-    TEST_ASSERT_FALSE(addon_actq_pop(&q, &out));
-
-    for (int i = 0; i < ADDON_ACTQ_LEN; i++)
-    {
-        m.slot = (uint8_t)(i % 2);
-        m.gen = (uint32_t)i;
-        TEST_ASSERT_TRUE(addon_actq_push(&q, &m));
-    }
-
-    /* full: the next is refused (the caller drops and counts it) */
-    TEST_ASSERT_FALSE(addon_actq_push(&q, &m));
-    TEST_ASSERT_TRUE(addon_actq_pop(&q, &out));
-    TEST_ASSERT_EQUAL(0, out.gen);                     /* oldest first */
-    m.gen = 100;
-    TEST_ASSERT_TRUE(addon_actq_push(&q, &m));         /* wraps        */
-
-    /* the rest in order, the wrapped one last */
-    uint32_t last = 0;
-    int n = 0;
-
-    for (; addon_actq_pop(&q, &out); n++)
-    {
-        TEST_ASSERT_TRUE(n == 0 || out.gen > last);
-        last = out.gen;
-    }
-
-    TEST_ASSERT_EQUAL(ADDON_ACTQ_LEN, n);
-    TEST_ASSERT_EQUAL(100, last);
-    TEST_ASSERT_EQUAL(0, q.n);
-}
-
 void test_hooks_setting_defaults(void)
 {
     static addon_manifest_t m;

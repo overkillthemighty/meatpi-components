@@ -368,9 +368,22 @@ esp_err_t addon_manifest_hook_key(addon_js_t *j, const char *key,
 
     if (strcmp(key, "settings") == 0)
     {
-        return parse_list(j, h, key, "a list of {key, type, default, ...}",
-                          &h->n_settings, ADDON_SETTINGS_PER_ADDON,
-                          addon_manifest_setting_item);
+        esp_err_t e = parse_list(j, h, key, "a list of {key, type, "
+                                 "default, ...}", &h->n_settings,
+                                 ADDON_SETTINGS_PER_ADDON,
+                                 addon_manifest_setting_item);
+        size_t worst = addon_settings_json_worst(h);
+
+        if (e == ESP_OK && worst > ADDON_SET_JSON_MAX)
+        {
+            /* a save sends them all at once: past the body limit of a
+               PUT, the page could never save them */
+            e = addon_js_refusef(j, "settings: a save can take %u bytes, "
+                                 "more than %u", (unsigned)worst,
+                                 (unsigned)ADDON_SET_JSON_MAX);
+        }
+
+        return e;
     }
 
     *handled = false;

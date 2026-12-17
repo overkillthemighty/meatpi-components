@@ -57,7 +57,11 @@ void test_hooks_fit_as_a_whole(void);
 void test_hooks_names(void);
 void test_hooks_value_cache(void);
 void test_hooks_args_from_with(void);
-void test_hooks_action_queue(void);
+void test_hooks_queue_states(void);
+void test_hooks_action_reaches_a_live_run(void);
+void test_hooks_full_queue_drops(void);
+void test_hooks_stop_clears(void);
+void test_hooks_manifest_settings_fit_a_save(void);
 void test_hooks_setting_defaults(void);
 
 void setUp(void)
@@ -94,11 +98,15 @@ void app_main(void)
     RUN_TEST(test_hooks_manifest_refusals);
     RUN_TEST(test_hooks_manifest_setting_refusals);
     RUN_TEST(test_hooks_manifest_long_strings);
+    RUN_TEST(test_hooks_manifest_settings_fit_a_save);
     RUN_TEST(test_hooks_fit_as_a_whole);
     RUN_TEST(test_hooks_names);
     RUN_TEST(test_hooks_value_cache);
     RUN_TEST(test_hooks_args_from_with);
-    RUN_TEST(test_hooks_action_queue);
+    RUN_TEST(test_hooks_queue_states);
+    RUN_TEST(test_hooks_action_reaches_a_live_run);
+    RUN_TEST(test_hooks_full_queue_drops);
+    RUN_TEST(test_hooks_stop_clears);
     RUN_TEST(test_hooks_setting_defaults);
     UNITY_END();
 }

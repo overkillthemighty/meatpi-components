@@ -223,29 +223,140 @@ size_t addon_args_from_json(const cJSON *with, addon_arg_t *out, size_t max)
 
 /* ---- the action queue ---------------------------------------------------------- */
 
-bool addon_actq_push(addon_actq_t *q, const addon_act_msg_t *m)
+int addon_actq_claim(addon_actq_t *q)
 {
     if (q->n >= ADDON_ACTQ_LEN)
     {
+        return -1;
+    }
+
+    int idx = (q->head + q->n) % ADDON_ACTQ_LEN;
+
+    q->state[idx] = ADDON_ACTQ_FILLING;
+    q->n++;
+    return idx;
+}
+
+bool addon_actq_commit(addon_actq_t *q, int idx)
+{
+    q->state[idx] = ADDON_ACTQ_READY;
+    return idx == q->head;
+}
+
+int addon_actq_take(addon_actq_t *q)
+{
+    if (!addon_actq_ready(q))
+    {
+        return -1;
+    }
+
+    q->state[q->head] = ADDON_ACTQ_TAKING;
+    return q->head;
+}
+
+void addon_actq_release(addon_actq_t *q)
+{
+    if (q->n == 0 || q->state[q->head] != ADDON_ACTQ_TAKING)
+    {
+        return;
+    }
+
+    q->state[q->head] = ADDON_ACTQ_FREE;
+    q->head = (uint8_t)((q->head + 1) % ADDON_ACTQ_LEN);
+    q->n--;
+}
+
+bool addon_actq_ready(const addon_actq_t *q)
+{
+    return q->n > 0 && q->state[q->head] == ADDON_ACTQ_READY;
+}
+
+/* ---- a run of the add-on ------------------------------------------------------- */
+
+void addon_hs_start(addon_hstate_t *hs)
+{
+    hs->live = true;
+}
+
+esp_err_t addon_hs_enqueue(addon_hstate_t *hs, addon_actq_t *q, uint8_t slot,
+                           uint8_t action, int *idx)
+{
+    if (!hs->live)
+    {
+        return ESP_ERR_INVALID_STATE;   /* starting, stopping, stopped,
+                                           crashed, disabled              */
+    }
+
+    if (action >= ADDON_ACTIONS_PER_ADDON ||
+        (hs->handlers & (1u << action)) == 0)
+    {
+        hs->actions_dropped++;          /* on_action() not called (yet)   */
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    int i = addon_actq_claim(q);
+
+    if (i < 0)
+    {
+        hs->actions_dropped++;          /* the queue is full: never wait  */
+        return ESP_ERR_NO_MEM;
+    }
+
+    q->q[i].slot = slot;
+    q->q[i].action = action;
+    q->q[i].gen = hs->gen;
+    q->q[i].n = 0;
+    *idx = i;
+    return ESP_OK;
+}
+
+bool addon_hs_current(addon_hstate_t *hs, uint32_t gen, bool has_vm)
+{
+    if (!has_vm || gen != hs->gen)
+    {
+        hs->actions_dropped++;          /* the run it was meant for ended */
         return false;
     }
 
-    q->q[(q->head + q->n) % ADDON_ACTQ_LEN] = *m;
-    q->n++;
     return true;
 }
 
-bool addon_actq_pop(addon_actq_t *q, addon_act_msg_t *out)
+bool addon_hs_set_status(addon_hstate_t *hs, uint8_t i, bool on)
 {
-    if (q->n == 0)
+    if (i >= ADDON_STATUSES_PER_ADDON || hs->status_on[i] == on)
     {
         return false;
     }
 
-    *out = q->q[q->head];
-    q->head = (uint8_t)((q->head + 1) % ADDON_ACTQ_LEN);
-    q->n--;
+    hs->status_on[i] = on;
     return true;
+}
+
+uint8_t addon_hs_stop(addon_hstate_t *hs, uint8_t n_status, uint8_t *hint)
+{
+    uint8_t n = 0;
+
+    hs->live = false;
+    hs->gen++;
+    hs->handlers = 0;
+
+    for (uint8_t i = 0; i < ADDON_STATUSES_PER_ADDON; i++)
+    {
+        if (hs->status_on[i] && i < n_status)
+        {
+            hint[n++] = i;
+        }
+
+        hs->status_on[i] = false;
+    }
+
+    /* the type alone: a reader sees a missing value (a byte a value) */
+    for (uint8_t i = 0; i < ADDON_VALUES_PER_ADDON; i++)
+    {
+        hs->val[i].type = ADDON_VAL_NONE;
+    }
+
+    return n;
 }
 
 /* ---- settings ------------------------------------------------------------------- */
@@ -283,6 +394,33 @@ size_t addon_settings_text_size(const addon_hooks_t *h)
         if (h->setting[k].type == ADDON_SET_STRING)
         {
             n += (size_t)h->setting[k].max_len + 1;
+        }
+    }
+
+    return n;
+}
+
+size_t addon_settings_json_worst(const addon_hooks_t *h)
+{
+    size_t n = 2;                               /* {} */
+
+    for (uint8_t k = 0; k < h->n_settings; k++)
+    {
+        const addon_setting_decl_t *d = &h->setting[k];
+
+        n += strlen(d->key) + 4;                /* "key": and a comma */
+
+        switch (d->type)
+        {
+        case ADDON_SET_STRING:
+            n += 2 + 2 * (size_t)d->max_len;
+            break;
+        case ADDON_SET_BOOL:
+            n += 5;                             /* false */
+            break;
+        default:
+            n += 11;                            /* -2147483648 */
+            break;
         }
     }
 

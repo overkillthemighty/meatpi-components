@@ -101,8 +101,12 @@ typedef struct
     uint16_t          cpu_permille;     /* duty over the last 10 s        */
     uint16_t          crashes;          /* since boot                     */
     uint32_t          emits_dropped;    /* events over its rate, since boot */
-    uint32_t          actions_dropped;  /* rule actions not run: no handler,
-                                           a full queue, a stop; since boot */
+    uint32_t          actions_dropped;  /* rule actions that did not reach
+                                           it: no handler, a full queue, or
+                                           its run ended while the action
+                                           waited; since boot. One that
+                                           arrives while it does not run is
+                                           refused, not counted            */
     uint32_t          uptime_s;         /* since its last start           */
 } addon_info_t;
 

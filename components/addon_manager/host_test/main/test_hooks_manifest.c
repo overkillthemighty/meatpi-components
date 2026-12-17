@@ -212,6 +212,46 @@ void test_hooks_manifest_long_strings(void)
                              "characters", err);
 }
 
+/* n strings of max_len 600 and no default (keys s0, s1, ...) */
+static esp_err_t wide_strings(int count)
+{
+    static char json[2048];
+    int n = snprintf(json, sizeof(json), "{\"id\":\"demo\",\"version\":\"1\","
+                     "\"settings\":[");
+
+    for (int k = 0; k < count; k++)
+    {
+        n += snprintf(json + n, sizeof(json) - (size_t)n, "%s{\"key\":\"s%d\","
+                      "\"type\":\"string\",\"max_len\":600}", k ? "," : "", k);
+    }
+
+    snprintf(json + n, sizeof(json) - (size_t)n, "]}");
+    return addon_manifest_parse(json, strlen(json), &m, err, sizeof(err));
+}
+
+void test_hooks_manifest_settings_fit_a_save(void)
+{
+    /* each: "s0": and a comma (6), the quotes and 600 bytes escaped as two
+       (1202); the braces 2: five take 6042 bytes, six 7250 */
+    TEST_ASSERT_EQUAL(ESP_OK, wide_strings(5));
+    TEST_ASSERT_EQUAL(6042, addon_settings_json_worst(&m.hooks));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, wide_strings(6));
+    TEST_ASSERT_EQUAL_STRING("settings: a save can take 7250 bytes, more "
+                             "than 7168", err);
+
+    /* 24 ints and bools fit easily: an int at 11, a bool at 5 */
+    addon_hooks_t h;
+
+    memset(&h, 0, sizeof(h));
+    h.n_settings = 2;
+    snprintf(h.setting[0].key, sizeof(h.setting[0].key), "abc");
+    h.setting[0].type = ADDON_SET_INT;
+    snprintf(h.setting[1].key, sizeof(h.setting[1].key), "on");
+    h.setting[1].type = ADDON_SET_BOOL;
+    TEST_ASSERT_EQUAL(2 + (3 + 4 + 11) + (2 + 4 + 5),
+                      addon_settings_json_worst(&h));
+}
+
 void test_hooks_manifest_refusals(void)
 {
     refused("\"statuses\":{}", "statuses must be a list of {id, label}");

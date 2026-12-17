@@ -277,7 +277,7 @@ static void start_one(addon_slot_t *s)
     s->restart_ms = 0;
     set_state(s, ADDON_STATE_RUNNING, ADDON_REASON_NONE, "");
     addon_lock();
-    s->live = true;                     /* rules' actions are taken now */
+    addon_hs_start(&s->hs);             /* rules' actions are taken now */
     addon_unlock();
     ESP_LOGI(TAG, "%s %s running (%u of %u KB of PSRAM, %u bytes compiled "
              "in %u ms)", s->man.id, s->man.version,
@@ -424,7 +424,9 @@ static TickType_t next_wait(void)
     int64_t due = now + 1000; /* a look at least every second */
     int64_t t;
 
-    if (addon_reg_actions_waiting())
+    /* an action ready, unless a stop goes first: then the stop's message
+       is in the inbox already, or its send failed and the flag is down */
+    if (!stop_waiting() && addon_reg_actions_waiting())
     {
         return 0;
     }
@@ -569,8 +571,15 @@ esp_err_t addon_manager_stop(void)
 
     s_stop_pending = true;              /* addon_run yields between calls */
 
-    if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE ||
-        xSemaphoreTake(s_done, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
+    if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
+    {
+        /* no stop is coming: addon_run must not keep waiting for one */
+        s_stop_pending = false;
+        ESP_LOGW(TAG, "the add-ons could not be asked to stop within 3 s");
+        return ESP_ERR_TIMEOUT;
+    }
+
+    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
     {
         ESP_LOGW(TAG, "the add-ons did not stop within 3 s");
         return ESP_ERR_TIMEOUT;
@@ -604,7 +613,7 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->cpu_permille = addon_cpu_duty(&s->cpu, now);
         a->crashes = s->crashes.total;
         a->emits_dropped = s->emit_dropped;
-        a->actions_dropped = s->actions_dropped;
+        a->actions_dropped = s->hs.actions_dropped;
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

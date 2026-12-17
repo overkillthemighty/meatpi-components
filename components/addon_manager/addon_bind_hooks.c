@@ -160,9 +160,8 @@ static int b_set_status(bvm *vm)
 
     addon_lock();
 
-    bool changed = s->status_on[i] != on;
+    bool changed = addon_hs_set_status(&s->hs, (uint8_t)i, on);
 
-    s->status_on[i] = on;
     addon_unlock();
 
     if (changed)
@@ -204,7 +203,7 @@ static int b_on_action(bvm *vm)
     be_pop(vm, 3);
 
     addon_lock();
-    s->handlers |= (uint8_t)(1u << i);
+    s->hs.handlers |= (uint8_t)(1u << i);
     addon_unlock();
     be_return_nil(vm);
 }
@@ -262,7 +261,7 @@ static int b_set_value(bvm *vm)
     }
 
     addon_lock();
-    s->val[i] = v;
+    s->hs.val[i] = v;
     addon_unlock();
     be_pushbool(vm, true);
     be_return(vm);
@@ -282,7 +281,7 @@ static int b_clear_value(bvm *vm)
     }
 
     addon_lock();
-    memset(&s->val[i], 0, sizeof(s->val[i]));
+    s->hs.val[i].type = ADDON_VAL_NONE;  /* missing */
     addon_unlock();
     be_pushbool(vm, true);
     be_return(vm);
