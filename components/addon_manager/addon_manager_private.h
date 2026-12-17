@@ -22,9 +22,11 @@
 
 /**
  * @file addon_manager_private.h
- * @brief The engine's internals. The pure parts (addon_manifest.c,
- *        addon_core.c, addon_timer.c) are host-tested; the glue
- *        (addon_manager.c, addon_vm.c, addon_bind.c, addon_http.c) runs
+ * @brief The engine's internals. The pure parts (addon_json.c,
+ *        addon_manifest.c, addon_manifest_hooks.c, addon_core.c,
+ *        addon_timer.c, addon_hooks.c) are host-tested; the glue
+ *        (addon_manager.c, addon_vm.c, addon_bind.c, addon_bind_hooks.c,
+ *        addon_reg.c, addon_tramp.c, addon_settings.c, addon_http.c) runs
  *        on the device.
  */
 #pragma once
@@ -62,6 +64,82 @@
 #define ADDON_MAIN_LEN          32
 #define ADDON_FW_LEN            24
 
+/* ---- what an add-on offers the firmware (Phase 3: the hooks) ---------- */
+
+#define ADDON_STATUSES_PER_ADDON  4
+#define ADDON_EVENTS_PER_ADDON    8
+#define ADDON_ACTIONS_PER_ADDON   4
+#define ADDON_VALUES_PER_ADDON    16
+#define ADDON_SETTINGS_PER_ADDON  12
+/* the engine's totals, all add-ons together: a status and an action take
+   a trampoline each (addon_tramp.c), and the firmware keeps the rest of
+   its registries */
+#define ADDON_STATUSES_MAX        8
+#define ADDON_ACTIONS_MAX         8
+#define ADDON_PREFIXES_MAX        8     /* value readers: one an add-on  */
+#define ADDON_SOURCES_MAX         8     /* declared events               */
+#define ADDON_LABEL_LEN           32    /* 31 characters + NUL           */
+#define ADDON_UNIT_LEN            8
+#define ADDON_VAL_STR_LEN         48    /* a value's text, as an event's */
+#define ADDON_SET_STR_LEN         64
+#define ADDON_HOOK_NAME_LEN       32    /* "<id>.<name>"                 */
+#define ADDON_SETTINGS_NAME_LEN   24    /* "addon_<id>"                  */
+#define ADDON_ARGS_MAX            8     /* `with` members to a handler   */
+#define ADDON_ACTQ_LEN            16    /* actions waiting for addon_run */
+
+typedef struct
+{
+    char id[ADDON_KEY_LEN];
+    char label[ADDON_LABEL_LEN];
+} addon_status_decl_t;
+
+typedef struct
+{
+    char name[ADDON_KEY_LEN];
+    char label[ADDON_LABEL_LEN];
+} addon_action_decl_t;
+
+typedef struct
+{
+    char name[ADDON_KEY_LEN];
+    char unit[ADDON_UNIT_LEN];
+} addon_value_decl_t;
+
+typedef enum
+{
+    ADDON_SET_INT = 0,
+    ADDON_SET_BOOL,
+    ADDON_SET_STRING,
+} addon_set_type_t;
+
+typedef struct
+{
+    char     key[ADDON_KEY_LEN];
+    char     label[ADDON_LABEL_LEN];
+    uint8_t  type;                        /* addon_set_type_t            */
+    bool     has_min;
+    bool     has_max;
+    int32_t  min;
+    int32_t  max;
+    int32_t  def_int;
+    bool     def_bool;
+    char     def_str[ADDON_SET_STR_LEN];
+} addon_setting_decl_t;
+
+typedef struct
+{
+    addon_status_decl_t  status[ADDON_STATUSES_PER_ADDON];
+    char                 event[ADDON_EVENTS_PER_ADDON][ADDON_KEY_LEN];
+    addon_action_decl_t  action[ADDON_ACTIONS_PER_ADDON];
+    addon_value_decl_t   value[ADDON_VALUES_PER_ADDON];
+    addon_setting_decl_t setting[ADDON_SETTINGS_PER_ADDON];
+    uint8_t              n_status;
+    uint8_t              n_events;
+    uint8_t              n_actions;
+    uint8_t              n_values;
+    uint8_t              n_settings;
+} addon_hooks_t;
+
 /* ---- the manifest (addon_manifest.c, pure) ---------------------------- */
 
 typedef struct
@@ -74,7 +152,177 @@ typedef struct
     uint32_t          psram_kb;
     addon_cpu_class_t cpu;
     uint8_t           n_permissions;
+    addon_hooks_t     hooks;                      /* all optional        */
 } addon_manifest_t;
+
+/* ---- the JSON scanner (addon_json.c, pure): allocates nothing --------- */
+
+typedef struct
+{
+    const char *p;
+    const char *end;
+    char       *err;
+    size_t      err_len;
+    bool        too_deep;
+} addon_js_t;
+
+void addon_js_ws(addon_js_t *j);
+bool addon_js_eat(addon_js_t *j, char c);
+
+/** A string into @p out (NULL: skipped); @p fit is false when it did not
+ *  fit in @p cap. Escapes are decoded; a \u outside ASCII becomes '?'. */
+bool addon_js_string(addon_js_t *j, char *out, size_t cap, bool *fit);
+bool addon_js_number(addon_js_t *j, double *out);
+bool addon_js_literal(addon_js_t *j, const char *word);
+
+/** Skip one value of any kind, @p depth levels down. */
+bool addon_js_skip(addon_js_t *j, int depth);
+
+/** @p sentence into the caller's err: ESP_ERR_INVALID_ARG. */
+esp_err_t addon_js_refuse(addon_js_t *j, const char *sentence);
+
+/** Not valid JSON, or nested too deep (ESP_ERR_INVALID_SIZE). */
+esp_err_t addon_js_malformed(addon_js_t *j);
+
+/** A string field; refuses one that is not a text or does not fit. */
+esp_err_t addon_js_field_string(addon_js_t *j, char *out, size_t cap,
+                                const char *too_long);
+
+/* ---- the hook keys of the manifest (addon_manifest_hooks.c, pure) ------ */
+
+/** @p key is one of statuses, events, actions, values, settings: its
+ *  value is read into m->hooks (*handled true). Otherwise nothing is read
+ *  and *handled is false. */
+esp_err_t addon_manifest_hook_key(addon_js_t *j, const char *key,
+                                  addon_manifest_t *m, bool *handled);
+
+/** What can be judged only with the whole manifest read: each status id
+ *  is the add-on's id, or its id, '_' and more. */
+esp_err_t addon_manifest_hooks_check(addon_js_t *j,
+                                     const addon_manifest_t *m);
+
+/** A hook's own name (action, value, event, setting key): 1 to 15 of
+ *  a-z, 0-9 and _. */
+bool addon_hook_name_ok(const char *name);
+
+/** Status @p sid of add-on @p id: @p id itself, or @p id + "_" + more,
+ *  15 characters at most. */
+bool addon_status_id_ok(const char *id, const char *sid);
+
+/* ---- the hooks' pure core (addon_hooks.c) ------------------------------ */
+
+/** What an add-on asks of each registry, or what is free in it. */
+typedef struct
+{
+    uint16_t sources;           /* declared events                       */
+    uint16_t actions;
+    uint16_t values;            /* value readers: 1 for all its values   */
+    uint16_t statuses;
+    uint16_t settings;          /* settings descriptors: 0 or 1          */
+} addon_room_t;
+
+/** What @p h takes in each registry. */
+void addon_hooks_need(const addon_hooks_t *h, addon_room_t *need);
+
+/**
+ * Whether @p h fits in @p room as a whole. false: @p err holds one
+ * sentence naming the first registry it did not fit in ("statuses: the
+ * firmware has room for 3 more, this asks for 4").
+ */
+bool addon_hooks_fit(const addon_hooks_t *h, const addon_room_t *room,
+                     char *err, size_t err_len);
+
+/** Each field the smaller of @p a and @p b. */
+void addon_room_min(addon_room_t *a, const addon_room_t *b);
+
+/** "<id>.<name>" into @p out. false: it did not fit. */
+bool addon_hook_name(char *out, size_t len, const char *id,
+                     const char *name);
+
+/** The index of value @p full ("<id>.<name>") among @p h's values, -1
+ *  when it is not one of add-on @p id's. */
+int addon_value_index(const addon_hooks_t *h, const char *id,
+                      const char *full);
+
+typedef enum
+{
+    ADDON_VAL_NONE = 0,         /* missing: readers see not-found        */
+    ADDON_VAL_INT,
+    ADDON_VAL_REAL,
+    ADDON_VAL_BOOL,
+    ADDON_VAL_STR,
+} addon_val_type_t;
+
+typedef struct
+{
+    uint8_t type;               /* addon_val_type_t                      */
+    union
+    {
+        int64_t i;
+        double  f;
+        bool    b;
+        char    s[ADDON_VAL_STR_LEN];
+    } v;
+} addon_val_t;
+
+/** The text a reader gets (templates paste it as is): ESP_ERR_NOT_FOUND
+ *  for a missing value. */
+esp_err_t addon_val_render(const addon_val_t *v, char *out, size_t len);
+
+typedef struct
+{
+    char        key[ADDON_KEY_LEN];
+    addon_val_t val;
+} addon_arg_t;
+
+/**
+ * A rule's rendered `with` object into @p out (up to @p max members):
+ * texts (47 characters at most), numbers (whole ones as integers) and
+ * bools. Objects, lists, nulls and keys longer than 15 characters are
+ * left out. @return how many. Reads the cJSON only (allocates nothing).
+ */
+struct cJSON;
+size_t addon_args_from_json(const struct cJSON *with, addon_arg_t *out,
+                            size_t max);
+
+/** One action on its way to addon_run. */
+typedef struct
+{
+    uint8_t     slot;           /* the add-on                            */
+    uint8_t     action;         /* its manifest's index                  */
+    uint8_t     n;
+    uint32_t    gen;            /* the add-on's run it was meant for     */
+    addon_arg_t args[ADDON_ARGS_MAX];
+} addon_act_msg_t;
+
+/** The actions waiting for addon_run: a FIFO that never blocks. */
+typedef struct
+{
+    addon_act_msg_t q[ADDON_ACTQ_LEN];
+    uint8_t         head;
+    uint8_t         n;
+} addon_actq_t;
+
+/** Queue @p m. false: the queue is full, the action is dropped (the
+ *  caller counts it). */
+bool addon_actq_push(addon_actq_t *q, const addon_act_msg_t *m);
+
+/** The oldest action into @p out. false: none waits. */
+bool addon_actq_pop(addon_actq_t *q, addon_act_msg_t *out);
+
+/** Drop every waiting action of add-on @p slot. @return how many. */
+size_t addon_actq_drop_slot(addon_actq_t *q, uint8_t slot);
+
+/** A setting's value, as settings() hands it to the add-on. */
+typedef struct
+{
+    int32_t i;
+    bool    b;
+    char    s[ADDON_SET_STR_LEN];
+} addon_setval_t;
+
+/** Setting @p d's default into @p out. */
+void addon_setval_default(const addon_setting_decl_t *d, addon_setval_t *out);
 
 /**
  * Parse manifest.json (@p len bytes, not NUL-terminated). Unknown keys are

@@ -6,9 +6,12 @@ idf_component_register(
          "addon_vm.c"
          "addon_bind.c"
          "addon_http.c"
+         "addon_json.c"
          "addon_manifest.c"
+         "addon_manifest_hooks.c"
          "addon_core.c"
          "addon_timer.c"
+         "addon_hooks.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # berry: the VMs and the heap hook; event_manager: emit, the

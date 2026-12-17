@@ -24,7 +24,9 @@
  * @file test_main.c
  * @brief Host suite for addon_manager's pure parts: the manifest, the
  *        names, the PSRAM meter, the CPU window, the crash limit, the
- *        event-key pool and the timer wheel.
+ *        event-key pool, the timer wheel and the hooks (the manifest's
+ *        hook keys, what fits, the names, the value cache, a rule's
+ *        `with`, the action queue).
  */
 #include "unity.h"
 
@@ -45,6 +47,17 @@ void test_timers_order_and_ties(void);
 void test_timers_periodic(void);
 void test_timers_cancel_and_limits(void);
 void test_timers_ids(void);
+void test_hooks_manifest_full(void);
+void test_hooks_manifest_none_and_empty(void);
+void test_hooks_manifest_limits(void);
+void test_hooks_manifest_refusals(void);
+void test_hooks_manifest_setting_refusals(void);
+void test_hooks_fit_as_a_whole(void);
+void test_hooks_names(void);
+void test_hooks_value_cache(void);
+void test_hooks_args_from_with(void);
+void test_hooks_action_queue(void);
+void test_hooks_setting_defaults(void);
 
 void setUp(void)
 {
@@ -74,5 +87,16 @@ void app_main(void)
     RUN_TEST(test_timers_periodic);
     RUN_TEST(test_timers_cancel_and_limits);
     RUN_TEST(test_timers_ids);
+    RUN_TEST(test_hooks_manifest_full);
+    RUN_TEST(test_hooks_manifest_none_and_empty);
+    RUN_TEST(test_hooks_manifest_limits);
+    RUN_TEST(test_hooks_manifest_refusals);
+    RUN_TEST(test_hooks_manifest_setting_refusals);
+    RUN_TEST(test_hooks_fit_as_a_whole);
+    RUN_TEST(test_hooks_names);
+    RUN_TEST(test_hooks_value_cache);
+    RUN_TEST(test_hooks_args_from_with);
+    RUN_TEST(test_hooks_action_queue);
+    RUN_TEST(test_hooks_setting_defaults);
     UNITY_END();
 }
