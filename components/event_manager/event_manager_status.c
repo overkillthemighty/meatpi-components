@@ -172,8 +172,14 @@ cJSON *em_core_status_json(void)
     return arr;
 }
 
+/* a template's resolver: the value's text, its age not asked */
+static esp_err_t value_text(const char *name, char *out, size_t out_len)
+{
+    return event_manager_value_read(name, out, out_len, NULL);
+}
+
 esp_err_t event_manager_eval_when(const cJSON *when, bool *out, char *err,
                                   size_t err_len)
 {
-    return em_eval_when(when, event_manager_value_read, out, err, err_len);
+    return em_eval_when(when, value_text, out, err, err_len);
 }

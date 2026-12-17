@@ -248,13 +248,39 @@ esp_err_t em_value_resolve(const char *name, char *out, size_t out_len)
     return (i < 0) ? ESP_ERR_NOT_FOUND : s_values[i].read(name, out, out_len);
 }
 
-esp_err_t event_manager_value_read(const char *name, char *out, size_t out_len)
+esp_err_t event_manager_value_read(const char *name, char *out,
+                                   size_t out_len, uint32_t *age_ms)
 {
     if (name == NULL || out == NULL || out_len == 0)
     {
         return ESP_ERR_INVALID_ARG;
     }
-    return em_value_resolve(name, out, out_len);
+
+    out[0] = '\0';
+
+    if (age_ms != NULL)
+    {
+        *age_ms = EM_VALUE_AGE_UNKNOWN;
+    }
+
+    esp_err_t err = em_value_resolve(name, out, out_len);
+
+    if (err != ESP_OK)
+    {
+        out[0] = '\0';
+        return err;
+    }
+
+    out[out_len - 1] = '\0';           /* whatever the provider wrote */
+
+    uint32_t age = 0;
+
+    if (age_ms != NULL && em_value_age(name, &age) == ESP_OK)
+    {
+        *age_ms = age;
+    }
+
+    return ESP_OK;
 }
 
 bool em_selector_known(const char *selector)

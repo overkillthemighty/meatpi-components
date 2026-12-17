@@ -70,6 +70,9 @@ void test_lib_ct_equal_and_audit(void);
 void test_wire_varint(void);
 void test_wire_fields(void);
 void test_wire_fuzz(void);
+void test_value_text_and_space(void);
+void test_store_values(void);
+void test_store_limits_and_load(void);
 
 void setUp(void)
 {
@@ -122,5 +125,8 @@ void app_main(void)
     RUN_TEST(test_wire_varint);
     RUN_TEST(test_wire_fields);
     RUN_TEST(test_wire_fuzz);
+    RUN_TEST(test_value_text_and_space);
+    RUN_TEST(test_store_values);
+    RUN_TEST(test_store_limits_and_load);
     UNITY_END();
 }

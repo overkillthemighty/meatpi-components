@@ -8,6 +8,7 @@ idf_component_register(
          "addon_bind_hooks.c"
          "addon_bind_lib.c"
          "addon_bind_wire.c"
+         "addon_bind_perm.c"
          "addon_http.c"
          "addon_http_json.c"
          "addon_reg.c"
@@ -20,6 +21,7 @@ idf_component_register(
          "addon_perm.c"
          "addon_lib.c"
          "addon_wire.c"
+         "addon_store.c"
          "addon_core.c"
          "addon_timer.c"
          "addon_hooks.c"
@@ -28,9 +30,10 @@ idf_component_register(
     # berry: the VMs and the heap hook; event_manager: emit, the
     # addon.stopped source, an add-on's statuses, events, actions and
     # values; settings_manager: an add-on's settings descriptor;
-    # filesystem: /data/addons; ext_manager: the boot hooks;
-    # http_server_manager: GET /api/addons; the helpers: rtc_manager
-    # (clock), security_log (audit), mbedtls (PSA: sha256, hmac_sha256)
+    # filesystem: /data/addons (manifests, main files, load(), kv.json);
+    # ext_manager: the boot hooks; http_server_manager: GET /api/addons;
+    # the helpers: rtc_manager (clock), security_log (audit), mbedtls
+    # (PSA: sha256, hmac_sha256)
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   http_server_manager log_manager esp_timer esp_http_server
                   rtc_manager security_log mbedtls

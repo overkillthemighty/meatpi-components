@@ -54,6 +54,11 @@
 /* PSRAM an add-on's start leaves free for the firmware, beyond its cap */
 #define ADDON_PSRAM_RESERVE (256 * 1024)
 
+/* a call's time spent waiting on I/O (a file read by load(), a write to
+   the serial port) is not charged, up to this much a call: past it the
+   deadline holds, so a loop of waits cannot keep addon_run */
+#define ADDON_IO_CREDIT_US  (500 * 1000)
+
 typedef void (*vm_body_t)(bvm *vm);
 
 static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
@@ -64,6 +69,7 @@ static const char *s_src EXT_RAM_BSS_ATTR;
 static size_t s_src_len EXT_RAM_BSS_ATTR;
 static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
 static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
+static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
 
 /* ---- the heap hook: charges the add-on whose VM runs ------------------- */
 
@@ -107,6 +113,24 @@ void addon_vm_install_hooks(void *task)
 addon_slot_t *addon_vm_current(void)
 {
     return s_cur;
+}
+
+void addon_vm_io(int64_t us)
+{
+    int64_t room = ADDON_IO_CREDIT_US - s_io_us;
+
+    if (s_cur == NULL || us <= 0 || room <= 0)
+    {
+        return;
+    }
+
+    us = (us < room) ? us : room;
+    s_io_us += us;
+
+    if (s_deadline_us != 0)
+    {
+        s_deadline_us += us;
+    }
 }
 
 /* ---- the observability hook: the deadline and the memory error -------- */
@@ -201,6 +225,7 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     s->over_time = false;
     s->oom = false;
     s_body = body;
+    s_io_us = 0;
 
     int64_t t0 = esp_timer_get_time();
 
@@ -220,7 +245,10 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     {
         addon_cpu_limits_t lim = addon_cpu_limits(s->man.cpu);
 
-        if (addon_cpu_charge(&s->cpu, t1 / 1000, (uint32_t)(t1 - t0),
+        int64_t busy = t1 - t0 - s_io_us;   /* waits on I/O not charged */
+
+        if (addon_cpu_charge(&s->cpu, t1 / 1000,
+                             (uint32_t)((busy > 0) ? busy : 0),
                              lim.duty_permille))
         {
             snprintf(s->detail, sizeof(s->detail), "it used more than %u %% "
@@ -263,6 +291,7 @@ static void body_setup(bvm *vm)
     addon_bind_register(vm);
     addon_bind_hooks_register(vm);
     addon_bind_lib_register(vm);
+    addon_bind_perm_register(vm, &s->man.perms);
 
     int64_t t0 = esp_timer_get_time();
     int r = be_loadbuffer(vm, s->man.main, s_src, s_src_len);

@@ -183,6 +183,8 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
 
     size_t left = addon_vm_stop(s);
     int64_t now = addon_now_ms();
+
+    addon_kv_close(s);                  /* its store written if it changed */
     bool off = addon_crash_record(&s->crashes, now);
 
     if (left > 0)
@@ -262,6 +264,8 @@ static void start_one(addon_slot_t *s)
     s->detail[0] = '\0';
     s->warnings = 0;
     s->undeclared_warned = false;
+    s->src_total = (uint32_t)len;       /* load() adds to it, 96 KB in all */
+    addon_kv_open(s);
 
     addon_reason_t why = addon_vm_start(s, src, len);
 
@@ -374,6 +378,7 @@ static void stop_all(addon_reason_t why)
         {
             addon_reg_stopped(s);
             (void)addon_vm_stop(s);
+            addon_kv_close(s);
             s->restart_ms = 0;
             set_state(s, ADDON_STATE_STOPPED, why, "");
         }
@@ -409,6 +414,8 @@ static void run_due(int64_t now)
     for (size_t i = 0; i < s_n_slots; i++)
     {
         addon_slot_t *s = &s_slots[i];
+
+        addon_kv_flush(s, false);       /* a store's change, 10 s apart */
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
             s->restart_ms <= now && !stop_waiting())

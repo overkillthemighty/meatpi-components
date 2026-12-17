@@ -190,6 +190,7 @@ declared events only: the manifest's `events`.
 | `hmac_sha256(key, data)` → bytes | RFC 2104 over the same hash (no PSA key store, so nothing is allocated); the key wiped from the stack after |
 | `ct_equal(a, b)` → bool | the same bytes, in a time that depends on the lengths only (different lengths: false) |
 | `audit(what [, detail])` → bool | a record in the security log's `addon` class: who is the add-on's id (never what it says), detail `<what>: <detail>` cut to 31 characters. One per 10 s per add-on: past that false, counted in `audits_dropped` (`GET /api/addons`); a repeat folds into its record as security_log does |
+| `load(file)` → its value | runs `file` of the add-on's **own** folder in its VM (its globals become the add-on's) and hands back the file's value. `file` is 1 to 31 of `A-Z a-z 0-9 _ - .` ending in `.be`: no `/`, no `..`, nothing absolute (else `value_error`). Every file loaded counts against the main file's 96 KB, the main file included, per run (past it `value_error`); a missing file is an `io_error`. The read's wait is not charged to the callback (below) |
 | `wire` | the protobuf wire format (below) |
 
 No AEAD, X25519 or Ed25519: no add-on in view needs them, and add-ons
@@ -206,6 +207,33 @@ of the wrong kind: a frame from a radio is not trusted.
 | `wire.put_varint(b, v)` → b | appends `v` (a negative int takes 10 bytes, as protobuf writes an int64) |
 | `wire.put_tag(b, field, wt)` → b | field 1 to 2^29 - 1, wt 0, 1, 2 or 5 (else `value_error`) |
 | `wire.put_fixed32(b, v)` → b | 4 bytes, little endian |
+
+### The permissioned bindings
+
+Registered only when the manifest grants their permission (above).
+
+| Binding | Permission | What |
+|---|---|---|
+| `value(name)` → number, text or nil | `values.read` | what a template reads for `${name}` (`event_manager_value_read()`: the provider's cache, never another VM): a whole number that fits 64 bits as an int, another number as a real, anything else as a text (95 bytes at most); nil when missing or unknown. **Another add-on's values are nil** (`<other id>.…`): no add-on reads another's values, settings, store or VM. Its own are readable |
+| `value_age(name)` → seconds or nil | `values.read` | the value's age when its provider says (an age reader, as a rule's `fresh_s` uses), else nil |
+| `store.get(k)` → value or nil | `store` | its own key/value store |
+| `store.set(k, v)` → bool | `store` | `v` an int, a real, a bool or a text of 255 bytes at most (no control character but tab, newline and carriage return); `k` 1 to 31 of `A-Z a-z 0-9 _ - . :`. false and a W line when the text would pass 4 KB, past 64 keys, or a bad key or text |
+| `store.remove(k)` → bool | `store` | true when it was there |
+| `store.keys()` → list | `store` | its keys, oldest set first |
+
+**The store** is `/data/addons/<id>/kv.json`, a JSON object, read when
+the add-on starts (a file that is not a store of 4 KB at most: it starts
+empty, the file left as it is until the add-on sets something) and kept
+as its canonical text in 4 KB of PSRAM while it runs. A change is
+written (atomically, through `filesystem_write`) by `addon_run` between
+callbacks, at most once per 10 s with the changes in between coalesced,
+and at once when the add-on stops (a crash, sleep). A write that fails
+is tried again 10 s later; one that fails at the stop loses that change.
+
+**Waits on I/O.** A binding that waits on the filesystem (`load()`) or
+the serial port moves the callback's deadline on by its wait and is not
+charged to the CPU share for it, 500 ms a call at most: past that the
+deadline holds, so a loop of waits cannot keep `addon_run`.
 
 ### How the hooks reach the add-on
 
@@ -341,7 +369,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (40 tests, under AddressSanitizer and
+`host_test/` (43 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -353,7 +381,13 @@ wire format: varints at their edges and cut anywhere, each wire type, a
 nested message, every refusal, the writers read back, and a fuzz: four
 vectors made with the writers read at every offset and cut at every
 length, 400 mutations of each, 4,000 random buffers, fixed-seed
-xorshift, each field checked to lie inside the range asked for), the names (ids, file names,
+xorshift, each field checked to lie inside the range asked for), what
+`value()` makes of a value's text (JSON's numbers only, 64-bit ints, the
+texts that stay texts) and an add-on's own value space, the store (each
+kind of value read back, a whole real kept a real, escapes, one of each
+key, keys in order, removal, every refusal leaving the store whole, the
+4 KB and 64-key limits, a kv.json made canonical with the last of a
+repeated key, malformed files refused), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the

@@ -14,6 +14,7 @@ idf_component_register(
          "test_hooks_live.c"
          "test_lib.c"
          "test_wire.c"
+         "test_store.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
@@ -25,6 +26,7 @@ idf_component_register(
          "${comp_dir}/addon_http_json.c"
          "${comp_dir}/addon_lib.c"
          "${comp_dir}/addon_wire.c"
+         "${comp_dir}/addon_store.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )

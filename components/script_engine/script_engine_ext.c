@@ -137,7 +137,7 @@ static int b_value(bvm *vm)
     }
 
     char out[64];
-    if (event_manager_value_read(be_tostring(vm, 1), out, sizeof(out)) == ESP_OK &&
+    if (event_manager_value_read(be_tostring(vm, 1), out, sizeof(out), NULL) == ESP_OK &&
         strcmp(out, "null") != 0)
     {
         be_pushstring(vm, out);

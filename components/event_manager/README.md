@@ -32,6 +32,13 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
   registers whole or not at all, and never under a component's name.
 - `event_manager_register_value_age(name, age)` (2026-12-03): the age of a
   registered value's values, for a while-rule's `fresh_s`; optional.
+- `event_manager_value_read(name, out, len, &age_ms)` (2026-12-18): a value
+  read as a template reads it, for a reader outside the rules (the add-on
+  engine's `value()` binding): its text, and its age when its provider
+  has an age reader (`EM_VALUE_AGE_UNKNOWN` otherwise). Any task; it calls
+  the provider as the dispatcher does, so the provider's contract holds
+  (bounded, no flash). `ESP_ERR_NOT_FOUND` for no provider or a missing
+  value.
 - `event_manager_reapply(action)` (2026-12-03): the owner of what active
   while rules set has reset it (AutoPID after new tables); the dispatcher
   runs those rules' action again on its next pass. Any task, never blocks.
@@ -493,7 +500,10 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   and reaching 0, and `event_manager_name_used()`: a source and a status by
   their exact name, an action or value by its name or the space before its
   first '.' (`time` is taken by `time.iso`, `time_x` and `tim` are not), a
-  value prefix by its id, the empty name: 59 tests.
+  value prefix by its id, the empty name; since 2026-12-18
+  `event_manager_value_read()`: a prefix's value, its age unknown until
+  an age reader is registered and then given, missing and unknown names,
+  the bad arguments, a provider that fills its room: 60 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

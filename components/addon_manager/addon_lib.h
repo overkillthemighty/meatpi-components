@@ -35,6 +35,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp_err.h"
+
 /* ---- checksums (addon_lib.c) ------------------------------------------- */
 
 #define ADDON_CRC_MAX       4096    /* bytes a call: crc(), sha256()      */
@@ -132,3 +134,88 @@ size_t addon_wire_put_varint(uint8_t out[ADDON_WIRE_VARINT_MAX], uint64_t v);
  *  1 to 2^29 - 1, or a wire type that is not 0, 1, 2 or 5. */
 size_t addon_wire_put_tag(uint8_t out[ADDON_WIRE_VARINT_MAX], uint32_t field,
                           uint8_t wt);
+
+/* ---- value() and load() (addon_lib.c) ---------------------------------- */
+
+#define ADDON_READ_LEN 96           /* a value's text, as value() reads it */
+
+typedef enum
+{
+    ADDON_TEXT_STRING = 0,          /* not a number: handed over as a text */
+    ADDON_TEXT_INT,
+    ADDON_TEXT_REAL,
+} addon_text_kind_t;
+
+/** What value() makes of a value's text: a whole number that fits 64
+ *  bits (*@p i), another finite decimal number (*@p f), or a text. Only
+ *  JSON's spelling is a number ("-12", "3.5", "1e3"): not "+1", " 1",
+ *  "0x10", "nan", "inf" or "". */
+addon_text_kind_t addon_text_number(const char *text, int64_t *i, double *f);
+
+/** Whether @p name is in add-on @p id's own space ("<id>." and more): an
+ *  add-on reads no other add-on's values. */
+bool addon_name_in_space(const char *name, const char *id);
+
+/* ---- the store (addon_store.c) ----------------------------------------- */
+
+#define ADDON_STORE_MAX      4096   /* kv.json, bytes                     */
+#define ADDON_STORE_KEYS_MAX 64
+#define ADDON_STORE_KEY_LEN  32     /* 31 characters + NUL                */
+#define ADDON_STORE_STR_MAX  255    /* a text value, bytes                */
+#define ADDON_STORE_EVERY_MS 10000  /* a write of kv.json at most         */
+
+typedef enum
+{
+    ADDON_SV_INT = 1,
+    ADDON_SV_REAL,
+    ADDON_SV_BOOL,
+    ADDON_SV_STR,
+} addon_sval_type_t;
+
+typedef struct
+{
+    uint8_t type;                   /* addon_sval_type_t                  */
+    int64_t i;
+    double  f;
+    bool    b;
+    char    s[ADDON_STORE_STR_MAX + 1];
+} addon_sval_t;
+
+/** A key: 1 to 31 of A-Z, a-z, 0-9, _ - . : */
+bool addon_store_key_ok(const char *key);
+
+/** A text value: 255 bytes at most, no control character but tab,
+ *  newline and carriage return (each read back as written). */
+bool addon_store_text_ok(const char *s, size_t len);
+
+/*
+ * The store is its own JSON text, in a canonical form ({"k":v,...}, no
+ * spaces), 4 KB at most. Each call below reads @p st (@p len bytes) and
+ * writes a new text into @p out (@p cap bytes): nothing is allocated.
+ */
+
+/** A kv.json as read from the file, checked and made canonical (a key
+ *  given twice: the last one stays). ESP_ERR_INVALID_ARG: not an object of
+ *  keys and values of the kinds above; ESP_ERR_INVALID_SIZE: past 4 KB or
+ *  64 keys. */
+esp_err_t addon_store_load(const char *in, size_t len, char *out, size_t cap,
+                           size_t *olen);
+
+/** Key @p key's value. ESP_ERR_NOT_FOUND when it has none. */
+esp_err_t addon_store_get(const char *st, size_t len, const char *key,
+                          addon_sval_t *v);
+
+/** Key @p key set to @p v (replacing its value). ESP_ERR_INVALID_ARG: a
+ *  bad key or value; ESP_ERR_INVALID_SIZE: the text would pass 4 KB (or
+ *  @p cap); ESP_ERR_NO_MEM: a 65th key. @p out is untouched then. */
+esp_err_t addon_store_set(const char *st, size_t len, const char *key,
+                          const addon_sval_t *v, char *out, size_t cap,
+                          size_t *olen);
+
+/** Key @p key gone (ESP_OK when it was not there either). */
+esp_err_t addon_store_remove(const char *st, size_t len, const char *key,
+                             char *out, size_t cap, size_t *olen);
+
+/** Key number @p i into @p key. false: there are fewer keys. */
+bool addon_store_key_at(const char *st, size_t len, size_t i,
+                        char key[ADDON_STORE_KEY_LEN]);

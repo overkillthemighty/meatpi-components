@@ -52,8 +52,6 @@
 #include "berry.h"
 #include "event_manager.h"
 
-#define ADDON_WARN_MAX 10   /* W lines of the bindings, a run of an add-on */
-
 static const char *TAG = "addon_manager";
 
 /* not an identifier: no add-on can name it */
@@ -73,7 +71,7 @@ static addon_slot_t *cur(bvm *vm)
 
 /** A W line, ADDON_WARN_MAX a run: an add-on in a loop does not fill the
  *  log. */
-static void warn(addon_slot_t *s, const char *fmt, ...)
+void addon_warn(addon_slot_t *s, const char *fmt, ...)
 {
     char line[96];
     va_list ap;
@@ -151,7 +149,7 @@ static int b_set_status(bvm *vm)
 
     if (i < 0)
     {
-        warn(s, "set_status: %s is not a status of its manifest", id);
+        addon_warn(s, "set_status: %s is not a status of its manifest", id);
         be_pushbool(vm, false);
         be_return(vm);
     }
@@ -221,7 +219,7 @@ static int b_set_value(bvm *vm)
 
     if (i < 0)
     {
-        warn(s, "set_value: %s is not a value of its manifest", name);
+        addon_warn(s, "set_value: %s is not a value of its manifest", name);
         be_pushbool(vm, false);
         be_return(vm);
     }
@@ -254,7 +252,7 @@ static int b_set_value(bvm *vm)
 
     if (v.type == ADDON_VAL_NONE)
     {
-        warn(s, "set_value: %s takes a finite number, a bool or a text of "
+        addon_warn(s, "set_value: %s takes a finite number, a bool or a text of "
              "47 characters at most", name);
         be_pushbool(vm, false);
         be_return(vm);
@@ -275,7 +273,7 @@ static int b_clear_value(bvm *vm)
 
     if (i < 0)
     {
-        warn(s, "clear_value: %s is not a value of its manifest", name);
+        addon_warn(s, "clear_value: %s is not a value of its manifest", name);
         be_pushbool(vm, false);
         be_return(vm);
     }

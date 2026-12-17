@@ -374,6 +374,14 @@ typedef struct
     bool              undeclared_warned;   /* emit() of an undeclared one */
     int64_t           audit_last_ms;       /* its last audit() record     */
     uint32_t          audits_dropped;      /* audit() over its rate       */
+    uint32_t          src_total;           /* source bytes this run: the
+                                              main file and load()s       */
+
+    /* its store (`store`), PSRAM while it runs: kv.json's text */
+    char             *kv;
+    size_t            kv_len;
+    bool              kv_dirty;
+    int64_t           kv_written_ms;
 } addon_slot_t;
 
 /* addon_manager.c */
@@ -407,6 +415,10 @@ size_t addon_vm_stop(addon_slot_t *s);
 /** The add-on whose VM runs now (NULL outside a call). */
 addon_slot_t *addon_vm_current(void);
 
+/** A binding waited @p us for I/O: the deadline moves on by as much and
+ *  the CPU share is not charged for it, 500 ms a call at most. */
+void addon_vm_io(int64_t us);
+
 /** Run action @p m's handler in @p s's VM (addon_run). */
 addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m);
 
@@ -415,11 +427,31 @@ void addon_bind_register(struct bvm *vm);
 void addon_bind_forget_timer(struct bvm *vm, uint32_t id);
 extern const char ADDON_CB_MAP[];
 
+/** A W line of a binding, "<id>: <what>", ADDON_WARN_MAX a run of the
+ *  add-on at most (addon_bind_hooks.c). */
+#define ADDON_WARN_MAX 10
+void addon_warn(addon_slot_t *s, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
 /* addon_bind_lib.c: the always-allowed helpers (random_u32, random_bytes,
    clock, crc, sha256, hmac_sha256, ct_equal, audit) and, through
    addon_bind_wire.c, the wire module */
 void addon_bind_lib_register(struct bvm *vm);
 void addon_bind_wire_register(struct bvm *vm);
+
+/* addon_bind_perm.c: the bindings a permission grants (value, value_age,
+   store), registered only when granted; the store's file */
+void addon_bind_perm_register(struct bvm *vm, const addon_perms_t *p);
+
+/** Its store read from kv.json (start, before its main file runs). */
+void addon_kv_open(addon_slot_t *s);
+
+/** kv.json written when it changed and its last write is 10 s old
+ *  (@p force: at once). addon_run, outside any VM call. */
+void addon_kv_flush(addon_slot_t *s, bool force);
+
+/** Written if it changed, then its memory freed (a stop). */
+void addon_kv_close(addon_slot_t *s);
 
 /* addon_bind_hooks.c: set_status, on_action, set_value, clear_value,
    settings */

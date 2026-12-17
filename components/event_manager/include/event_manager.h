@@ -293,12 +293,21 @@ void event_manager_reapply(const char *action);
 esp_err_t event_manager_register_value_age(const char *name,
                                            em_value_age_t age);
 
+/** event_manager_value_read()'s age when the provider gives none. */
+#define EM_VALUE_AGE_UNKNOWN UINT32_MAX
+
 /**
- * Read one pull value by name, the way a template's `${name}` resolves it
- * ("autopid.SOC", "battery.voltage", "time.iso", ...; 2026-12-09, for the
- * scripts' value() binding). ESP_ERR_NOT_FOUND: no provider for it.
+ * Read value @p name as a template would (2026-12-18): its text into
+ * @p out, and its age into @p age_ms (NULL: not asked) when its provider
+ * registered an age reader, else EM_VALUE_AGE_UNKNOWN. For a reader
+ * outside the rules (a runtime add-on's value() binding). Any task: it
+ * calls the provider as the dispatcher does, so the provider's contract
+ * holds (bounded, no flash, never blocks).
+ * @return ESP_OK; ESP_ERR_NOT_FOUND when no provider holds @p name or the
+ *         value is missing; ESP_ERR_INVALID_ARG; or the provider's error.
  */
-esp_err_t event_manager_value_read(const char *name, char *out, size_t out_len);
+esp_err_t event_manager_value_read(const char *name, char *out,
+                                   size_t out_len, uint32_t *age_ms);
 
 /** Copy @p ev into the queue (never blocks; drop-oldest when full).
  *  ts_us is stamped here when the caller left it 0. Any task, not ISRs. */

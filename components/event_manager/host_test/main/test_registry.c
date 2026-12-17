@@ -29,6 +29,7 @@
  *        "time" is taken by "time.iso" but not by "time_x").
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -156,9 +157,79 @@ static void test_name_used_exact_and_space(void)
     TEST_ASSERT_FALSE(event_manager_name_used(NULL));
 }
 
+static esp_err_t read_speed(const char *name, char *out, size_t len)
+{
+    if (strcmp(name, "carx.speed") == 0)
+    {
+        snprintf(out, len, "%s", "42.5");
+        return ESP_OK;
+    }
+
+    return ESP_ERR_NOT_FOUND;               /* carx.other: missing */
+}
+
+static esp_err_t read_long(const char *name, char *out, size_t len)
+{
+    (void)name;
+
+    for (size_t i = 0; i < len; i++)
+    {
+        out[i] = 'x';                       /* no NUL: a careless provider */
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t age_speed(const char *name, uint32_t *age_ms)
+{
+    (void)name;
+    *age_ms = 1500;
+    return ESP_OK;
+}
+
+/* event_manager_value_read() (2026-12-18): a value read outside the rules */
+static void test_value_read(void)
+{
+    char out[16];
+    uint32_t age = 0;
+
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_register_value("carx.", read_speed));
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_register_value("longx", read_long));
+
+    /* no age reader yet: the age is unknown */
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_value_read("carx.speed", out,
+                                                       sizeof(out), &age));
+    TEST_ASSERT_EQUAL_STRING("42.5", out);
+    TEST_ASSERT_EQUAL_UINT32(EM_VALUE_AGE_UNKNOWN, age);
+
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_register_value_age("carx.", age_speed));
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_value_read("carx.speed", out,
+                                                       sizeof(out), &age));
+    TEST_ASSERT_EQUAL_UINT32(1500, age);
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_value_read("carx.speed", out,
+                                                       sizeof(out), NULL));
+
+    /* missing, no provider, bad arguments: nothing in out */
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, event_manager_value_read("carx.other", out,
+                                                                  sizeof(out), &age));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_EQUAL_UINT32(EM_VALUE_AGE_UNKNOWN, age);
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_FOUND, event_manager_value_read("nobodyx.v", out,
+                                                                  sizeof(out), &age));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, event_manager_value_read(NULL, out,
+                                                                    sizeof(out), &age));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, event_manager_value_read("carx.speed", out,
+                                                                    0, &age));
+
+    /* a provider that fills its room: still a string */
+    TEST_ASSERT_EQUAL(ESP_OK, event_manager_value_read("longx", out, sizeof(out), NULL));
+    TEST_ASSERT_EQUAL(sizeof(out) - 1, strlen(out));
+}
+
 void run_registry_tests(void)
 {
     RUN_TEST(test_name_used_exact_and_space);
     RUN_TEST(test_room_counts_down);
     RUN_TEST(test_room_reaches_zero);
+    RUN_TEST(test_value_read);
 }

@@ -27,7 +27,10 @@
  */
 #include "addon_lib.h"
 
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 addon_crc_kind_t addon_crc_kind(const char *name)
@@ -173,4 +176,107 @@ void addon_audit_detail(char *out, size_t len, const char *what,
 
     (void)snprintf(out, len, "%s%s%s", what ? what : "",
                    has_detail ? ": " : "", has_detail ? detail : "");
+}
+
+/* JSON's number: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)? */
+static bool json_number(const char *t, bool *whole)
+{
+    const char *p = t;
+
+    *whole = true;
+    p += (*p == '-');
+
+    if (*p == '0')
+    {
+        p++;
+    }
+    else if (*p >= '1' && *p <= '9')
+    {
+        while (*p >= '0' && *p <= '9')
+        {
+            p++;
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    if (*p == '.')
+    {
+        *whole = false;
+        p++;
+
+        if (!(*p >= '0' && *p <= '9'))
+        {
+            return false;
+        }
+
+        while (*p >= '0' && *p <= '9')
+        {
+            p++;
+        }
+    }
+
+    if (*p == 'e' || *p == 'E')
+    {
+        *whole = false;
+        p++;
+        p += (*p == '+' || *p == '-');
+
+        if (!(*p >= '0' && *p <= '9'))
+        {
+            return false;
+        }
+
+        while (*p >= '0' && *p <= '9')
+        {
+            p++;
+        }
+    }
+
+    return *p == '\0';
+}
+
+addon_text_kind_t addon_text_number(const char *text, int64_t *i, double *f)
+{
+    bool whole;
+
+    if (text == NULL || !json_number(text, &whole))
+    {
+        return ADDON_TEXT_STRING;
+    }
+
+    if (whole)
+    {
+        char *end = NULL;
+        long long v;
+
+        errno = 0;
+        v = strtoll(text, &end, 10);
+
+        if (errno == 0 && end != NULL && *end == '\0')
+        {
+            *i = (int64_t)v;
+            return ADDON_TEXT_INT;
+        }
+    }
+
+    double d = strtod(text, NULL);
+
+    if (!isfinite(d))
+    {
+        return ADDON_TEXT_STRING;
+    }
+
+    *f = d;
+    return ADDON_TEXT_REAL;
+}
+
+bool addon_name_in_space(const char *name, const char *id)
+{
+    size_t n = (id != NULL) ? strlen(id) : 0;
+
+    return name != NULL && n > 0 && strncmp(name, id, n) == 0 &&
+           name[n] == '.';
 }

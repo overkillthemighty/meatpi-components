@@ -35,6 +35,7 @@
  *   hmac_sha256(key, data) -> bytes(32)
  *   ct_equal(a, b) -> bool           constant time (for equal lengths)
  *   audit(what [, detail]) -> bool   a security_log record, class addon
+ *   load(file) -> its value          runs a .be file of its own folder
  */
 #include "addon_manager_private.h"
 #include "addon_lib.h"
@@ -42,10 +43,14 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "psa/crypto.h"
 
 #include "berry.h"
+#include "filesystem.h"
 #include "rtc_manager.h"
 #include "security_log.h"
 
@@ -307,6 +312,94 @@ static int b_audit(bvm *vm)
     be_return(vm);
 }
 
+/* ---- load ---------------------------------------------------------------- */
+
+static char s_path[64] EXT_RAM_BSS_ATTR;
+
+/* a file of the add-on's own folder, read into PSRAM; the I/O wait is not
+   charged to the callback */
+static char *read_own(addon_slot_t *s, const char *name, size_t *len,
+                      esp_err_t *err)
+{
+    size_t size = 0;
+    int64_t t0 = esp_timer_get_time();
+    char *buf = NULL;
+
+    snprintf(s_path, sizeof(s_path), ADDON_ROOT "/%s/%s", s->dir, name);
+    *err = filesystem_size(s_path, &size);
+
+    if (*err == ESP_OK && s->src_total + size > ADDON_SRC_MAX)
+    {
+        *err = ESP_ERR_INVALID_SIZE;
+    }
+    else if (*err == ESP_OK)
+    {
+        buf = heap_caps_malloc(size + 1, MALLOC_CAP_SPIRAM);
+        *err = (buf == NULL) ? ESP_ERR_NO_MEM
+             : filesystem_read(s_path, buf, size + 1, len);
+
+        if (*err != ESP_OK)
+        {
+            heap_caps_free(buf);
+            buf = NULL;
+        }
+    }
+
+    addon_vm_io(esp_timer_get_time() - t0);
+    return buf;
+}
+
+static int b_load(bvm *vm)
+{
+    addon_slot_t *s = cur(vm);
+
+    if (be_top(vm) < 1 || !be_isstring(vm, 1))
+    {
+        be_raise(vm, "type_error", "load(\"file.be\")");
+    }
+
+    const char *name = be_tostring(vm, 1);
+
+    /* its own folder only: a name of A-Z a-z 0-9 _ - . ending in .be, no
+       '/', no "..", nothing absolute */
+    if (!addon_file_name_ok(name))
+    {
+        be_raise(vm, "value_error", "load: a file of the add-on's folder, "
+                 "1 to 31 of A-Z a-z 0-9 _ - . ending in .be");
+    }
+
+    esp_err_t err;
+    size_t len = 0;
+    char *src = read_own(s, name, &len, &err);
+
+    if (src == NULL)
+    {
+        be_raise(vm, (err == ESP_ERR_INVALID_SIZE) ? "value_error" : "io_error",
+                 (err == ESP_ERR_INVALID_SIZE) ? "load: the add-on's source would "
+                 "pass 96 KB" : (err == ESP_ERR_NOT_FOUND) ? "load: no such file"
+                 : "load: the file could not be read");
+    }
+
+    s->src_total += (uint32_t)len;
+
+    /* compiled, then the text freed before anything can raise */
+    int r = be_loadbuffer(vm, name, src, len);
+
+    heap_caps_free(src);
+
+    if (r != BE_OK)
+    {
+        s->oom = s->oom || (r == BE_MALLOC_FAIL);
+        be_raise(vm, (be_top(vm) >= 2 && be_isstring(vm, -2))
+                     ? be_tostring(vm, -2) : "syntax_error",
+                 (be_top(vm) >= 1 && be_isstring(vm, -1))
+                     ? be_tostring(vm, -1) : "load: it did not compile");
+    }
+
+    be_call(vm, 0);                     /* its value replaces the closure */
+    be_return(vm);
+}
+
 void addon_bind_lib_register(bvm *vm)
 {
     be_regfunc(vm, "random_u32", b_random_u32);
@@ -317,5 +410,6 @@ void addon_bind_lib_register(bvm *vm)
     be_regfunc(vm, "hmac_sha256", b_hmac_sha256);
     be_regfunc(vm, "ct_equal", b_ct_equal);
     be_regfunc(vm, "audit", b_audit);
+    be_regfunc(vm, "load", b_load);
     addon_bind_wire_register(vm);
 }

@@ -81,7 +81,7 @@ static bool get_value(const char *name, double *v, uint32_t *age_s, void *ctx)
         char buf[32];
         char *end = NULL;
 
-        if (event_manager_value_read(name, buf, sizeof(buf)) != ESP_OK)
+        if (event_manager_value_read(name, buf, sizeof(buf), NULL) != ESP_OK)
         {
             return false;
         }
