@@ -13,7 +13,7 @@
 (()=>{
 const CSS=`/* Status LED page (2026-12-15) */
 .led-sw{display:inline-block;flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:var(--c,#888);box-shadow:0 0 8px 1px var(--c,#888);border:1px solid rgba(0,0,0,.25)}
-.led-sw.big{width:78px;height:78px;box-shadow:0 0 26px 4px var(--c,#888)}
+.led-sw.big{width:36px;height:36px;box-shadow:0 0 12px 2px var(--c,#888)}
 .led-sw.m-off{opacity:.15;box-shadow:none}
 .led-sw.m-blink_slow{animation:led-b 1s steps(1,end) infinite}
 .led-sw.m-blink_fast{animation:led-b .26s steps(1,end) infinite}
@@ -21,8 +21,8 @@ const CSS=`/* Status LED page (2026-12-15) */
 @keyframes led-b{0%{opacity:1}50%{opacity:.12}}
 @keyframes led-br{0%{opacity:.12}25%{opacity:1}50%{opacity:.12}100%{opacity:.12}}
 @media (prefers-reduced-motion:reduce){.led-sw.m-blink_slow,.led-sw.m-blink_fast,.led-sw.m-breathe{animation:none}}
-.led-live{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
-.led-live .sw{width:110px;display:flex;justify-content:center}
+.led-live{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.led-live .sw{width:52px;display:flex;justify-content:center}
 .led-live .tx{flex:1;min-width:220px}.led-live .big-t{font-size:17px;font-weight:700;margin-bottom:3px}
 .led-live .why{font-size:13.5px;color:var(--text-2)}.led-live .rgb{font-family:var(--mono);font-size:12px;color:var(--text-3);margin-top:4px}
 .led-row{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:12px 14px;margin-bottom:10px}
@@ -96,7 +96,7 @@ PAGES.__led=async(view)=>{
   const was=store.pending.get("led_manager");
   if(was)Object.assign(cfg,JSON.parse(JSON.stringify(was)));
   let rows=cfg.status;
-  const held=JSON.stringify(cfg0.status)+"|"+[cfg0.status_enabled===true,cfg0.idle_r,cfg0.idle_g,cfg0.idle_b,cfg0.idle_mode].join();
+  const held=JSON.stringify(cfg0.status)+"|"+[cfg0.status_enabled===true,cfg0.idle_r,cfg0.idle_g,cfg0.idle_b,cfg0.idle_mode,cfg0.brightness].join();
   let savedKey=held,errs={},topErr="",tryUntil=0,tryShown=null,tryTimer=null,tryRow=-1;
   /* Try it's label is worked out from the state on every tick (2026-12-15): a
      one-shot timer that reset it could be lost, and the button stayed on
@@ -113,7 +113,7 @@ PAGES.__led=async(view)=>{
     if(!f.length)return "Always (when no row above matches)";
     return f.map(c=>label(c.id)+" is "+(c.on?"on":"off")).join(" and ");};
   const build=()=>({...cfg,status_enabled:cfg.status_enabled===true,status:rows});
-  const keyOf=()=>JSON.stringify(rows)+"|"+[cfg.status_enabled===true,cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode].join();
+  const keyOf=()=>JSON.stringify(rows)+"|"+[cfg.status_enabled===true,cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode,cfg.brightness].join();
 
   /* ---- 1. the live preview ---- */
   const bigSw=swatch(true),liveT=h("div",{class:"big-t"}),liveWhy=h("div",{class:"why"}),liveRgb=h("div",{class:"rgb"});
@@ -279,9 +279,23 @@ PAGES.__led=async(view)=>{
   const idleMode=h("select",{onchange:e=>{cfg.idle_mode=e.target.value;idleSw.set(cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode);stage();}},
     ...IDLE_MODES.map(([v,t])=>h("option",{value:v,selected:v===cfg.idle_mode},t)));
   idleSw.set(cfg.idle_r,cfg.idle_g,cfg.idle_b,cfg.idle_mode);
+  /* the global brightness (2026-12-16): percent 1..100, a slider and a number
+     box that follow each other; staged and saved with the other LED settings.
+     The firmware applies it after the restart, like the rest of this page. */
+  const bright0=()=>cfg.brightness==null?100:cfg.brightness;
+  const setBright=v=>{const n=Math.round(+v);if(!(n>=1&&n<=100))return;
+    cfg.brightness=n;brSlide.value=n;if(+brNum.value!==n)brNum.value=n;stage();};
+  const brSlide=h("input",{type:"range",min:1,max:100,step:1,value:bright0(),"aria-label":"LED brightness",
+    style:"flex:1;min-width:120px",oninput:e=>setBright(e.target.value)});
+  const brNum=h("input",{type:"number",min:1,max:100,step:1,value:bright0(),"aria-label":"LED brightness in percent",
+    style:"width:72px",onchange:e=>{const n=Math.round(+e.target.value);
+      if(n>=1&&n<=100)setBright(n);else e.target.value=bright0();}});
   const idleCard=card("Idle colour","sun",h("div",{class:"led-idle"},
     h("label",{},"Idle colour",h("span",{class:"led-look",style:"margin:0"},h("span",{style:"display:contents"},idleCol),idleSw,idleMode))),
-    h("p",{class:"help",style:"margin:10px 0 0"},"The idle colour shows when no status row matches or the table is off. Rules, scripts and firmware updates still show over both."));
+    h("div",{class:"led-idle",style:"margin-top:12px"},
+      h("label",{},"Brightness",h("span",{class:"led-look",style:"margin:0;display:flex;gap:8px;align-items:center"},brSlide,brNum,h("span",{},"%")))),
+    h("p",{class:"help",style:"margin:10px 0 0"},"The idle colour shows when no status row matches or the table is off. Rules, scripts and firmware updates still show over both."),
+    h("p",{class:"help",style:"margin:6px 0 0"},"Brightness (1 to 100 %) dims every colour the LED shows: idle, status, alerts and the firmware update. A lit colour never goes fully dark. The colours above are the ones you chose, not the dimmed ones. It applies after Submit Changes (the WiCAN restarts)."));
 
   p.append(live,rowsCard,idleCard);
   paintRows();paintLive();paintTop();

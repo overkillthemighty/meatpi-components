@@ -23,7 +23,7 @@
 /**
  * @file test_ext.c
  * @brief The external-value table (2026-12-16): put / get / expiry / reuse,
- *        the cap of 4 script values beside the 6 GPS names, every refusal,
+ *        the cap of 12 script values beside the 6 GPS names, every refusal,
  *        a system put taking a script's name, clear, and `changed` on
  *        re-appearance.
  */
@@ -89,13 +89,13 @@ static void test_ext_put_get_expiry_reuse(void)
     int s = put_s("SOC_BEST", 71.5, 120, 10 * SEC, &ch);
     TEST_ASSERT_TRUE(s >= 0);
     TEST_ASSERT_TRUE(ch);
-    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, 12, "SOC_BEST", 10 * SEC));
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, AP_MAX_EXTERNAL, "SOC_BEST", 10 * SEC));
     TEST_ASSERT_EQUAL_INT64(130 * SEC, t[s].expires_us);
     TEST_ASSERT_EQUAL_STRING("u", t[s].unit);
     /* live one tick before the expiry, gone at it */
-    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, 12, "SOC_BEST",
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_find(t, AP_MAX_EXTERNAL, "SOC_BEST",
                                                130 * SEC - 1));
-    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, 12, "SOC_BEST", 130 * SEC));
+    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, AP_MAX_EXTERNAL, "SOC_BEST", 130 * SEC));
     TEST_ASSERT_FALSE(ap_ext_live(&t[s], 130 * SEC));
     TEST_ASSERT_EQUAL_INT(0, live_count(131 * SEC));
 
@@ -134,30 +134,40 @@ static void test_ext_ttl_clamp(void)
     TEST_ASSERT_EQUAL_INT64(86400 * SEC, ap_ext_ttl_us(0xFFFFFFFFu));
 }
 
-static void test_ext_cap_of_four_beside_gps(void)
+static void put_scripts(int first, int last, int64_t now)
 {
+    for (int i = first; i <= last; i++)
+    {
+        char n[8];
+
+        snprintf(n, sizeof(n), "S%d", i);
+        TEST_ASSERT_TRUE(put_s(n, i, 60, now, NULL) >= 0);
+    }
+}
+
+static void test_ext_cap_of_twelve_beside_gps(void)
+{
+    TEST_ASSERT_EQUAL_INT(24, AP_MAX_EXTERNAL);
+    TEST_ASSERT_EQUAL_INT(12, AP_MAX_SCRIPT_VALUES);
     fresh();
     put_gps();
-    TEST_ASSERT_TRUE(put_s("S1", 1, 60, 6 * SEC, NULL) >= 0);
-    TEST_ASSERT_TRUE(put_s("S2", 2, 60, 6 * SEC, NULL) >= 0);
-    TEST_ASSERT_TRUE(put_s("S3", 3, 60, 6 * SEC, NULL) >= 0);
-    TEST_ASSERT_TRUE(put_s("S4", 4, 60, 6 * SEC, NULL) >= 0);
-    TEST_ASSERT_EQUAL_INT(10, live_count(6 * SEC));
-    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S5", 5, 60, 6 * SEC, NULL));
+    put_scripts(1, 12, 6 * SEC);
+    TEST_ASSERT_EQUAL_INT(18, live_count(6 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S13", 13, 60, 6 * SEC, NULL));
     /* a live name is updated, not counted again */
-    TEST_ASSERT_TRUE(put_s("S4", 44, 60, 7 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S12", 44, 60, 7 * SEC, NULL) >= 0);
     /* cleared: room for one again; expired: the same */
-    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, 12, "S1", 8 * SEC));
-    TEST_ASSERT_TRUE(put_s("S5", 5, 60, 8 * SEC, NULL) >= 0);
-    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S6", 6, 60, 8 * SEC, NULL));
-    TEST_ASSERT_TRUE(put_s("S6", 6, 60, 70 * SEC, NULL) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, AP_MAX_EXTERNAL, "S1", 8 * SEC));
+    TEST_ASSERT_TRUE(put_s("S13", 13, 60, 8 * SEC, NULL) >= 0);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S14", 14, 60, 8 * SEC, NULL));
+    TEST_ASSERT_TRUE(put_s("S14", 14, 60, 70 * SEC, NULL) >= 0);
 }
 
 static void test_ext_table_full(void)
 {
     fresh();
 
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < AP_MAX_EXTERNAL; i++)
     {
         char n[8];
 
@@ -178,14 +188,14 @@ static void test_ext_system_owns_its_names(void)
     TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED,
                           put_s("gps_latitude", 1, 60, 6 * SEC, NULL));
     TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED,
-                          ap_ext_table_clear(t, 12, "gps_latitude", 6 * SEC));
+                          ap_ext_table_clear(t, AP_MAX_EXTERNAL, "gps_latitude", 6 * SEC));
     TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
-                          ap_ext_table_clear(t, 12, "nothing", 6 * SEC));
+                          ap_ext_table_clear(t, AP_MAX_EXTERNAL, "nothing", 6 * SEC));
     TEST_ASSERT_EQUAL_DOUBLE(0, t[0].value);
 
     /* a system put takes a live script name: system wins, never expires */
     int s = put_s("X", 1, 10, 6 * SEC, &ch);
-    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_put(t, 12, "X", "", 9,
+    TEST_ASSERT_EQUAL_INT(s, ap_ext_table_put(t, AP_MAX_EXTERNAL, "X", "", 9,
                           AP_EXT_OWNER_SYSTEM, 0, 7 * SEC, &ch));
     TEST_ASSERT_TRUE(ch);
     TEST_ASSERT_EQUAL_UINT8(AP_EXT_OWNER_SYSTEM, t[s].owner);
@@ -199,14 +209,14 @@ static void test_ext_clear(void)
 {
     fresh();
     put_s("C", 1, 0, SEC, NULL);
-    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, 12, "C", 2 * SEC));
-    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, 12, "C", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, AP_MAX_EXTERNAL, "C", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, AP_MAX_EXTERNAL, "C", 2 * SEC));
     TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
-                          ap_ext_table_clear(t, 12, "C", 2 * SEC));
+                          ap_ext_table_clear(t, AP_MAX_EXTERNAL, "C", 2 * SEC));
     /* an expired one is not found either */
     put_s("D", 1, 5, SEC, NULL);
     TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND,
-                          ap_ext_table_clear(t, 12, "D", 6 * SEC));
+                          ap_ext_table_clear(t, AP_MAX_EXTERNAL, "D", 6 * SEC));
 }
 
 static void test_ext_name_check(void)
@@ -241,7 +251,7 @@ void run_ext_tests(void)
     RUN_TEST(test_ext_put_get_expiry_reuse);
     RUN_TEST(test_ext_refresh_and_changed);
     RUN_TEST(test_ext_ttl_clamp);
-    RUN_TEST(test_ext_cap_of_four_beside_gps);
+    RUN_TEST(test_ext_cap_of_twelve_beside_gps);
     RUN_TEST(test_ext_table_full);
     RUN_TEST(test_ext_system_owns_its_names);
     RUN_TEST(test_ext_clear);

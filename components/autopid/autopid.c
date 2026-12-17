@@ -553,9 +553,16 @@ esp_err_t autopid_set_script_value(const char *name, const char *unit,
 
     if (rc < 0)
     {
-        ESP_LOGW(TAG, "script value refused: %s",
-                 rc == AP_EXT_ERR_CAP ? "4 script values are already set"
-                                      : "the value table is full");
+        if (rc == AP_EXT_ERR_CAP)
+        {
+            ESP_LOGW(TAG, "script value refused: %d script values are "
+                     "already set", AP_MAX_SCRIPT_VALUES);
+        }
+        else
+        {
+            ESP_LOGW(TAG, "script value refused: the value table is full");
+        }
+
         return ESP_ERR_NO_MEM;
     }
 

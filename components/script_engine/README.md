@@ -109,12 +109,14 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 56 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 59 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
 its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
 each refusal with its sentence); since 2026-12-16 the `setvalue()` ttl rule (`test_value.c`: 0, 1, 300 and
-86400 as given, above 86400 clamped, a negative refused with its sentence).
+86400 as given, above 86400 clamped, a negative refused with its sentence;
+the `autopid.` prefix parse and the `value_age_s()` age arithmetic: 0, ms steps, a stamp ahead
+of the clock, never sampled).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)
 
@@ -412,7 +414,7 @@ characters `A-Z a-z 0-9 _`; `value` an int or a real; `unit` a string or nil
 sensor reads unknown). It
 returns `true`, or `false` when autopid refused it (one warning line in the log
 gives the reason: the name is a configured parameter or a system value such as
-`gps_latitude`, a 5th script value (4 at most), the value is NaN/inf, a bad
+`gps_latitude`, a 13th script value (12 at most), the value is NaN/inf, a bad
 name); the script goes on. A wrong argument type raises `type_error`, a
 negative `ttl_s` `value_error`. `clearvalue(name)` removes one: `true` when it was there. Like
 `value()` and `led()` they are in `script_engine_ext.c`, not in the reference
@@ -436,5 +438,22 @@ end
 ```
 
 Files: `script_engine_ext.c` (the Berry glue), `script_engine_value_core.c`
-(the ttl rule, pure, host-tested). The glue itself is not host-tested: the
+(the ttl rule, the prefix and age rules, pure, host-tested). The glue itself is
+not host-tested: the
 host suite has no Berry VM.
+
+### `value_age_s(name)` (2026-12-16)
+
+`value_age_s('autopid.NAME')` is how many seconds ago `NAME` was last updated,
+as a real in millisecond steps (`0.0` for a value just set). It works for a
+polled parameter, a script value and a system value alike. It returns `nil`
+when the name has no `autopid.` prefix (case-sensitive), when no such value
+exists, when it has no sample yet or when it expired; a wrong argument type
+raises `type_error`. Use it to stop
+trusting a value that has gone stale:
+
+    if value_age_s('autopid.SOC_D') != nil && value_age_s('autopid.SOC_D') < 120 ...
+
+It reads `autopid_get_value()`'s stamp against the monotonic clock; the prefix
+parse and the age arithmetic are `se_autopid_name()` / `se_value_age_s()` in
+`script_engine_value_core.c`, host-tested.

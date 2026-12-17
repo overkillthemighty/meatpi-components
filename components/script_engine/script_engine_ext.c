@@ -36,11 +36,13 @@
  *
  * setvalue(name, value[, unit[, ttl_s]]) / clearvalue(name) (2026-12-16) put a
  * script's number among the AutoPID values, where it expires after ttl_s.
+ * value_age_s(name) is how long ago an "autopid.NAME" value was updated.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "berry.h"
+#include "esp_timer.h"
 
 #include "autopid.h"
 #include "event_manager.h"
@@ -194,6 +196,36 @@ static int b_setvalue(bvm *vm)
     be_return(vm);
 }
 
+/* value_age_s("autopid.SOC_D") -> seconds since the value was last updated
+ * (a real, millisecond steps), or nil: no "autopid." prefix, no such value,
+ * no sample yet, or it expired. Polled and script/system values alike.
+ * 2026-12-16 */
+static int b_value_age_s(bvm *vm)
+{
+    se_check_budget(vm);
+
+    if (be_top(vm) != 1 || !be_isstring(vm, 1))
+    {
+        be_raise(vm, "type_error", "value_age_s(name)");
+    }
+
+    const char *name = se_autopid_name(be_tostring(vm, 1));
+    double v = 0;
+    int64_t ts_us = 0;
+    double age = 0;
+
+    if (name != NULL && autopid_get_value(name, &v, &ts_us) == ESP_OK &&
+        se_value_age_s(ts_us, esp_timer_get_time(), &age))
+    {
+        be_pushreal(vm, (breal)age);
+    }
+    else
+    {
+        be_pushnil(vm);
+    }
+    be_return(vm);
+}
+
 /* clearvalue(name) -> true when a script value of that name was removed */
 static int b_clearvalue(bvm *vm)
 {
@@ -220,6 +252,7 @@ void se_ext_bindings_register(bvm *vm)
     reg(vm, "value", b_value);
     reg(vm, "setvalue", b_setvalue);
     reg(vm, "clearvalue", b_clearvalue);
+    reg(vm, "value_age_s", b_value_age_s);
     se_led_bindings_register(vm);
     for (int i = 0; i < s_n_ext; i++)
     {

@@ -22,9 +22,11 @@
 
 /**
  * @file script_engine_value_core.c
- * @brief setvalue() argument rules, the pure part (2026-12-16).
+ * @brief setvalue() argument rules and the value_age_s() arithmetic, the pure
+ *        part (2026-12-16).
  */
 #include <stddef.h>
+#include <string.h>
 
 #include "script_engine_value_core.h"
 
@@ -37,4 +39,30 @@ const char *se_setvalue_ttl_check(long long ttl, uint32_t *out)
 
     *out = (ttl > 86400) ? 86400u : (uint32_t)ttl;
     return NULL;
+}
+
+const char *se_autopid_name(const char *full)
+{
+    static const char prefix[] = "autopid.";
+    size_t n = sizeof(prefix) - 1;
+
+    if (full == NULL || strncmp(full, prefix, n) != 0 || full[n] == '\0')
+    {
+        return NULL;
+    }
+
+    return full + n;
+}
+
+bool se_value_age_s(int64_t ts_us, int64_t now_us, double *out)
+{
+    if (ts_us <= 0)
+    {
+        return false;
+    }
+
+    int64_t ms = (now_us - ts_us) / 1000;
+
+    *out = (ms < 0) ? 0.0 : (double)ms / 1000.0;
+    return true;
 }

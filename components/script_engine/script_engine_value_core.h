@@ -20,9 +20,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/** @file script_engine_value_core.h  setvalue() argument rules (pure, 2026-12-16). */
+/** @file script_engine_value_core.h  setvalue() and value_age_s() rules (pure, 2026-12-16). */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define SE_SETVALUE_TTL_DEFAULT 300 /* seconds, when the script gives none */
@@ -31,3 +32,14 @@
  *  0 = never expires; above 86400 autopid clamps it. NULL when valid
  *  (@p out set), otherwise the refusal sentence. */
 const char *se_setvalue_ttl_check(long long ttl, uint32_t *out);
+
+/** The name behind the "autopid." prefix of @p full (2026-12-16), for
+ *  value_age_s(): a pointer into @p full, or NULL when there is no such
+ *  prefix (it is case-sensitive) or nothing behind it. */
+const char *se_autopid_name(const char *full);
+
+/** The age of a value in seconds, for value_age_s() (2026-12-16): the time
+ *  since @p ts_us at @p now_us, cut to whole milliseconds. A stamp in the
+ *  future (the clocks of two reads) reads as 0. False when @p ts_us is 0
+ *  or less (never sampled). */
+bool se_value_age_s(int64_t ts_us, int64_t now_us, double *out);

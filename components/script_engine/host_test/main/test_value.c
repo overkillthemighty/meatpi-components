@@ -23,7 +23,8 @@
 /**
  * @file test_value.c
  * @brief setvalue() ttl rule (2026-12-16): 0 and the range, the clamp above
- *        86400, and the refusal of a negative with its exact sentence.
+ *        86400, and the refusal of a negative with its exact sentence; the
+ *        "autopid." prefix and the age arithmetic of value_age_s().
  */
 #include <stdint.h>
 
@@ -59,4 +60,44 @@ void test_value_ttl_clamp_and_refusal(void)
         "setvalue(name, value[, unit[, ttl_s]]): ttl_s must be 0 or more",
         se_setvalue_ttl_check(-1, &t));
     TEST_ASSERT_EQUAL_UINT32(7, t); /* untouched on a refusal */
+}
+
+void test_value_autopid_name(void)
+{
+    TEST_ASSERT_EQUAL_STRING("SOC_D", se_autopid_name("autopid.SOC_D"));
+    TEST_ASSERT_EQUAL_STRING("a.b", se_autopid_name("autopid.a.b"));
+    TEST_ASSERT_NULL(se_autopid_name("autopid."));
+    TEST_ASSERT_NULL(se_autopid_name("autopid"));
+    TEST_ASSERT_NULL(se_autopid_name("SOC_D"));
+    TEST_ASSERT_NULL(se_autopid_name("battery.voltage"));
+    TEST_ASSERT_NULL(se_autopid_name("Autopid.SOC_D"));
+    TEST_ASSERT_NULL(se_autopid_name(" autopid.SOC_D"));
+    TEST_ASSERT_NULL(se_autopid_name(""));
+    TEST_ASSERT_NULL(se_autopid_name(NULL));
+}
+
+void test_value_age(void)
+{
+    double a = -1;
+
+    TEST_ASSERT_TRUE(se_value_age_s(1000000, 1000000, &a));
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, a);
+    TEST_ASSERT_TRUE(se_value_age_s(1000000, 3500000, &a));
+    TEST_ASSERT_EQUAL_DOUBLE(2.5, a);
+    TEST_ASSERT_TRUE(se_value_age_s(5000000, 5001999, &a)); /* ms steps */
+    TEST_ASSERT_EQUAL_DOUBLE(0.001, a);
+    TEST_ASSERT_TRUE(se_value_age_s(1, 121000001, &a));
+    TEST_ASSERT_EQUAL_DOUBLE(121.0, a);
+    /* a stamp a little ahead of the clock reads as 0, not negative */
+    TEST_ASSERT_TRUE(se_value_age_s(2000000, 1999000, &a));
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, a);
+}
+
+void test_value_age_never_sampled(void)
+{
+    double a = 42;
+
+    TEST_ASSERT_FALSE(se_value_age_s(0, 5000000, &a));
+    TEST_ASSERT_FALSE(se_value_age_s(-1, 5000000, &a));
+    TEST_ASSERT_EQUAL_DOUBLE(42, a); /* untouched on a refusal */
 }

@@ -34,14 +34,14 @@
 
 #include "autopid_private.h"
 
-#define AP_MAX_EXTERNAL      12 /* slots: GPS needs 6 of them */
-#define AP_MAX_SCRIPT_VALUES 4  /* of them a script may hold, so GPS fits */
+#define AP_MAX_EXTERNAL      24 /* slots: GPS needs 6 of them (2026-12-16) */
+#define AP_MAX_SCRIPT_VALUES 12 /* of them a script may hold, so GPS fits */
 
 #define AP_EXT_OWNER_SYSTEM  0  /* autopid_publish_external(): GPS etc. */
 #define AP_EXT_OWNER_SCRIPT  1  /* autopid_set_script_value() */
 
 #define AP_EXT_ERR_FULL      (-1) /* no free slot */
-#define AP_EXT_ERR_CAP       (-2) /* a 5th live script value */
+#define AP_EXT_ERR_CAP       (-2) /* one live script value over the cap */
 #define AP_EXT_ERR_OWNED     (-3) /* a script asked for a system name */
 #define AP_EXT_ERR_NOTFOUND  (-4) /* clear: no live script slot of that name */
 
