@@ -52,7 +52,7 @@ serial port and installing a `.wca` package come in later phases.
 | `name` | | 31 characters at most |
 | `main` | `main.be` | a file of the folder, ending in `.be`, 96 KB at most |
 | `firmware` | | kept; checked when packages are installed (a later phase) |
-| `permissions` | `[]` | a list of names; kept (a later phase checks them) |
+| `permissions` | `[]` | what it may use beyond the always-allowed bindings (below, "Permissions"); an unknown name refuses the manifest |
 | `resources.psram_kb` | 64 | 16 to 1024: the VM's cap |
 | `resources.internal_kb` | 0 | must be 0 |
 | `resources.cpu` | `low` | `low`: 50 ms a callback, 5 % of every 10 s; `normal`: 200 ms, 20 % |
@@ -66,6 +66,30 @@ serial port and installing a `.wca` package come in later phases.
 Other keys are skipped, so a newer manifest loads. A refused manifest
 leaves the add-on `invalid` with one sentence saying why (GET
 `/api/addons`, and a W line).
+
+### Permissions
+
+**Default deny.** A VM gets the always-allowed bindings (below, "The
+bindings") and only the ones its manifest's `permissions` grant: a binding
+that is not granted is not registered at all, so calling it raises (Berry
+calls `nil`). There is no prompt at run time.
+
+| Name | Grants |
+|---|---|
+| `serial` | the `serial` binding, any USB serial device |
+| `serial:VID:PID` | the `serial` binding, this device only (1 to 4 hex digits each, `serial:10c4:ea60`); up to 4 of them |
+| `values.read` | `value(name)` and `value_age(name)`: every value a template can name, the car's position included |
+| `store` | `store`: a small key/value file of the add-on's own |
+| `events.read` | reserved: accepted, no binding yet |
+| `secrets` | reserved: accepted, no binding yet |
+
+An unknown name (`permission "events" is not known`), a name longer than
+31 characters, or a fifth `serial:VID:PID` refuses the manifest: a typo
+fails closed, never silently open. A name given twice is granted once.
+`GET /api/addons` shows each add-on's granted set as `permissions`, in
+the manifest's spelling (hex in lower case). No permission reaches a car
+action, a rule action, another add-on's VM or data, or a file outside the
+add-on's folder.
 
 ### What an add-on offers the firmware (the hooks)
 
@@ -286,9 +310,11 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (34 tests): the manifest (every key, the defaults, unknown
+`host_test/` (35 tests): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
-malformed JSON, the 4 KB and depth limits), the names (ids, file names,
+malformed JSON, the 4 KB and depth limits), the permissions (every
+name, `serial:VID:PID` and its malformed spellings, a name given twice,
+unknown names refused, default deny, the names as listed), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the

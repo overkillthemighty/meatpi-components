@@ -112,7 +112,7 @@ static esp_err_t parse_permissions(addon_js_t *j, addon_manifest_t *m)
         char perm[32];
         bool fit;
 
-        if (!addon_js_string(j, perm, sizeof(perm), &fit) || !fit || perm[0] == 0)
+        if (!addon_js_string(j, perm, sizeof(perm), &fit) || perm[0] == 0)
         {
             return addon_js_refuse(j, "permissions must be a list of names");
         }
@@ -120,6 +120,24 @@ static esp_err_t parse_permissions(addon_js_t *j, addon_manifest_t *m)
         if (m->n_permissions == UINT8_MAX)
         {
             return addon_js_refuse(j, "permissions has too many names");
+        }
+
+        /* default deny: a name the engine does not know refuses the
+           manifest, so a typo fails closed and never silently open */
+        addon_perm_result_t r = fit ? addon_perm_add(&m->perms, perm)
+                                    : ADDON_PERM_UNKNOWN;
+
+        if (r == ADDON_PERM_TOO_MANY)
+        {
+            return addon_js_refuse(j, "permissions: 4 serial:VID:PID names at "
+                                   "most");
+        }
+
+        if (r != ADDON_PERM_OK)
+        {
+            return fit ? addon_js_refusef(j, "permission \"%s\" is not known",
+                                          perm)
+                       : addon_js_refuse(j, "permissions: a name is not known");
         }
 
         m->n_permissions++;

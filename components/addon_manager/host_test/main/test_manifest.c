@@ -44,7 +44,7 @@ void test_manifest_full(void)
     TEST_ASSERT_EQUAL(ESP_OK, parse(
         "{ \"id\": \"hello\", \"version\": \"1.2.0\", \"name\": \"Hello\",\n"
         "  \"main\": \"start.be\", \"firmware\": \">=6.1.0\",\n"
-        "  \"permissions\": [\"serial\", \"events\"],\n"
+        "  \"permissions\": [\"serial\", \"values.read\"],\n"
         "  \"resources\": {\"psram_kb\": 256, \"internal_kb\": 0,"
         " \"cpu\": \"normal\"} }"));
     TEST_ASSERT_EQUAL_STRING("hello", m.id);
@@ -53,6 +53,8 @@ void test_manifest_full(void)
     TEST_ASSERT_EQUAL_STRING("start.be", m.main);
     TEST_ASSERT_EQUAL_STRING(">=6.1.0", m.firmware);
     TEST_ASSERT_EQUAL(2, m.n_permissions);
+    TEST_ASSERT_EQUAL(ADDON_PERM_SERIAL | ADDON_PERM_VALUES_READ, m.perms.bits);
+    TEST_ASSERT_TRUE(m.perms.serial_any);
     TEST_ASSERT_EQUAL(256, m.psram_kb);
     TEST_ASSERT_EQUAL(ADDON_CPU_NORMAL, m.cpu);
     TEST_ASSERT_EQUAL_STRING("", err);
@@ -66,6 +68,7 @@ void test_manifest_defaults(void)
     TEST_ASSERT_EQUAL(ADDON_CPU_LOW, m.cpu);
     TEST_ASSERT_EQUAL_STRING("", m.name);
     TEST_ASSERT_EQUAL(0, m.n_permissions);
+    TEST_ASSERT_EQUAL(0, m.perms.bits);   /* default deny */
     TEST_ASSERT_EQUAL(ESP_OK, parse("{\"id\":\"a\",\"version\":\"1\","
                                     "\"resources\":{},\"permissions\":[]}"));
 }
@@ -232,4 +235,83 @@ void test_names(void)
     TEST_ASSERT_EQUAL_STRING("sleep", addon_reason_name(ADDON_REASON_SLEEP));
     TEST_ASSERT_EQUAL_STRING("?", addon_reason_name((addon_reason_t)99));
     TEST_ASSERT_EQUAL_STRING("normal", addon_cpu_class_name(ADDON_CPU_NORMAL));
+}
+
+void test_manifest_permissions(void)
+{
+    char name[24];
+
+    /* every name, a serial device by id, a name given twice granted once */
+    TEST_ASSERT_EQUAL(ESP_OK, parse(
+        "{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"serial:10C4:ea60\","
+        "\"serial:1a86:7523\",\"values.read\",\"events.read\",\"store\","
+        "\"secrets\",\"store\",\"serial:10c4:EA60\"]}"));
+    TEST_ASSERT_EQUAL(ADDON_PERM_SERIAL | ADDON_PERM_VALUES_READ |
+                      ADDON_PERM_EVENTS_READ | ADDON_PERM_STORE |
+                      ADDON_PERM_SECRETS, m.perms.bits);
+    TEST_ASSERT_FALSE(m.perms.serial_any);
+    TEST_ASSERT_EQUAL(2, m.perms.n_serial);
+    TEST_ASSERT_TRUE(addon_perm_serial_ok(&m.perms, 0x10c4, 0xea60));
+    TEST_ASSERT_TRUE(addon_perm_serial_ok(&m.perms, 0x1a86, 0x7523));
+    TEST_ASSERT_FALSE(addon_perm_serial_ok(&m.perms, 0x10c4, 0xea61));
+
+    /* the names as GET /api/addons lists them */
+    static const char *const WANT[] =
+    {
+        "serial:10c4:ea60", "serial:1a86:7523", "values.read", "events.read",
+        "store", "secrets",
+    };
+
+    for (unsigned i = 0; i < 6; i++)
+    {
+        TEST_ASSERT_TRUE(addon_perm_name(&m.perms, i, name, sizeof(name)));
+        TEST_ASSERT_EQUAL_STRING(WANT[i], name);
+    }
+
+    TEST_ASSERT_FALSE(addon_perm_name(&m.perms, 6, name, sizeof(name)));
+
+    /* `serial` alone: any device; none at all: no device */
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"id\":\"a\",\"version\":\"1\","
+                                    "\"permissions\":[\"serial\"]}"));
+    TEST_ASSERT_TRUE(addon_perm_serial_ok(&m.perms, 0x1234, 0x5678));
+    TEST_ASSERT_TRUE(addon_perm_name(&m.perms, 0, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("serial", name);
+    TEST_ASSERT_FALSE(addon_perm_name(&m.perms, 1, name, sizeof(name)));
+    TEST_ASSERT_EQUAL(ESP_OK, parse("{\"id\":\"a\",\"version\":\"1\"}"));
+    TEST_ASSERT_FALSE(addon_perm_serial_ok(&m.perms, 0x1234, 0x5678));
+    TEST_ASSERT_FALSE(addon_perm_name(&m.perms, 0, name, sizeof(name)));
+
+    /* unknown names fail closed, with one sentence */
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"events\"]}",
+            "permission \"events\" is not known");
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"Store\"]}",
+            "permission \"Store\" is not known");
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"can.send\"]}",
+            "permission \"can.send\" is not known");
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":"
+            "[\"a_name_much_longer_than_thirty_one\"]}",
+            "permissions: a name is not known");
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":[1]}",
+            "permissions must be a list of names");
+
+    static const char *const BAD_IDS[] =
+    {
+        "serial:", "serial:10c4", "serial:10c4:", "serial::ea60",
+        "serial:10c45:ea60", "serial:10c4:ea600", "serial:10g4:ea60",
+        "serial:10c4:ea60:1", "serial:-1:2", "serial 10c4:ea60",
+    };
+
+    for (size_t i = 0; i < sizeof(BAD_IDS) / sizeof(BAD_IDS[0]); i++)
+    {
+        addon_perms_t p;
+
+        memset(&p, 0, sizeof(p));
+        TEST_ASSERT_EQUAL_MESSAGE(ADDON_PERM_UNKNOWN, addon_perm_add(&p, BAD_IDS[i]),
+                                  BAD_IDS[i]);
+        TEST_ASSERT_EQUAL(0, p.bits);
+    }
+
+    refused("{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"serial:1:1\","
+            "\"serial:1:2\",\"serial:1:3\",\"serial:1:4\",\"serial:1:5\"]}",
+            "permissions: 4 serial:VID:PID names at most");
 }

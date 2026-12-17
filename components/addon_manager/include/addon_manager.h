@@ -86,6 +86,24 @@ typedef enum
     ADDON_REASON_SLEEP,         /* the device went to sleep               */
 } addon_reason_t;
 
+/* What an add-on's manifest grants it (`permissions`). Default deny: a
+ * binding that needs one of these does not exist in a VM without it. */
+#define ADDON_PERM_SERIAL       (1u << 0) /* `serial` or `serial:VID:PID`  */
+#define ADDON_PERM_VALUES_READ  (1u << 1) /* value(), value_age()          */
+#define ADDON_PERM_EVENTS_READ  (1u << 2) /* reserved: no binding yet      */
+#define ADDON_PERM_STORE        (1u << 3) /* store                         */
+#define ADDON_PERM_SECRETS      (1u << 4) /* reserved: no binding yet      */
+#define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
+
+typedef struct
+{
+    uint8_t  bits;                        /* ADDON_PERM_*                  */
+    bool     serial_any;                  /* `serial`: any device          */
+    uint8_t  n_serial;                    /* `serial:VID:PID` names        */
+    uint16_t vid[ADDON_SERIAL_IDS_MAX];
+    uint16_t pid[ADDON_SERIAL_IDS_MAX];
+} addon_perms_t;
+
 /** One add-on as GET /api/addons shows it. */
 typedef struct
 {
@@ -108,6 +126,7 @@ typedef struct
                                            arrives while it does not run is
                                            refused, not counted            */
     uint32_t          uptime_s;         /* since its last start           */
+    addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 
 /** Log descriptor, the addon.stopped source, GET /api/addons; reads

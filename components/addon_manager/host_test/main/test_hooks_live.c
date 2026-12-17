@@ -286,6 +286,16 @@ void test_hooks_http_part(void)
     TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
     TEST_ASSERT_TRUE(json_ok(buf, o.len, "]}"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"values\":["));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"permissions\":[]"));
+
+    /* the granted set, as the manifest spells it */
+    (void)addon_perm_add(&a.perms, "serial:10c4:ea60");
+    (void)addon_perm_add(&a.perms, "store");
+    o.len = 0;
+    TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
+    TEST_ASSERT_TRUE(json_ok(buf, o.len, ""));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"permissions\":[\"serial:10c4:ea60\","
+                                     "\"store\"]"));
 
     /* the first add-on too long: the head kept, the part without hooks */
     o.cap = 600;

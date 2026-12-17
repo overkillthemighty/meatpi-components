@@ -93,6 +93,16 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     put(o, ",\"crashes\":%u,\"emits_dropped\":%u,\"actions_dropped\":%u,"
         "\"uptime_s\":%u", (unsigned)a->crashes, (unsigned)a->emits_dropped,
         (unsigned)a->actions_dropped, (unsigned)a->uptime_s);
+    put(o, ",\"permissions\":[");
+
+    char name[24];
+
+    for (unsigned i = 0; addon_perm_name(&a->perms, i, name, sizeof(name)); i++)
+    {
+        put(o, "%s\"%s\"", i ? "," : "", name); /* a-z 0-9 . : only */
+    }
+
+    put(o, "]");
 }
 
 /* what the add-on offers: its statuses, actions, values and settings */

@@ -623,6 +623,7 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->crashes = s->crashes.total;
         a->emits_dropped = s->emit_dropped;
         a->actions_dropped = s->hs.actions_dropped;
+        a->perms = s->man.perms;
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

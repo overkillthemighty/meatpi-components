@@ -37,6 +37,7 @@ void test_manifest_escapes(void);
 void test_manifest_refusals(void);
 void test_manifest_malformed(void);
 void test_manifest_limits(void);
+void test_manifest_permissions(void);
 void test_names(void);
 void test_mem_meter(void);
 void test_cpu_limits_and_window(void);
@@ -83,6 +84,7 @@ void app_main(void)
     RUN_TEST(test_manifest_refusals);
     RUN_TEST(test_manifest_malformed);
     RUN_TEST(test_manifest_limits);
+    RUN_TEST(test_manifest_permissions);
     RUN_TEST(test_names);
     RUN_TEST(test_mem_meter);
     RUN_TEST(test_cpu_limits_and_window);
