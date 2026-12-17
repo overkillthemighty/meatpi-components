@@ -39,7 +39,8 @@
 
 #include "http_server_manager.h"
 
-/* one add-on: its 16 values of 47 characters escaped at worst fit */
+/* one add-on: its 16 values of 47 characters escaped at worst fit; an
+   add-on that would not is sent without its hooks ("hooks_omitted") */
 #define ADDON_JSON_MAX  (8 * 1024)
 
 static const char *TAG = "addon_manager";
@@ -205,9 +206,19 @@ static esp_err_t list_handler(httpd_req_t *req)
         put_hooks(&o, view);
         put(&o, "}");
 
-        /* one chunk an add-on; past the buffer its JSON would be cut */
-        err = (o.len < o.cap) ? httpd_resp_send_chunk(req, o.buf, (ssize_t)o.len)
-                              : ESP_ERR_INVALID_SIZE;
+        if (o.len >= o.cap)
+        {
+            /* past the buffer its JSON would be cut: the add-on without
+               what it offers, flagged, so the answer stays whole JSON */
+            ESP_LOGW(TAG, "GET /api/addons: %s's hooks left out (over %u "
+                     "bytes)", list[i].id, (unsigned)ADDON_JSON_MAX);
+            o.len = 0;
+            put_addon(&o, &list[i], i == 0);
+            put(&o, ",\"hooks_omitted\":true}");
+        }
+
+        /* one chunk an add-on */
+        err = httpd_resp_send_chunk(req, o.buf, (ssize_t)o.len);
         o.len = 0;
     }
 
@@ -223,8 +234,8 @@ static esp_err_t list_handler(httpd_req_t *req)
     }
     else
     {
+        /* the connection failed: nothing more can reach the client */
         ESP_LOGW(TAG, "GET /api/addons cut short: %s", esp_err_to_name(err));
-        (void)httpd_resp_send_chunk(req, NULL, 0);
     }
 
     heap_caps_free(list);
