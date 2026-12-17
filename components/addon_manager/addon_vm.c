@@ -258,8 +258,11 @@ static void body_setup(bvm *vm)
     addon_slot_t *s = s_cur;
 
     block_modules(vm);
+    /* default deny: the always-allowed bindings, then only what the
+       manifest's permissions grant */
     addon_bind_register(vm);
     addon_bind_hooks_register(vm);
+    addon_bind_lib_register(vm);
 
     int64_t t0 = esp_timer_get_time();
     int r = be_loadbuffer(vm, s->man.main, s_src, s_src_len);

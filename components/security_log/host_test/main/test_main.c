@@ -516,6 +516,7 @@ void test_merge(void);
 void test_flood_leaves_the_changes(void);
 void test_data_flood_leaves_the_rest(void);
 void test_write_within(void);
+void test_addon_class(void);
 
 void app_main(void)
 {
@@ -537,6 +538,7 @@ void app_main(void)
     RUN_TEST(test_flood_leaves_the_changes);
     RUN_TEST(test_data_flood_leaves_the_rest);
     RUN_TEST(test_write_within);
+    RUN_TEST(test_addon_class);
     RUN_TEST(test_names);
     RUN_TEST(test_set_times_of_this_start);
     RUN_TEST(test_set_times_leaves_the_rest);

@@ -93,6 +93,7 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     put(o, ",\"crashes\":%u,\"emits_dropped\":%u,\"actions_dropped\":%u,"
         "\"uptime_s\":%u", (unsigned)a->crashes, (unsigned)a->emits_dropped,
         (unsigned)a->actions_dropped, (unsigned)a->uptime_s);
+    put(o, ",\"audits_dropped\":%u", (unsigned)a->audits_dropped);
     put(o, ",\"permissions\":[");
 
     char name[24];

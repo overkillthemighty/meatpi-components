@@ -126,6 +126,7 @@ typedef struct
                                            arrives while it does not run is
                                            refused, not counted            */
     uint32_t          uptime_s;         /* since its last start           */
+    uint32_t          audits_dropped;   /* audit() over its rate, since boot */
     addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 

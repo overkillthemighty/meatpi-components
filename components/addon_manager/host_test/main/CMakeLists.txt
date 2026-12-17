@@ -12,6 +12,8 @@ idf_component_register(
          "test_hooks_manifest.c"
          "test_hooks_core.c"
          "test_hooks_live.c"
+         "test_lib.c"
+         "test_wire.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
@@ -21,6 +23,13 @@ idf_component_register(
          "${comp_dir}/addon_timer.c"
          "${comp_dir}/addon_hooks.c"
          "${comp_dir}/addon_http_json.c"
+         "${comp_dir}/addon_lib.c"
+         "${comp_dir}/addon_wire.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )
+# the helpers read untrusted bytes (the wire reader is fuzzed): the suite
+# runs under AddressSanitizer and UndefinedBehaviorSanitizer
+target_compile_options(${COMPONENT_LIB} PRIVATE -fsanitize=address,undefined
+                       -fno-sanitize-recover=all -fno-omit-frame-pointer)
+target_link_libraries(${COMPONENT_LIB} INTERFACE -fsanitize=address,undefined)

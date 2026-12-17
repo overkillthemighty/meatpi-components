@@ -115,9 +115,13 @@ static int cmd_seclog(int argc, char **argv)
         {
             only = SECURITY_LOG_DATA;
         }
+        else if (strcmp(s_args.cls->sval[0], "addon") == 0)
+        {
+            only = SECURITY_LOG_ADDON;
+        }
         else
         {
-            cmdline_printf("class is access, change or data\n");
+            cmdline_printf("class is access, change, data or addon\n");
             return 1;
         }
     }
@@ -132,11 +136,12 @@ static int cmd_seclog(int argc, char **argv)
     security_log_stats_t st;
 
     security_log_stats(&st);
-    cmdline_printf("security log: %u access, %u change, %u data (each %u at "
-                   "most), start %u, next number %" PRIu32 "\n",
+    cmdline_printf("security log: %u access, %u change, %u data, %u addon "
+                   "(each %u at most), start %u, next number %" PRIu32 "\n",
                    (unsigned)st.count[SECURITY_LOG_ACCESS],
                    (unsigned)st.count[SECURITY_LOG_CHANGE],
                    (unsigned)st.count[SECURITY_LOG_DATA],
+                   (unsigned)st.count[SECURITY_LOG_ADDON],
                    (unsigned)SECURITY_LOG_CAPACITY, (unsigned)st.boot,
                    st.next_seq);
     cmdline_printf("  dropped %" PRIu32 ", write fails %" PRIu32
@@ -182,7 +187,7 @@ static int cmd_seclog(int argc, char **argv)
 esp_err_t security_log_register_cli(void)
 {
     s_args.count = arg_int0("n", "count", "<n>", "records to print (20)");
-    s_args.cls = arg_str0("c", "class", "<access|change|data>", "one class alone");
+    s_args.cls = arg_str0("c", "class", "<access|change|data|addon>", "one class alone");
     s_args.flush = arg_lit0(NULL, "flush", "write the files now");
     s_args.end = arg_end(3);
 

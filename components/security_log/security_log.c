@@ -23,7 +23,7 @@
 /**
  * @file security_log.c
  * @brief The security log's device half: the queue every caller writes to,
- *        the three rings in external RAM, and the one task that puts an
+ *        the four rings in external RAM, and the one task that puts an
  *        event into its ring and the ring into its file.
  *
  *        A file is written whole through filesystem_write() (a temp file,
@@ -85,9 +85,10 @@ static const char *const FILES[SECURITY_LOG_CLASSES] =
     SL_DIR "/access.bin",
     SL_DIR "/change.bin",
     SL_DIR "/data.bin",
+    SL_DIR "/addon.bin",
 };
 
-/* external RAM: 3 x 11.8 KB of rings, the file image, the queue, the stack */
+/* external RAM: 4 x 11.8 KB of rings, the file image, the queue, the stack */
 static sl_ring_t   s_ring[SECURITY_LOG_CLASSES] EXT_RAM_BSS_ATTR;
 static uint8_t     s_image[SECURITY_LOG_CAPACITY * SL_REC_LEN] EXT_RAM_BSS_ATTR;
 static uint8_t     s_q_store[SL_QUEUE_LEN * sizeof(security_log_entry_t)]
@@ -560,11 +561,12 @@ esp_err_t security_log_start(void)
                  "the last access events", esp_err_to_name(err));
     }
 
-    ESP_LOGI(TAG, "started: %u access, %u change and %u data record(s), "
-             "start %u, next number %lu",
+    ESP_LOGI(TAG, "started: %u access, %u change, %u data and %u addon "
+             "record(s), start %u, next number %lu",
              (unsigned)s_ring[SECURITY_LOG_ACCESS].n,
              (unsigned)s_ring[SECURITY_LOG_CHANGE].n,
-             (unsigned)s_ring[SECURITY_LOG_DATA].n, (unsigned)s_boot,
+             (unsigned)s_ring[SECURITY_LOG_DATA].n,
+             (unsigned)s_ring[SECURITY_LOG_ADDON].n, (unsigned)s_boot,
              (unsigned long)s_next_seq);
     return ESP_OK;
 }

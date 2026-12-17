@@ -115,6 +115,11 @@ static void put_text(char *dst, size_t cap, const char *src)
 
 security_log_class_t sl_class_of(uint8_t event)
 {
+    if (event >= SECURITY_LOG_FIRST_ADDON)
+    {
+        return SECURITY_LOG_ADDON;
+    }
+
     if (event >= SECURITY_LOG_FIRST_DATA)
     {
         return SECURITY_LOG_DATA;
@@ -132,6 +137,7 @@ uint32_t sl_write_within_ms(uint8_t event, sl_add_t how)
             return 0U;
 
         case SECURITY_LOG_DATA:
+        case SECURITY_LOG_ADDON:
             return (how == SL_ADDED) ? SL_NEW_ACCESS_MS : SL_DATA_FOLD_MS;
 
         default:
@@ -488,6 +494,7 @@ const char *security_log_event_name(uint8_t event)
         case SECURITY_LOG_BLE_PAIRING:    return "ble_pairing";
         case SECURITY_LOG_DATA_READ:      return "data_read";
         case SECURITY_LOG_DATA_EXPIRED:   return "data_expired";
+        case SECURITY_LOG_ADDON_AUDIT:    return "addon_audit";
         default:                          return "unknown";
     }
 }
@@ -511,6 +518,7 @@ const char *security_log_class_name(security_log_class_t cls)
     {
         case SECURITY_LOG_CHANGE: return "change";
         case SECURITY_LOG_DATA:   return "data";
+        case SECURITY_LOG_ADDON:  return "addon";
         default:                  return "access";
     }
 }

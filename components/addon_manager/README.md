@@ -178,6 +178,35 @@ without a deadline.
 An add-on's events can be seen in `GET /api/events/log`. A rule matches
 declared events only: the manifest's `events`.
 
+### The helpers (always allowed)
+
+| Binding | What |
+|---|---|
+| `random_u32()` → int | 32 bits of the hardware RNG (`esp_random()`: a CSPRNG while the radio is on, which it always is on a WiCAN). Berry's `math.rand` is libc `rand()`: predictable, never for codes or nonces |
+| `random_bytes(n)` → bytes | `n` from 0 to 256 bytes of the same; else `value_error` |
+| `clock()` → `{epoch, valid}` | the wall clock in seconds, and whether it was set from a trusted source this boot (`rtc_manager_time_valid()`); Berry's `time.time()` cannot say that |
+| `crc(kind, data [, init])` → int | `ccitt16` (poly 0x1021, init 0xFFFF), `modbus16` (Modbus RTU), `crc32` (IEEE); `data` bytes or a text, 4 KB at most (else `value_error`). `init` carries a CRC on: `crc(k, b, crc(k, a))` is the CRC of `a` then `b` |
+| `sha256(data)` → bytes | 32 bytes, through PSA (as `ota_manager` does); 4 KB a call |
+| `hmac_sha256(key, data)` → bytes | RFC 2104 over the same hash (no PSA key store, so nothing is allocated); the key wiped from the stack after |
+| `ct_equal(a, b)` → bool | the same bytes, in a time that depends on the lengths only (different lengths: false) |
+| `audit(what [, detail])` → bool | a record in the security log's `addon` class: who is the add-on's id (never what it says), detail `<what>: <detail>` cut to 31 characters. One per 10 s per add-on: past that false, counted in `audits_dropped` (`GET /api/addons`); a repeat folds into its record as security_log does |
+| `wire` | the protobuf wire format (below) |
+
+No AEAD, X25519 or Ed25519: no add-on in view needs them, and add-ons
+must not build their own transport crypto.
+
+**`wire`**, for protobuf and similar TLV data (a radio's frames, a BLE
+advertisement). The readers never raise on bad bytes, only on arguments
+of the wrong kind: a frame from a radio is not trusted.
+
+| Call | What |
+|---|---|
+| `wire.fields(b [, off, len])` → list or nil | the fields of the message in `b[off .. off+len)` (the whole of `b` by default), each `[field, wt, value]`: wt 0, 1 and 5 an int; wt 2 `[off, len]` into `b` (nothing copied; a nested message is `wire.fields(b, off, len)`). 64 fields a call at most. nil for a varint or field cut short, a length past the end, field 0 or past 2^29 - 1, wire types 3 and 4 (groups), 6 and 7, a range outside `b`, more than 64 fields |
+| `wire.varint(b, off)` → `[value, next_off]` or nil | one varint, 10 bytes at most |
+| `wire.put_varint(b, v)` → b | appends `v` (a negative int takes 10 bytes, as protobuf writes an int64) |
+| `wire.put_tag(b, field, wt)` → b | field 1 to 2^29 - 1, wt 0, 1, 2 or 5 (else `value_error`) |
+| `wire.put_fixed32(b, v)` → b | 4 bytes, little endian |
+
 ### How the hooks reach the add-on
 
 The readers never enter a VM. A status, a value and the settings are C
@@ -262,7 +291,9 @@ to PSRAM).
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
-filesystem http_server_manager log_manager esp_timer esp_http_server`.
+filesystem http_server_manager log_manager esp_timer esp_http_server
+rtc_manager security_log mbedtls` (the last three for the helpers:
+`clock()`, `audit()`, `sha256()`).
 Its phases come from ext_manager, so it needs every component's init
 before it (event_manager's registries hold the firmware's entries, the
 HTTP server, the filesystem mounted) and the settings apply pass after
@@ -310,11 +341,19 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (35 tests): the manifest (every key, the defaults, unknown
+`host_test/` (40 tests, under AddressSanitizer and
+UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
 name, `serial:VID:PID` and its malformed spellings, a name given twice,
-unknown names refused, default deny, the names as listed), the names (ids, file names,
+unknown names refused, default deny, the names as listed), the helpers
+(each CRC against its catalogue check value and chained, a Modbus RTU
+frame, the constant-time compare, the audit rate and its detail; the
+wire format: varints at their edges and cut anywhere, each wire type, a
+nested message, every refusal, the writers read back, and a fuzz: four
+vectors made with the writers read at every offset and cut at every
+length, 400 mutations of each, 4,000 random buffers, fixed-seed
+xorshift, each field checked to lie inside the range asked for), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the

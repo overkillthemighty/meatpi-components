@@ -146,12 +146,16 @@ static esp_err_t log_get_handler(httpd_req_t *req)
             {
                 only = SECURITY_LOG_DATA;
             }
+            else if (strcmp(val, "addon") == 0)
+            {
+                only = SECURITY_LOG_ADDON;
+            }
             else
             {
                 httpd_resp_set_status(req, "400 Bad Request");
                 httpd_resp_set_type(req, "application/json");
                 return httpd_resp_sendstr(req, "{\"error\":\"class is access, "
-                                               "change or data\"}");
+                                               "change, data or addon\"}");
             }
         }
     }
@@ -191,7 +195,8 @@ static esp_err_t log_get_handler(httpd_req_t *req)
                        ",\"dropped\":%" PRIu32 ",\"write_fails\":%" PRIu32
                        ",\"bad_records\":%" PRIu32 ",\"loaded\":%s,"
                        "\"you\":\"%s\","
-                       "\"counts\":{\"access\":%u,\"change\":%u,\"data\":%u},"
+                       "\"counts\":{\"access\":%u,\"change\":%u,\"data\":%u,"
+                       "\"addon\":%u},"
                        "\"events\":[",
                        (unsigned)SECURITY_LOG_CAPACITY, clock ? "true" : "false",
                        now, (uint32_t)(esp_timer_get_time() / 1000000LL),
@@ -200,7 +205,8 @@ static esp_err_t log_get_handler(httpd_req_t *req)
                        st.loaded ? "true" : "false", you,
                        (unsigned)st.count[SECURITY_LOG_ACCESS],
                        (unsigned)st.count[SECURITY_LOG_CHANGE],
-                       (unsigned)st.count[SECURITY_LOG_DATA]);
+                       (unsigned)st.count[SECURITY_LOG_DATA],
+                       (unsigned)st.count[SECURITY_LOG_ADDON]);
     esp_err_t err = httpd_resp_send_chunk(req, line, len);
     size_t    sent = 0;
 

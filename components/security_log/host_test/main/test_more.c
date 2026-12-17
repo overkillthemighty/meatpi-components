@@ -39,8 +39,8 @@ void test_classes(void)
     TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(64));
     TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(SECURITY_LOG_DATA_READ));
     TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(SECURITY_LOG_DATA_EXPIRED));
-    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(255));
-    TEST_ASSERT_EQUAL(3, SECURITY_LOG_CLASSES);
+    TEST_ASSERT_EQUAL(SECURITY_LOG_DATA, sl_class_of(95));
+    TEST_ASSERT_EQUAL(4, SECURITY_LOG_CLASSES);
 
     /* the stored numbers: a renumbering would misread every file in the field */
     TEST_ASSERT_EQUAL(1, SECURITY_LOG_LOGIN);
@@ -72,7 +72,7 @@ void test_names(void)
         SECURITY_LOG_BACKUP_RESTORE, SECURITY_LOG_BLE_PASSKEY,
         SECURITY_LOG_DEVELOPER_MODE, SECURITY_LOG_SETUP, SECURITY_LOG_FW_ROLLBACK,
         SECURITY_LOG_DATA_DELETED, SECURITY_LOG_CARD_FORMAT, SECURITY_LOG_DATA_READ,
-        SECURITY_LOG_DATA_EXPIRED, SECURITY_LOG_BLE_PAIRING,
+        SECURITY_LOG_DATA_EXPIRED, SECURITY_LOG_BLE_PAIRING, SECURITY_LOG_ADDON_AUDIT,
     };
     const size_t n = sizeof(known) / sizeof(known[0]);
 
@@ -229,4 +229,43 @@ void test_set_times_and_the_file(void)
     TEST_ASSERT_EQUAL(SL_FOLDED, sl_ring_add(&s_r, &again, 2));
     TEST_ASSERT_EQUAL_UINT16(2, s_r.e[0].count);
     TEST_ASSERT_EQUAL_UINT32(1796336000U - 1U, s_r.e[0].time);
+}
+
+/* the addon class (2026-12-18): what runtime add-ons record with audit(),
+   in a ring of its own so an add-on cannot push a login, a change or a
+   read of the data out */
+void test_addon_class(void)
+{
+    TEST_ASSERT_EQUAL(96, SECURITY_LOG_ADDON_AUDIT);
+    TEST_ASSERT_EQUAL(3, SECURITY_LOG_ADDON);
+    TEST_ASSERT_EQUAL(SECURITY_LOG_ADDON, sl_class_of(96));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_ADDON, sl_class_of(SECURITY_LOG_ADDON_AUDIT));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_ADDON, sl_class_of(255));
+    TEST_ASSERT_EQUAL_STRING("addon_audit", security_log_event_name(SECURITY_LOG_ADDON_AUDIT));
+    TEST_ASSERT_EQUAL_STRING("addon", security_log_class_name(SECURITY_LOG_ADDON));
+    TEST_ASSERT_EQUAL_STRING("data", security_log_class_name(SECURITY_LOG_DATA));
+
+    /* written as the data class is: 5 s for a new record, ten minutes for
+       a count that only went up */
+    TEST_ASSERT_EQUAL_UINT32(5000, sl_write_within_ms(SECURITY_LOG_ADDON_AUDIT, SL_ADDED));
+    TEST_ASSERT_EQUAL_UINT32(600000, sl_write_within_ms(SECURITY_LOG_ADDON_AUDIT, SL_FOLDED));
+
+    /* its ring is merged with the others by sequence number */
+    static sl_ring_t rings[SECURITY_LOG_CLASSES];
+    static security_log_entry_t out[8];
+    security_log_entry_t e;
+
+    memset(rings, 0, sizeof(rings));
+    sl_make(&e, SECURITY_LOG_LOGIN, SECURITY_LOG_VIA_HTTP, "1.2.3.4", "", 0, 1, 1);
+    (void)sl_ring_add(&rings[SECURITY_LOG_ACCESS], &e, 1);
+    sl_make(&e, SECURITY_LOG_ADDON_AUDIT, SECURITY_LOG_VIA_DEVICE, "mesh", "cmd: unlock",
+            0, 2, 1);
+    TEST_ASSERT_EQUAL(SL_ADDED, sl_ring_add(&rings[SECURITY_LOG_ADDON], &e, 2));
+    TEST_ASSERT_EQUAL(SL_FOLDED, sl_ring_add(&rings[SECURITY_LOG_ADDON], &e, 3));
+    TEST_ASSERT_EQUAL_UINT32(3, sl_next_seq(rings, SECURITY_LOG_CLASSES));
+    TEST_ASSERT_EQUAL(2, sl_merge(rings, SECURITY_LOG_CLASSES, out, 8));
+    TEST_ASSERT_EQUAL(SECURITY_LOG_ADDON_AUDIT, out[0].event);
+    TEST_ASSERT_EQUAL_STRING("mesh", out[0].who);
+    TEST_ASSERT_EQUAL(2, out[0].count);
+    TEST_ASSERT_EQUAL(SECURITY_LOG_LOGIN, out[1].event);
 }

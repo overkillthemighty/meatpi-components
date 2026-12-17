@@ -44,6 +44,9 @@
  *           removing its oldest file by its own rule. An app that reads
  *           the export after every drive fills this ring and no other: it
  *           cannot push a login, a change or a removal out.
+ *   addon   (2026-12-18) what a runtime add-on records itself (its audit()
+ *           binding, one record per 10 s per add-on at most): an add-on
+ *           that records all day fills this ring and no other.
  *
  * The same event from the same peer inside ten minutes is one record with
  * a count. A factory reset erases the log with everything else in /data:
@@ -120,12 +123,17 @@ typedef enum
                                            track, or the log file's name)       */
     SECURITY_LOG_DATA_EXPIRED = 65,   /**< the logger removed its oldest file by
                                            its own rule (detail: why)           */
+    /* 66 to 95: kept for further data events */
+    SECURITY_LOG_ADDON_AUDIT = 96,    /**< (2026-12-18) a runtime add-on's own
+                                           record, audit() (who: its id; detail:
+                                           what it says it did)                 */
 } security_log_event_t;
 
-/** The first number of the change class and of the data class (see the
- *  file comment). */
+/** The first number of the change class, of the data class and of the
+ *  addon class (see the file comment). */
 #define SECURITY_LOG_FIRST_CHANGE 32
 #define SECURITY_LOG_FIRST_DATA   64
+#define SECURITY_LOG_FIRST_ADDON  96
 
 /** How the event reached the device. Stored: append only. */
 typedef enum
@@ -142,7 +150,8 @@ typedef enum
     SECURITY_LOG_ACCESS = 0,
     SECURITY_LOG_CHANGE = 1,
     SECURITY_LOG_DATA = 2,
-    SECURITY_LOG_CLASSES = 3,
+    SECURITY_LOG_ADDON = 3,
+    SECURITY_LOG_CLASSES = 4,
 } security_log_class_t;
 
 /** One record as the readers get it. */

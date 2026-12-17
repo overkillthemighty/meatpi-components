@@ -372,6 +372,8 @@ typedef struct
     addon_setval_t    set[ADDON_SETTINGS_PER_ADDON];    /* saved, at boot  */
     uint8_t           warnings;            /* W lines of this run         */
     bool              undeclared_warned;   /* emit() of an undeclared one */
+    int64_t           audit_last_ms;       /* its last audit() record     */
+    uint32_t          audits_dropped;      /* audit() over its rate       */
 } addon_slot_t;
 
 /* addon_manager.c */
@@ -412,6 +414,12 @@ addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m);
 void addon_bind_register(struct bvm *vm);
 void addon_bind_forget_timer(struct bvm *vm, uint32_t id);
 extern const char ADDON_CB_MAP[];
+
+/* addon_bind_lib.c: the always-allowed helpers (random_u32, random_bytes,
+   clock, crc, sha256, hmac_sha256, ct_equal, audit) and, through
+   addon_bind_wire.c, the wire module */
+void addon_bind_lib_register(struct bvm *vm);
+void addon_bind_wire_register(struct bvm *vm);
 
 /* addon_bind_hooks.c: set_status, on_action, set_value, clear_value,
    settings */

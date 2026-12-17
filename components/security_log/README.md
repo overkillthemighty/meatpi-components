@@ -45,6 +45,7 @@ written on purpose.
 | `card_format` | change | the composition root, from `external_storage`'s listener: a format of the SD card was accepted (2026-12-05) | http, console | what the card was found to be (the card's `reason`: `exfat`, `ntfs`, `blank`, `gpt`, `fat_corrupt`, `unknown`) |
 | `data_read` | data | `api_http`: a file of the logger's folder downloaded; the composition root, from `data_logger`'s listener: the logged values read (`GET /api/logger/export`) or a GPS track built (`GET /api/logger/gpx`), when the answer carried rows (2026-12-05) | http | the file's name, `export`, `track` |
 | `data_expired` | data | the composition root, from `data_logger`'s listener: the logger removed its oldest file by its own rule, to make room (`max_files`, `can_max_files`) (2026-12-05) | device | `oldest file, to make room` |
+| `addon_audit` | addon | `addon_manager`: a runtime add-on's `audit(what, detail)` (2026-12-18), one record per 10 s per add-on at most | device | who: the add-on's id; `<what>: <detail>` |
 
 The sender (`who`) is the peer's address as text for every event that came
 in over HTTP, IPv4 or IPv6 (39 characters). A request over Bluetooth reaches
@@ -60,7 +61,7 @@ rules (`filesystem_api_recorded()`, pure, host tested): `/sd/logs` today. A
 file anywhere else is not a record, and an upload that replaces no file is
 not one either (nothing left the device and nothing was lost).
 
-## Three classes
+## Four classes
 
 `access` (somebody tried to get in), `change` (something was changed) and
 `data` (somebody read the recorded data, 2026-12-05) are kept apart: three
@@ -72,7 +73,15 @@ drive (the Home Assistant integration does, as often as every hour) files
 a `data_read` every time, and in one of the other two classes those records
 would push the sign-ins or the changes out within days. The sequence number counts over all three, so a reader puts
 them in one order. An event's class follows from its number: 1 to 31
-access, 32 to 63 change, from 64 data.
+access, 32 to 63 change, 64 to 95 data, from 96 addon.
+
+**The addon class** (2026-12-18) holds what runtime add-ons record about
+themselves (`addon_manager`'s `audit()` binding: who is the add-on's id).
+An add-on is code somebody installed, so it gets a ring of its own: one
+that records all day pushes out its own records and nobody else's. The
+engine lets each add-on file one record per 10 s at most; a repeat folds
+as in every class. Written as the data class is (a new record within
+5 s, a count within ten minutes).
 
 **Why a deletion is a change and not a data record.** The first cut of
 2026-12-05 had `data_deleted` and `card_format` in the data class. Read
@@ -96,13 +105,13 @@ a day does not push the other changes out with it.
 
 ## The record and the files
 
-`/data/seclog/access.bin`, `/data/seclog/change.bin` and
-`/data/seclog/data.bin`: the ring's records one after the other, oldest
+`/data/seclog/access.bin`, `/data/seclog/change.bin`,
+`/data/seclog/data.bin` and `/data/seclog/addon.bin`: the ring's records one after the other, oldest
 first, 96 bytes each, little endian:
 
 | Offset | Field | |
 |---|---|---|
-| 0 | `seq` u32 | counts up over the three classes, 1 = the first |
+| 0 | `seq` u32 | counts up over the four classes, 1 = the first |
 | 4 | `time` u32 | epoch seconds of the first occurrence, 0 = the clock was not known in that start |
 | 8 | `uptime_s` u32 | seconds since the start, at the first occurrence |
 | 12 | `boot` u16 | the start it happened in (below) |
@@ -176,13 +185,13 @@ behind it files `factory_reset` as the first record of the new log.
 
 - `security_log_init()`: the log descriptor, the queue, the settings
   registration. After `restart_tracker_init()`; no flash access.
-- `security_log_start()`: reads the three files, numbers this start, starts the
+- `security_log_start()`: reads the four files, numbers this start, starts the
   writer task and takes its pre-restart hook. After `filesystem_init()`.
 - `security_log_event(event, via, who, detail)`: any task, never blocks,
   also before `start` (the queue holds 24 events; one that does not fit is
   counted in `dropped`). Texts longer than their field are cut; a control
   character or a byte above 0x7E becomes `?`.
-- `security_log_read(out, max)`: the three classes as one list, newest first.
+- `security_log_read(out, max)`: the four classes as one list, newest first.
 - `security_log_stats(out)`: the counts, the next number, the start's
   number, `dropped`, `write_fails`, `bad_records`, `loaded`.
 - `security_log_flush(timeout_ms)`: writes what is still in RAM; true when
@@ -211,14 +220,14 @@ the composition root files the record.
 
 `GET /api/security/log`, behind the admin password like every route (an app
 token reads it too). `?limit=N` gives the N newest, `?class=access`,
-`?class=change` or `?class=data` one class (anything else: 400
+`?class=change`, `?class=data` or `?class=addon` one class (anything else: 400
 `{"error":"class is access, change or data"}`). `Cache-Control: no-store`.
 No other method is registered.
 
 ```json
 {"capacity":128,"clock_set":true,"now":1796332987,"uptime_s":23,"boot":2,
  "next_seq":3,"dropped":0,"write_fails":0,"bad_records":0,"loaded":true,
- "you":"10.42.1.1","counts":{"access":0,"change":2,"data":0},
+ "you":"10.42.1.1","counts":{"access":0,"change":2,"data":0,"addon":0},
  "events":[{"seq":2,"class":"change","event":"firmware_refused","via":"http",
             "who":"10.42.1.1","detail":"not an application image",
             "time":1796332984,"iso":"2026-12-03T21:23:04Z","boot":2,
@@ -269,9 +278,9 @@ From the link map of 2026-12-05 (the plain build, with the third class):
 |---|---|---|
 | Flash, code | the component | 6.7 KB |
 | Internal RAM | the task's control block 360 B, the control blocks of the queue and of the two semaphores 92 B each, a spinlock 8 B: FreeRTOS objects and a spinlock cannot live in external RAM | 644 B |
-| PSRAM `.bss` | the three rings 35,340 B (11,780 B each; two rings and 23,560 B before the data class), a file's image 12,288 B, the task's stack 6,144 B, the queue's 24 events 2,208 B, the counters, the handles and the command's argument table about 70 B (in internal RAM until 2026-12-05) | 56.0 KB |
-| PSRAM heap | `GET /api/security/log`, for the request: the three rings and a line of JSON | 35.8 KB |
-| `/data` | the three files | 36.9 KB at most |
+| PSRAM `.bss` | the four rings 47,120 B (11,780 B each; three before the addon class, two rings and 23,560 B before the data class), a file's image 12,288 B, the task's stack 6,144 B, the queue's 24 events 2,208 B, the counters, the handles and the command's argument table about 70 B (in internal RAM until 2026-12-05) | 67.5 KB |
+| PSRAM heap | `GET /api/security/log`, for the request: the four rings and a line of JSON | 47.6 KB |
+| `/data` | the four files | 49.2 KB at most |
 
 The data class cost 11.8 KB of PSRAM and 12.3 KB of `/data` at most, and no
 internal RAM.
@@ -296,11 +305,11 @@ when it opens a new one files a `data_expired`, which is one write of
 
 ## Tests
 
-- Host: `.\test.ps1 host security_log`, 21 tests of the pure half
+- Host: `.\test.ps1 host security_log`, 22 tests of the pure half
   (`security_log_core.c`): the record's bytes against two records made by an
   independent implementation, the refusals, the ring, the fold and its
   limits, the start fact, a file's image whole, damaged and longer than the
-  ring, the next number, the start's number and the merge over three rings,
+  ring, the next number, the start's number and the merge over the rings, the addon class (2026-12-18),
   a flood that leaves the changes, a flood of data records that leaves the
   two other classes (a removed log file and a format of the card among the
   changes), when each class is written, the time of a record filed before

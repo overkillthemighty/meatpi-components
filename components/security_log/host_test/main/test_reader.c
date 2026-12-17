@@ -179,7 +179,7 @@ void test_merge(void)
     TEST_ASSERT_EQUAL(SECURITY_LOG_LOGIN, out[2].event);
     TEST_ASSERT_EQUAL(7, sl_merge(s_r, 2, out, 20)); /* without the third ring */
 
-    /* all rings full: 384 records, in order */
+    /* all rings full: 512 records, in order */
     memset(s_r, 0, sizeof(s_r));
 
     for (uint32_t i = 0; i < SECURITY_LOG_CLASSES * SECURITY_LOG_CAPACITY; i++)
@@ -187,6 +187,7 @@ void test_merge(void)
         static const uint8_t KIND[SECURITY_LOG_CLASSES] =
         {
             SECURITY_LOG_LOGIN, SECURITY_LOG_SETTINGS, SECURITY_LOG_DATA_READ,
+            SECURITY_LOG_ADDON_AUDIT,
         };
         char detail[SECURITY_LOG_DETAIL_LEN];
 

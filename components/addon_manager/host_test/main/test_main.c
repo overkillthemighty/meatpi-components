@@ -65,6 +65,11 @@ void test_hooks_stop_clears(void);
 void test_hooks_http_part(void);
 void test_hooks_manifest_settings_fit_a_save(void);
 void test_hooks_setting_defaults(void);
+void test_lib_crc(void);
+void test_lib_ct_equal_and_audit(void);
+void test_wire_varint(void);
+void test_wire_fields(void);
+void test_wire_fuzz(void);
 
 void setUp(void)
 {
@@ -112,5 +117,10 @@ void app_main(void)
     RUN_TEST(test_hooks_stop_clears);
     RUN_TEST(test_hooks_http_part);
     RUN_TEST(test_hooks_setting_defaults);
+    RUN_TEST(test_lib_crc);
+    RUN_TEST(test_lib_ct_equal_and_audit);
+    RUN_TEST(test_wire_varint);
+    RUN_TEST(test_wire_fields);
+    RUN_TEST(test_wire_fuzz);
     UNITY_END();
 }
