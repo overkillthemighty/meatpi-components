@@ -56,8 +56,11 @@
 #define ADDON_SET_STR_DEFAULT     63    /* a string setting's max_len    */
 #define ADDON_SET_STR_MAX         600   /* the longest max_len           */
 #define ADDON_SET_DEFS_LEN        1024  /* an add-on's string defaults   */
-#define ADDON_SET_JSON_MAX        7168  /* their JSON at worst: a save's
-                                           body is 8 KB at most (api_http) */
+/* A save PUTs the whole settings object, and api_http reads a PUT body of
+   API_PUT_BODY_MAX (8192, api_http.c:49, private to that file) at most:
+   the settings' JSON at worst keeps 1 KB of it spare. */
+#define ADDON_SET_PUT_BODY_MAX    8192  /* = API_PUT_BODY_MAX            */
+#define ADDON_SET_JSON_MAX        (ADDON_SET_PUT_BODY_MAX - 1024)
 #define ADDON_HOOK_NAME_LEN       32    /* "<id>.<name>"                 */
 #define ADDON_SETTINGS_NAME_LEN   24    /* "addon_<id>"                  */
 #define ADDON_ARGS_MAX            8     /* `with` members to a handler   */

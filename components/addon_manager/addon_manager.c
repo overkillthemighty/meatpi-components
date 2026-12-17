@@ -424,9 +424,15 @@ static TickType_t next_wait(void)
     int64_t due = now + 1000; /* a look at least every second */
     int64_t t;
 
-    /* an action ready, unless a stop goes first: then the stop's message
-       is in the inbox already, or its send failed and the flag is down */
-    if (!stop_waiting() && addon_reg_actions_waiting())
+    /* a stop goes first: nothing else runs until its message lands (it
+       is in the inbox already, or on its way; a failed send lowers the
+       flag), so block a little instead of looking again at once */
+    if (stop_waiting())
+    {
+        return pdMS_TO_TICKS(10) + 1;
+    }
+
+    if (addon_reg_actions_waiting())
     {
         return 0;
     }
@@ -569,6 +575,9 @@ esp_err_t addon_manager_stop(void)
 
     addon_msg_t msg = { .kind = ADDON_MSG_STOP_ALL };
 
+    /* a give left by an earlier stop that timed out must not end this
+       one's wait early */
+    (void)xSemaphoreTake(s_done, 0);
     s_stop_pending = true;              /* addon_run yields between calls */
 
     if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
