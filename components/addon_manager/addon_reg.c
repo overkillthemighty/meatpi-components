@@ -141,9 +141,10 @@ esp_err_t addon_reg_action(uint8_t k, const cJSON *with)
 
     addon_lock();
 
-    if (s->state != ADDON_STATE_RUNNING)
+    if (!s->live)
     {
-        err = ESP_ERR_INVALID_STATE;    /* stopped, crashed, disabled     */
+        err = ESP_ERR_INVALID_STATE;    /* starting, stopping, stopped,
+                                           crashed, disabled              */
     }
     else if ((s->handlers & (1u << m.action)) == 0)
     {
@@ -224,14 +225,17 @@ void addon_reg_stopped(addon_slot_t *s)
     bool was_on[ADDON_STATUSES_PER_ADDON];
     uint8_t n = s->man.hooks.n_status;
 
+    /* one step: from here an action answers ESP_ERR_INVALID_STATE, and one
+       still queued for the run that ends is dropped (and counted) when
+       addon_run takes it, its generation being old. Nothing is compacted
+       here: the lock is a spinlock, held for a few bytes only */
     addon_lock();
+    s->live = false;
     s->gen++;
     s->handlers = 0;
     memcpy(was_on, s->status_on, sizeof(was_on));
     memset(s->status_on, 0, sizeof(s->status_on));
     memset(s->val, 0, sizeof(s->val));
-    s->actions_dropped += (uint32_t)addon_actq_drop_slot(&s_actq,
-                                                         addon_slot_index(s));
     addon_unlock();
 
     for (uint8_t i = 0; i < n; i++)

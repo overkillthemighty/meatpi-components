@@ -237,33 +237,52 @@ void test_hooks_action_queue(void)
     m.gen = 100;
     TEST_ASSERT_TRUE(addon_actq_push(&q, &m));         /* wraps        */
 
-    /* a stopped add-on's waiting actions go; the others keep order */
-    TEST_ASSERT_EQUAL(7, addon_actq_drop_slot(&q, 0));
-    TEST_ASSERT_EQUAL(ADDON_ACTQ_LEN - 7, q.n);
-
+    /* the rest in order, the wrapped one last */
     uint32_t last = 0;
+    int n = 0;
 
-    for (int i = 0; addon_actq_pop(&q, &out); i++)
+    for (; addon_actq_pop(&q, &out); n++)
     {
-        TEST_ASSERT_EQUAL(1, out.slot);
-        TEST_ASSERT_TRUE(i == 0 || out.gen > last);
+        TEST_ASSERT_TRUE(n == 0 || out.gen > last);
         last = out.gen;
     }
 
+    TEST_ASSERT_EQUAL(ADDON_ACTQ_LEN, n);
     TEST_ASSERT_EQUAL(100, last);
-    TEST_ASSERT_EQUAL(0, addon_actq_drop_slot(&q, 1));
+    TEST_ASSERT_EQUAL(0, q.n);
 }
 
 void test_hooks_setting_defaults(void)
 {
-    addon_setting_decl_t d;
+    static addon_manifest_t m;
+    static const char doc[] =
+        "{\"id\":\"a\",\"version\":\"1\",\"settings\":["
+        "{\"key\":\"n\",\"type\":\"int\",\"default\":7},"
+        "{\"key\":\"s\",\"type\":\"string\",\"default\":\"hello\"},"
+        "{\"key\":\"e\",\"type\":\"string\"},"
+        "{\"key\":\"l\",\"type\":\"string\",\"max_len\":600,\"default\":\"x\"}]}";
+    char err[ADDON_DETAIL_LEN];
+    char text[ADDON_SET_STR_DEFAULT + 1];
     addon_setval_t v;
 
-    memset(&d, 0, sizeof(d));
-    d.type = ADDON_SET_STRING;
-    snprintf(d.def_str, sizeof(d.def_str), "hello");
-    d.def_int = 7;
-    addon_setval_default(&d, &v);
-    TEST_ASSERT_EQUAL_STRING("hello", v.s);
+    TEST_ASSERT_EQUAL(ESP_OK, addon_manifest_parse(doc, strlen(doc), &m, err,
+                                                   sizeof(err)));
+
+    const addon_hooks_t *h = &m.hooks;
+
+    /* the text block: max_len + 1 for each string, nothing for the int */
+    TEST_ASSERT_EQUAL(64 + 64 + 601, addon_settings_text_size(h));
+    TEST_ASSERT_EQUAL_STRING("", addon_setting_default_str(h, &h->setting[0]));
+    TEST_ASSERT_EQUAL_STRING("", addon_setting_default_str(h, &h->setting[2]));
+
+    memset(&v, 0, sizeof(v));
+    addon_setval_default(h, &h->setting[0], &v);    /* no text: s stays NULL */
     TEST_ASSERT_EQUAL(7, v.i);
+    TEST_ASSERT_NULL(v.s);
+
+    v.s = text;
+    addon_setval_default(h, &h->setting[1], &v);
+    TEST_ASSERT_EQUAL_STRING("hello", v.s);
+    addon_setval_default(h, &h->setting[2], &v);
+    TEST_ASSERT_EQUAL_STRING("", v.s);
 }

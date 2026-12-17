@@ -61,7 +61,7 @@ serial port and installing a `.wca` package come in later phases.
 | `events` | `[]` | up to 8 names; below |
 | `actions` | `[]` | up to 4 `{name, label}`; below |
 | `values` | `[]` | up to 16 `{name, unit}`; below |
-| `settings` | `[]` | up to 12 `{key, type, default, min, max, label}`; below |
+| `settings` | `[]` | up to 24 `{key, type, default, min, max, max_len, label}`; below |
 
 Other keys are skipped, so a newer manifest loads. A refused manifest
 leaves the add-on `invalid` with one sentence saying why (GET
@@ -87,7 +87,7 @@ leaves the add-on `invalid` with one sentence saying why (GET
 | `events` | the source `<id>` with these names: a rule matches `on: "demo.tick"` | each 1 to 15 of `a-z 0-9 _`. `emit()` of a name not declared is still published (the event log shows it) but no rule can match it: one W line a run says so |
 | `actions` | the action `<id>.<name>` (`demo.ping`; event_manager's names are `<owner>.<verb>`) | `name` 1 to 15 of `a-z 0-9 _`, `label` 31 characters at most. Not undoable, not for a rule that runs asleep |
 | `values` | one prefix reader `<id>.` for all of them: `${demo.count}` | `name` 1 to 15 of `a-z 0-9 _`, `unit` 7 characters at most. Missing (not found) until `set_value()` |
-| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional), `bool` or `string` (63 characters at most); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). `real` is refused: the firmware's settings have no real type yet (settings_field_t). The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
+| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
 
 Each list's items must have different names. **An add-on registers whole
 or not at all**: before it registers anything the engine checks
@@ -129,7 +129,7 @@ for each but statuses, where both are 8.
 | `emit(name [, {key: value}])` → bool | publishes an event whose source is the add-on's id, whatever it asks for; `name` 1 to 15 of `a-z 0-9 _ .`; up to 6 values (numbers, bools, texts of 47 characters); 10 events a second, bursts of 20 (past that the event is dropped and counted, never queued, so the firmware's own events keep their place); false while the event manager does not run (the main file runs before it starts) |
 | `set_status(id, on)` → bool | sets a status of its manifest; the LED and rules see it within half a second (`event_manager_status_changed()`). false and a W line for an id its manifest does not declare |
 | `on_action(name, fn)` | `fn(args)` runs when a rule runs `<id>.<name>`; `args` is a map of the rule's rendered `with` (texts of 47 characters at most, numbers, bools; a template such as `"${n}"` arrives as a text, `int(args["n"])`; lists, objects and null are left out; 8 keys at most). One handler an action: a second call replaces it. A name its manifest does not declare raises `value_error` |
-| `set_value(name, v)` → bool | sets a value of its manifest (a number, a bool, a text of 47 characters at most): readers see it at once. false and a W line when undeclared or of another type |
+| `set_value(name, v)` → bool | sets a value of its manifest (a finite number, a bool, a text of 47 characters at most): readers see it at once. false and a W line when undeclared or of another type |
 | `clear_value(name)` → bool | the value goes missing (a template or `when` sees it as not found) |
 | `settings()` → map | its saved settings, the defaults filled in (a change is applied at the next boot, as every setting of the firmware's; settings_manager has no live hook) |
 
@@ -165,18 +165,23 @@ dispatcher, inline) copies the rendered `with` into the engine's action
 queue (16, PSRAM) and returns; `addon_run` runs the handler later in the
 add-on's VM, under the same deadline and CPU share as a timer's callback.
 The action never waits: it answers
-- `ESP_ERR_INVALID_STATE` while the add-on is not running (stopped,
-  crashed, disabled, starting), so the rule's log line says why;
+- `ESP_ERR_INVALID_STATE` while the add-on is not running (starting,
+  stopping, stopped, crashed, disabled), so the rule's log line says why;
 - `ESP_ERR_NOT_FOUND` before `on_action()` named a handler, and
   `ESP_ERR_NO_MEM` when the queue is full: both dropped and counted
   (`actions_dropped` in `GET /api/addons`), as is an action queued for a
-  run of the add-on that ended before it ran.
+  run of the add-on that ended before it ran (dropped when `addon_run`
+  takes it).
 
-**When an add-on stops** (crashed, disabled, sleep): first, under the
-lock, its statuses go false (each one that was on gets a
-`status_changed` hint: the LED and `status.changed` follow), its values
-go missing, its handlers and its waiting actions go and its run number
-moves on; then its VM is deleted. Its source, statuses, actions and value
+`addon_run` looks at a stop between two calls, never at an action's
+wake-up: a stream of actions does not hold back the starts, the timers
+or the restarts.
+
+**When an add-on stops** (crashed, disabled, sleep): first, in one step
+under the lock, it takes no more actions, its run number moves on, its
+statuses go false (each one that was on gets a `status_changed` hint:
+the LED and `status.changed` follow), its values go missing and its
+handlers go; then its VM is deleted. Its source, statuses, actions and value
 reader stay registered (the registries are init-time). When it starts
 again its handlers are gone until its main file sets them, and its
 caches start empty.
@@ -263,30 +268,41 @@ Measured 2026-12-16 from the WiCAN PRO image (ESP-IDF 6.1,
 | the main file while it compiles | PSRAM heap | its size, freed after the compile |
 | task stacks | 1 x 16 KB | PSRAM |
 
+**With the hooks** (Phase 3, measured 2026-12-17 the same way, against
+the Phase 2 tree): internal RAM unchanged (552 B; the image's DIRAM total
+the same); PSRAM `.bss` 29,530 B to 88,987 B (+59,457 B: the manifests'
+hook declarations and the caches in the 8 slots, about 6 KB each with
+the 1 KB of string defaults, the action queue of 16 at about 590 B each,
+the settings field tables); code 11,501 B to 23,187 B, constants 210 B to
+370 B; the image grows 15,168 B (event_manager's two functions
+included). A string setting's text is PSRAM heap, `max_len` + 1 bytes,
+allocated at init for an add-on that declares one.
+
 The engine never touches the flash from its PSRAM stack: every file goes
 through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (28 tests): the manifest (every key, the defaults, unknown
+`host_test/` (29 tests): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the
-crash limit (three in 10 minutes, spread out), the event-key pool (shared
-keys, each add-on's 16), the emit rate, the timer wheel (order and ties,
-the periodic beat with no catch-up burst, cancel by its owner only, the
-per-add-on and total limits, ids past a wrap), and the hooks: the
-manifest's hook keys (every key read, empty lists, each list's limit,
-every refusal with its sentence, each sentence within the 63 characters
-of an add-on's detail), what fits (each registry's sentence, the room the
-smaller of the registry's and the engine's), the names (`<id>.<name>`,
-status ids, a value's index from its full name), the value cache as a
-reader sees it (missing, each type, cut to the reader's room, cleared),
-a rule's `with` as the handler's arguments (types, what is left out, the
-47-character text, at most 8) and the action queue (full: refused,
-oldest first, a stopped add-on's actions dropped, the others in order).
+crash limit (three in 10 minutes, spread out), the event-key pool
+(shared keys, each add-on's 16), the emit rate, the timer wheel (order
+and ties, the periodic beat with no catch-up burst, cancel by its owner
+only, the per-add-on and total limits, ids past a wrap), and the hooks:
+the manifest's hook keys (every key read, empty lists, each list's
+limit, every refusal with its sentence, each sentence within the 63
+characters of an add-on's detail, long strings and their defaults'
+room), what fits (each registry's sentence, the room the smaller of the
+registry's and the engine's), the names (`<id>.<name>`, status ids, a
+value's index from its full name), the value cache as a reader sees it
+(missing, each type, cut to the reader's room, cleared), a rule's `with`
+as the handler's arguments (types, what is left out, the 47-character
+text, at most 8), the action queue (full: refused, oldest first, in
+order across the wrap) and the settings' defaults and their text block.
 
 The glue (the registrations, the trampolines, the readers under the
 lock, the handler in its VM, a stop clearing the caches) runs on the

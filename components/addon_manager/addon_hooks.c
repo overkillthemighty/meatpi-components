@@ -248,39 +248,43 @@ bool addon_actq_pop(addon_actq_t *q, addon_act_msg_t *out)
     return true;
 }
 
-size_t addon_actq_drop_slot(addon_actq_t *q, uint8_t slot)
-{
-    size_t kept = 0;
-    size_t dropped = 0;
-
-    for (uint8_t i = 0; i < q->n; i++)
-    {
-        const addon_act_msg_t *m = &q->q[(q->head + i) % ADDON_ACTQ_LEN];
-
-        if (m->slot == slot)
-        {
-            dropped++;
-            continue;
-        }
-
-        if (kept != i)
-        {
-            q->q[(q->head + kept) % ADDON_ACTQ_LEN] = *m;
-        }
-
-        kept++;
-    }
-
-    q->n = (uint8_t)kept;
-    return dropped;
-}
-
 /* ---- settings ------------------------------------------------------------------- */
 
-void addon_setval_default(const addon_setting_decl_t *d, addon_setval_t *out)
+const char *addon_setting_default_str(const addon_hooks_t *h,
+                                      const addon_setting_decl_t *d)
 {
-    memset(out, 0, sizeof(*out));
+    if (d->type != ADDON_SET_STRING || d->def_off >= ADDON_SET_DEFS_LEN)
+    {
+        return "";
+    }
+
+    return &h->defs[d->def_off];
+}
+
+void addon_setval_default(const addon_hooks_t *h,
+                          const addon_setting_decl_t *d, addon_setval_t *out)
+{
     out->i = d->def_int;
     out->b = d->def_bool;
-    snprintf(out->s, sizeof(out->s), "%s", d->def_str);
+
+    if (out->s != NULL && d->type == ADDON_SET_STRING)
+    {
+        snprintf(out->s, (size_t)d->max_len + 1, "%s",
+                 addon_setting_default_str(h, d));
+    }
+}
+
+size_t addon_settings_text_size(const addon_hooks_t *h)
+{
+    size_t n = 0;
+
+    for (uint8_t k = 0; k < h->n_settings; k++)
+    {
+        if (h->setting[k].type == ADDON_SET_STRING)
+        {
+            n += (size_t)h->setting[k].max_len + 1;
+        }
+    }
+
+    return n;
 }

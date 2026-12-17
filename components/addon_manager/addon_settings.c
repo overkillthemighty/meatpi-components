@@ -33,8 +33,13 @@
  * slot, and settings() hands that copy to the add-on. settings_manager
  * has no live-apply hook (Coding Standard §4.2).
  *
- * The field table has no real type and no label (settings_field_t), so
- * the manifest's `real` is refused and its labels are not shown.
+ * The field table has no real type, no list of texts and no label
+ * (settings_field_t), so the manifest's `real` is refused and its labels
+ * are not shown.
+ *
+ * A string setting's text takes max_len + 1 bytes (63 unless the manifest
+ * says up to 600) in one PSRAM block an add-on, allocated here at init:
+ * only what the manifest asks for is paid.
  */
 #include "addon_manager_private.h"
 
@@ -42,6 +47,7 @@
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 
 #include "settings_manager.h"
 
@@ -58,7 +64,8 @@ const char *addon_settings_name(uint8_t slot)
     return (slot < ADDON_MAX) ? s_names[slot] : "";
 }
 
-static void field(settings_field_t *f, const addon_setting_decl_t *d)
+static void field(settings_field_t *f, const addon_hooks_t *h,
+                  const addon_setting_decl_t *d)
 {
     memset(f, 0, sizeof(*f));
     f->key = d->key;
@@ -77,30 +84,63 @@ static void field(settings_field_t *f, const addon_setting_decl_t *d)
             break;
         default:
             f->type = SETTINGS_FIELD_STRING;
-            f->max = ADDON_SET_STR_LEN - 1;
-            f->def_str = d->def_str;
+            f->max = d->max_len;
+            f->def_str = addon_setting_default_str(h, d);
             break;
     }
+}
+
+/* the add-on's text block: the first string setting's text */
+static char *first_text(const addon_slot_t *s)
+{
+    for (uint8_t k = 0; k < s->man.hooks.n_settings; k++)
+    {
+        if (s->man.hooks.setting[k].type == ADDON_SET_STRING)
+        {
+            return s->set[k].s;
+        }
+    }
+
+    return NULL;
 }
 
 esp_err_t addon_settings_register(addon_slot_t *s)
 {
     const addon_hooks_t *h = &s->man.hooks;
     uint8_t i = addon_slot_index(s);
-
-    for (uint8_t k = 0; k < h->n_settings; k++)
-    {
-        addon_setval_default(&h->setting[k], &s->set[k]);
-    }
+    size_t text = addon_settings_text_size(h);
+    char *block = NULL;
 
     if (h->n_settings == 0)
     {
         return ESP_OK;
     }
 
+    if (text > 0)
+    {
+        /* kept for good, like the registration (init-time) */
+        block = heap_caps_calloc(1, text, MALLOC_CAP_SPIRAM);
+
+        if (block == NULL)
+        {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
     for (uint8_t k = 0; k < h->n_settings; k++)
     {
-        field(&s_fields[i][k], &h->setting[k]);
+        const addon_setting_decl_t *d = &h->setting[k];
+
+        s->set[k].s = NULL;
+
+        if (d->type == ADDON_SET_STRING)
+        {
+            s->set[k].s = block;
+            block += (size_t)d->max_len + 1;
+        }
+
+        addon_setval_default(h, d, &s->set[k]);
+        field(&s_fields[i][k], h, d);
     }
 
     snprintf(s_names[i], sizeof(s_names[i]), "addon_%s", s->man.id);
@@ -118,7 +158,9 @@ esp_err_t addon_settings_register(addon_slot_t *s)
 
     if (err != ESP_OK)
     {
+        /* the add-on is refused: its block goes */
         s_names[i][0] = '\0';
+        heap_caps_free((h->n_settings > 0) ? first_text(s) : NULL);
     }
 
     return err;
@@ -135,7 +177,9 @@ esp_err_t addon_settings_apply(uint8_t slot, const cJSON *settings)
         const addon_setting_decl_t *d = &h->setting[k];
         const cJSON *it = cJSON_GetObjectItemCaseSensitive(settings, d->key);
 
-        addon_setval_default(d, &v);
+        /* at boot, before addon_run exists: nothing reads the text now */
+        v = s->set[k];
+        addon_setval_default(h, d, &v);
 
         if (d->type == ADDON_SET_INT && cJSON_IsNumber(it))
         {
@@ -147,10 +191,10 @@ esp_err_t addon_settings_apply(uint8_t slot, const cJSON *settings)
         {
             v.b = cJSON_IsTrue(it);
         }
-        else if (d->type == ADDON_SET_STRING && cJSON_IsString(it) &&
-                 it->valuestring != NULL)
+        else if (d->type == ADDON_SET_STRING && v.s != NULL &&
+                 cJSON_IsString(it) && it->valuestring != NULL)
         {
-            snprintf(v.s, sizeof(v.s), "%s", it->valuestring);
+            snprintf(v.s, (size_t)d->max_len + 1, "%s", it->valuestring);
         }
 
         addon_lock();

@@ -30,8 +30,8 @@
  *   set_status(id, on) -> bool      a declared status; false: not declared
  *   on_action(name, fn)             fn(args) runs when a rule runs
  *                                   <id>.<name>; a second call replaces it
- *   set_value(name, v) -> bool      a declared value: a number, a bool or a
- *                                   text of 47 characters at most
+ *   set_value(name, v) -> bool      a declared value: a finite number, a
+ *                                   bool or a text of 47 characters at most
  *   clear_value(name) -> bool       the value goes missing
  *   settings() -> map               the saved settings, defaults filled in
  *
@@ -42,6 +42,7 @@
  */
 #include "addon_manager_private.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -235,8 +236,9 @@ static int b_set_value(bvm *vm)
         v.type = ADDON_VAL_INT;
         v.v.i = (int64_t)be_toint(vm, 2);
     }
-    else if (be_isreal(vm, 2))
+    else if (be_isreal(vm, 2) && isfinite((double)be_toreal(vm, 2)))
     {
+        /* nan and inf are no number a template or `when` could use */
         v.type = ADDON_VAL_REAL;
         v.v.f = (double)be_toreal(vm, 2);
     }
@@ -253,8 +255,8 @@ static int b_set_value(bvm *vm)
 
     if (v.type == ADDON_VAL_NONE)
     {
-        warn(s, "set_value: %s takes a number, a bool or a text of 47 "
-             "characters at most", name);
+        warn(s, "set_value: %s takes a finite number, a bool or a text of "
+             "47 characters at most", name);
         be_pushbool(vm, false);
         be_return(vm);
     }
@@ -337,7 +339,7 @@ static int b_settings(bvm *vm)
         {
             case ADDON_SET_INT: be_pushint(vm, (bint)v.i); break;
             case ADDON_SET_BOOL: be_pushbool(vm, v.b); break;
-            default: be_pushstring(vm, v.s); break;
+            default: be_pushstring(vm, (v.s != NULL) ? v.s : ""); break;
         }
 
         be_data_insert(vm, -3);

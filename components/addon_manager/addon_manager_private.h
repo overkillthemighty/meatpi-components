@@ -70,7 +70,7 @@
 #define ADDON_EVENTS_PER_ADDON    8
 #define ADDON_ACTIONS_PER_ADDON   4
 #define ADDON_VALUES_PER_ADDON    16
-#define ADDON_SETTINGS_PER_ADDON  12
+#define ADDON_SETTINGS_PER_ADDON  24
 /* the engine's totals, all add-ons together: a status and an action take
    a trampoline each (addon_tramp.c), and the firmware keeps the rest of
    its registries */
@@ -81,7 +81,9 @@
 #define ADDON_LABEL_LEN           32    /* 31 characters + NUL           */
 #define ADDON_UNIT_LEN            8
 #define ADDON_VAL_STR_LEN         48    /* a value's text, as an event's */
-#define ADDON_SET_STR_LEN         64
+#define ADDON_SET_STR_DEFAULT     63    /* a string setting's max_len    */
+#define ADDON_SET_STR_MAX         600   /* the longest max_len           */
+#define ADDON_SET_DEFS_LEN        1024  /* an add-on's string defaults   */
 #define ADDON_HOOK_NAME_LEN       32    /* "<id>.<name>"                 */
 #define ADDON_SETTINGS_NAME_LEN   24    /* "addon_<id>"                  */
 #define ADDON_ARGS_MAX            8     /* `with` members to a handler   */
@@ -123,7 +125,8 @@ typedef struct
     int32_t  max;
     int32_t  def_int;
     bool     def_bool;
-    char     def_str[ADDON_SET_STR_LEN];
+    uint16_t max_len;                     /* STRING: 1 to 600, 63        */
+    uint16_t def_off;                     /* STRING: its default in defs */
 } addon_setting_decl_t;
 
 typedef struct
@@ -133,6 +136,10 @@ typedef struct
     addon_action_decl_t  action[ADDON_ACTIONS_PER_ADDON];
     addon_value_decl_t   value[ADDON_VALUES_PER_ADDON];
     addon_setting_decl_t setting[ADDON_SETTINGS_PER_ADDON];
+    /* the string settings' defaults, one after the other (defs[0] is ""):
+       the manifest pays only for what it says */
+    char                 defs[ADDON_SET_DEFS_LEN];
+    uint16_t             defs_used;
     uint8_t              n_status;
     uint8_t              n_events;
     uint8_t              n_actions;
@@ -310,19 +317,27 @@ bool addon_actq_push(addon_actq_t *q, const addon_act_msg_t *m);
 /** The oldest action into @p out. false: none waits. */
 bool addon_actq_pop(addon_actq_t *q, addon_act_msg_t *out);
 
-/** Drop every waiting action of add-on @p slot. @return how many. */
-size_t addon_actq_drop_slot(addon_actq_t *q, uint8_t slot);
-
-/** A setting's value, as settings() hands it to the add-on. */
+/** A setting's value, as settings() hands it to the add-on. A string's
+ *  text lives in a PSRAM block of the add-on's own, max_len + 1 bytes for
+ *  each string setting (addon_settings.c), allocated at init. */
 typedef struct
 {
-    int32_t i;
-    bool    b;
-    char    s[ADDON_SET_STR_LEN];
+    int32_t  i;
+    bool     b;
+    char    *s;                 /* STRING: max_len + 1 bytes, or NULL    */
 } addon_setval_t;
 
-/** Setting @p d's default into @p out. */
-void addon_setval_default(const addon_setting_decl_t *d, addon_setval_t *out);
+/** Setting @p d's default text (strings): "" for the others. */
+const char *addon_setting_default_str(const addon_hooks_t *h,
+                                      const addon_setting_decl_t *d);
+
+/** Setting @p d's default into @p out (a string into out->s, which holds
+ *  d->max_len + 1 bytes, when it is not NULL). */
+void addon_setval_default(const addon_hooks_t *h,
+                          const addon_setting_decl_t *d, addon_setval_t *out);
+
+/** The bytes of PSRAM the string settings of @p h take (0: none). */
+size_t addon_settings_text_size(const addon_hooks_t *h);
 
 /**
  * Parse manifest.json (@p len bytes, not NUL-terminated). Unknown keys are
@@ -509,6 +524,8 @@ typedef struct
     addon_setval_t    set[ADDON_SETTINGS_PER_ADDON];    /* saved, at boot  */
     uint8_t           handlers;            /* a bit an action: fn is set  */
     uint32_t          gen;                 /* its run: +1 at every stop   */
+    bool              live;                /* takes actions: from its start
+                                              to the first step of a stop */
     uint32_t          actions_dropped;     /* since boot                  */
     uint8_t           warnings;            /* W lines of this run         */
     bool              undeclared_warned;   /* emit() of an undeclared one */
@@ -569,8 +586,9 @@ extern const char ADDON_ACT_MAP[];
 bool addon_reg_hooks(addon_slot_t *s);
 
 /** @p s stopped, crashed or went to sleep (addon_run, before its VM is
- *  deleted): its statuses go false, its values missing, its handlers and
- *  waiting actions go. */
+ *  deleted): it takes no more actions, its statuses go false, its values
+ *  missing, its handlers go; an action still queued for it is dropped
+ *  when addon_run takes it (its generation is old). */
 void addon_reg_stopped(addon_slot_t *s);
 
 /** The trampolines' targets (event_manager's task): never a VM, never a

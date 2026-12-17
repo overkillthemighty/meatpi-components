@@ -87,7 +87,9 @@ void test_hooks_manifest_full(void)
     TEST_ASSERT_TRUE(h->setting[1].def_bool);
     TEST_ASSERT_EQUAL_STRING("loud", h->setting[1].label);
     TEST_ASSERT_EQUAL(ADDON_SET_STRING, h->setting[2].type);
-    TEST_ASSERT_EQUAL_STRING("hi", h->setting[2].def_str);
+    TEST_ASSERT_EQUAL_STRING("hi", addon_setting_default_str(h,
+                                                             &h->setting[2]));
+    TEST_ASSERT_EQUAL(ADDON_SET_STR_DEFAULT, h->setting[2].max_len);
     TEST_ASSERT_EQUAL(0, h->setting[3].def_int);         /* no default */
     TEST_ASSERT_EQUAL(INT32_MIN, h->setting[3].min);
     TEST_ASSERT_EQUAL(INT32_MAX, h->setting[3].max);
@@ -134,16 +136,80 @@ void test_hooks_manifest_limits(void)
     snprintf(extra + n, sizeof(extra) - n, "]");
     refused(extra, "values: 16 at most");
 
-    n = (size_t)snprintf(extra, sizeof(extra), "\"settings\":[");
+    static char big[2048];
 
-    for (int i = 0; i < 13; i++)
+    n = (size_t)snprintf(big, sizeof(big), "\"settings\":[");
+
+    for (int i = 0; i < 25; i++)
     {
-        n += (size_t)snprintf(extra + n, sizeof(extra) - n, "%s{\"key\":"
+        n += (size_t)snprintf(big + n, sizeof(big) - n, "%s{\"key\":"
                               "\"s%d\",\"type\":\"bool\"}", i ? "," : "", i);
     }
 
-    snprintf(extra + n, sizeof(extra) - n, "]");
-    refused(extra, "settings: 12 at most");
+    snprintf(big + n, sizeof(big) - n, "]");
+    refused(big, "settings: 24 at most");
+}
+
+/** A string setting of @p max_len with a default of @p len characters. */
+static esp_err_t long_text(int max_len, int len)
+{
+    static char extra[1024];
+    int n = snprintf(extra, sizeof(extra), "\"settings\":[{\"key\":\"t\","
+                     "\"type\":\"string\",\"max_len\":%d,\"default\":\"",
+                     max_len);
+
+    for (int i = 0; i < len; i++)
+    {
+        extra[n++] = (char)('a' + i % 26);
+    }
+
+    snprintf(extra + n, sizeof(extra) - (size_t)n, "\"}]");
+    return parse_with(extra);
+}
+
+void test_hooks_manifest_long_strings(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, long_text(600, 600));
+    TEST_ASSERT_EQUAL(600, m.hooks.setting[0].max_len);
+    TEST_ASSERT_EQUAL(600, strlen(addon_setting_default_str(
+                                      &m.hooks, &m.hooks.setting[0])));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, long_text(100, 101));
+    TEST_ASSERT_EQUAL_STRING("setting t: its default is longer than its "
+                             "max_len", err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, long_text(601, 1));
+    TEST_ASSERT_EQUAL_STRING("setting t: max_len must be 1 to 600", err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, long_text(0, 0));
+    TEST_ASSERT_EQUAL_STRING("setting t: max_len must be 1 to 600", err);
+    /* the default max_len is 63 */
+    refused("\"settings\":[{\"key\":\"t\",\"type\":\"string\",\"default\":"
+            "\"0123456789012345678901234567890123456789012345678901234567890123"
+            "\"}]", "setting t: its default is longer than its max_len");
+
+    /* the defaults of one add-on share 1024 bytes: two of 600 do not fit */
+    static char two[1500];
+    int n = snprintf(two, sizeof(two), "{\"id\":\"demo\",\"version\":\"1\","
+                     "\"settings\":[");
+
+    for (int k = 0; k < 2; k++)
+    {
+        n += snprintf(two + n, sizeof(two) - (size_t)n, "%s{\"key\":\"t%d\","
+                      "\"type\":\"string\",\"max_len\":600,\"default\":\"",
+                      k ? "," : "", k);
+
+        for (int i = 0; i < 600; i++)
+        {
+            two[n++] = 'x';
+        }
+
+        n += snprintf(two + n, sizeof(two) - (size_t)n, "\"}");
+    }
+
+    snprintf(two + n, sizeof(two) - (size_t)n, "]}");
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      addon_manifest_parse(two, strlen(two), &m, err,
+                                           sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("settings: the defaults take more than 1022 "
+                             "characters", err);
 }
 
 void test_hooks_manifest_refusals(void)
@@ -233,10 +299,15 @@ void test_hooks_manifest_setting_refusals(void)
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"bool\",\"min\":1}]",
             "setting a: min and max are for numbers");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"string\",\"default\":5}]",
-            "setting a: its default must be a text, 63 chars at most");
-    refused("\"settings\":[{\"key\":\"a\",\"type\":\"string\",\"default\":"
-            "\"0123456789012345678901234567890123456789012345678901234567890123"
-            "\"}]", "setting a: its default must be a text, 63 chars at most");
+            "setting a: its default must be a text");
+    refused("\"settings\":[{\"key\":\"a\",\"type\":\"int\",\"min\":0,"
+            "\"max\":0}]", "setting a: its min and max are both 0");
+    refused("\"settings\":[{\"key\":\"a\",\"type\":\"int\",\"max_len\":5}]",
+            "setting a: max_len is for strings");
+    refused("\"settings\":[{\"key\":\"a\",\"type\":\"bool\",\"max_len\":5}]",
+            "setting a: max_len is for strings");
+    refused("\"settings\":[{\"key\":\"a\",\"type\":\"string\","
+            "\"max_len\":\"5\"}]", "setting a: max_len must be 1 to 600");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"bool\",\"default\":null}]",
             "a setting's default must be a number, true or false, or a text");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"bool\",\"label\":"

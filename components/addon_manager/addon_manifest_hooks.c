@@ -349,6 +349,10 @@ typedef struct
     bool   bad_bound;
     double min;
     double max;
+    bool   has_max_len;
+    bool   bad_max_len;
+    double max_len;
+    char   str[ADDON_SET_STR_MAX + 1];  /* a text default, until judged */
 } setting_scan_t;
 
 static esp_err_t setting_default(addon_js_t *j, setting_scan_t *t)
@@ -360,8 +364,8 @@ static esp_err_t setting_default(addon_js_t *j, setting_scan_t *t)
     if (c == '"')
     {
         t->def_kind = 's';
-        return addon_js_string(j, t->d->def_str, sizeof(t->d->def_str),
-                               &t->def_fit) ? ESP_OK : addon_js_malformed(j);
+        return addon_js_string(j, t->str, sizeof(t->str), &t->def_fit)
+               ? ESP_OK : addon_js_malformed(j);
     }
 
     if (c == 't' || c == 'f')
@@ -442,6 +446,20 @@ static esp_err_t setting_member(addon_js_t *j, const char *key, void *ctx)
         return setting_bound(j, t, key[1] == 'i');
     }
 
+    if (strcmp(key, "max_len") == 0)
+    {
+        t->has_max_len = true;
+
+        if (!addon_js_number(j, &t->max_len))
+        {
+            t->bad_max_len = true;
+            return addon_js_skip(j, ITEM_DEPTH) ? ESP_OK
+                                                : addon_js_malformed(j);
+        }
+
+        return ESP_OK;
+    }
+
     return addon_js_skip(j, ITEM_DEPTH) ? ESP_OK : addon_js_malformed(j);
 }
 
@@ -450,8 +468,63 @@ static bool whole(double v)
     return v == floor(v) && v >= (double)INT32_MIN && v <= (double)INT32_MAX;
 }
 
+/** A string setting: its max_len, and its default into the pool. */
+static esp_err_t setting_judge_string(addon_js_t *j, addon_hooks_t *h,
+                                      setting_scan_t *t)
+{
+    addon_setting_decl_t *d = t->d;
+
+    d->type = ADDON_SET_STRING;
+    d->max_len = ADDON_SET_STR_DEFAULT;
+
+    if (t->has_max_len)
+    {
+        if (t->bad_max_len || t->max_len != floor(t->max_len) ||
+            t->max_len < 1 || t->max_len > ADDON_SET_STR_MAX)
+        {
+            return refusef(j, "setting %s: max_len must be 1 to %d", d->key,
+                           ADDON_SET_STR_MAX);
+        }
+
+        d->max_len = (uint16_t)t->max_len;
+    }
+
+    if (t->def_kind != 0 && t->def_kind != 's')
+    {
+        return refusef(j, "setting %s: its default must be a text", d->key);
+    }
+
+    size_t len = (t->def_kind == 's') ? strlen(t->str) : 0;
+
+    if ((t->def_kind == 's' && !t->def_fit) || len > d->max_len)
+    {
+        return refusef(j, "setting %s: its default is longer than its "
+                       "max_len", d->key);
+    }
+
+    d->def_off = 0;                     /* defs[0] is "" */
+
+    if (len > 0)
+    {
+        size_t at = (h->defs_used == 0) ? 1 : h->defs_used;
+
+        if (at + len + 1 > ADDON_SET_DEFS_LEN)
+        {
+            return refusef(j, "settings: the defaults take more than %d "
+                           "characters", ADDON_SET_DEFS_LEN - 2);
+        }
+
+        memcpy(&h->defs[at], t->str, len + 1);
+        d->def_off = (uint16_t)at;
+        h->defs_used = (uint16_t)(at + len + 1);
+    }
+
+    return ESP_OK;
+}
+
 /** The type and the default, judged once the whole item is read. */
-static esp_err_t setting_judge(addon_js_t *j, setting_scan_t *t)
+static esp_err_t setting_judge(addon_js_t *j, addon_hooks_t *h,
+                               setting_scan_t *t)
 {
     addon_setting_decl_t *d = t->d;
     bool bounds = d->has_min || d->has_max || t->bad_bound;
@@ -482,6 +555,18 @@ static esp_err_t setting_judge(addon_js_t *j, setting_scan_t *t)
             return refusef(j, "setting %s: its min is above its max", d->key);
         }
 
+        /* settings_field_t reads min == max == 0 as "no bounds" */
+        if (d->min == 0 && d->max == 0)
+        {
+            return refusef(j, "setting %s: its min and max are both 0",
+                           d->key);
+        }
+
+        if (t->has_max_len)
+        {
+            return refusef(j, "setting %s: max_len is for strings", d->key);
+        }
+
         if (t->def_kind != 0 && (t->def_kind != 'n' || !whole(t->def_num)))
         {
             return refusef(j, "setting %s: its default must be a whole "
@@ -502,7 +587,6 @@ static esp_err_t setting_judge(addon_js_t *j, setting_scan_t *t)
         }
 
         d->def_int = (int32_t)def;
-        d->def_str[0] = '\0';
         return ESP_OK;
     }
 
@@ -526,6 +610,11 @@ static esp_err_t setting_judge(addon_js_t *j, setting_scan_t *t)
     {
         d->type = ADDON_SET_BOOL;
 
+        if (t->has_max_len)
+        {
+            return refusef(j, "setting %s: max_len is for strings", d->key);
+        }
+
         if (t->def_kind != 0 && t->def_kind != 'b')
         {
             return refusef(j, "setting %s: its default must be true or false",
@@ -533,24 +622,10 @@ static esp_err_t setting_judge(addon_js_t *j, setting_scan_t *t)
         }
 
         d->def_bool = t->def_bool;
-        d->def_str[0] = '\0';
         return ESP_OK;
     }
 
-    d->type = ADDON_SET_STRING;
-
-    if (t->def_kind != 0 && (t->def_kind != 's' || !t->def_fit))
-    {
-        return refusef(j, "setting %s: its default must be a text, 63 "
-                       "chars at most", d->key);
-    }
-
-    if (t->def_kind == 0)
-    {
-        d->def_str[0] = '\0';
-    }
-
-    return ESP_OK;
+    return setting_judge_string(j, h, t);
 }
 
 static esp_err_t setting_item(addon_js_t *j, addon_hooks_t *h, uint8_t i)
@@ -589,7 +664,7 @@ static esp_err_t setting_item(addon_js_t *j, addon_hooks_t *h, uint8_t i)
         t.type[0] = '?'; /* too long to be a type */
     }
 
-    return setting_judge(j, &t);
+    return setting_judge(j, h, &t);
 }
 
 /* ---- the entry points ------------------------------------------------------ */

@@ -52,6 +52,7 @@ void test_hooks_manifest_none_and_empty(void);
 void test_hooks_manifest_limits(void);
 void test_hooks_manifest_refusals(void);
 void test_hooks_manifest_setting_refusals(void);
+void test_hooks_manifest_long_strings(void);
 void test_hooks_fit_as_a_whole(void);
 void test_hooks_names(void);
 void test_hooks_value_cache(void);
@@ -92,6 +93,7 @@ void app_main(void)
     RUN_TEST(test_hooks_manifest_limits);
     RUN_TEST(test_hooks_manifest_refusals);
     RUN_TEST(test_hooks_manifest_setting_refusals);
+    RUN_TEST(test_hooks_manifest_long_strings);
     RUN_TEST(test_hooks_fit_as_a_whole);
     RUN_TEST(test_hooks_names);
     RUN_TEST(test_hooks_value_cache);

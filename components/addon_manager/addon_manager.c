@@ -90,6 +90,7 @@ static SemaphoreHandle_t s_done EXT_RAM_BSS_ATTR;
 static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
 static bool s_inited EXT_RAM_BSS_ATTR;
 static bool s_halted EXT_RAM_BSS_ATTR;              /* stopped for sleep  */
+static volatile bool s_stop_pending EXT_RAM_BSS_ATTR; /* a STOP_ALL waits */
 
 /* ---- shared with the other files --------------------------------------- */
 
@@ -275,6 +276,9 @@ static void start_one(addon_slot_t *s)
     s->started_ms = addon_now_ms();
     s->restart_ms = 0;
     set_state(s, ADDON_STATE_RUNNING, ADDON_REASON_NONE, "");
+    addon_lock();
+    s->live = true;                     /* rules' actions are taken now */
+    addon_unlock();
     ESP_LOGI(TAG, "%s %s running (%u of %u KB of PSRAM, %u bytes compiled "
              "in %u ms)", s->man.id, s->man.version,
              (unsigned)(s->mem.used / 1024), (unsigned)s->man.psram_kb,
@@ -376,17 +380,19 @@ static void stop_all(addon_reason_t why)
     }
 }
 
-/* a message waits: the inbox goes first (sleep is not kept waiting) */
-static bool inbox_waiting(void)
+/* a stop waits: it goes first (sleep is not kept waiting). Not any
+   message: an action's WAKE must not hold back starts, timers or the
+   other actions */
+static bool stop_waiting(void)
 {
-    return uxQueueMessagesWaiting(s_inbox) > 0;
+    return s_stop_pending;
 }
 
 static void run_due(int64_t now)
 {
     addon_timer_t t;
 
-    for (int k = 0; k < ADDON_TIMERS_PER_PASS && !inbox_waiting() &&
+    for (int k = 0; k < ADDON_TIMERS_PER_PASS && !stop_waiting() &&
                     addon_timers_pop_due(&s_timers, now, &t); k++)
     {
         addon_slot_t *s = &s_slots[t.slot];
@@ -405,7 +411,7 @@ static void run_due(int64_t now)
         addon_slot_t *s = &s_slots[i];
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
-            s->restart_ms <= now && !inbox_waiting())
+            s->restart_ms <= now && !stop_waiting())
         {
             start_one(s);
         }
@@ -446,7 +452,7 @@ static void addon_task(void *arg)
 
     for (size_t i = 0; i < s_n_slots; i++)
     {
-        if (s_slots[i].state == ADDON_STATE_LOADED && !inbox_waiting())
+        if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting())
         {
             start_one(&s_slots[i]);
         }
@@ -462,13 +468,14 @@ static void addon_task(void *arg)
         {
             stop_all(ADDON_REASON_SLEEP);
             s_halted = true;
+            s_stop_pending = false;
             (void)xSemaphoreGive(s_done);
         }
 
         if (!s_halted)
         {
             /* the rules' actions first: a rule waits on them */
-            addon_reg_run_actions(inbox_waiting);
+            addon_reg_run_actions(stop_waiting);
             run_due(addon_now_ms());
         }
     }
@@ -559,6 +566,8 @@ esp_err_t addon_manager_stop(void)
     }
 
     addon_msg_t msg = { .kind = ADDON_MSG_STOP_ALL };
+
+    s_stop_pending = true;              /* addon_run yields between calls */
 
     if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE ||
         xSemaphoreTake(s_done, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
