@@ -487,7 +487,13 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   pointer) and a rebuilt table starting from "off" again; a failed publish
   (`em_status_unobserve`) found again at the next pass, once, for a rising and a
   falling edge, an unknown index ignored; the dirty hint (set by any task, taken
-  once, a peek keeps it, a reset clears it): 56 tests.
+  once, a peek keeps it, a reset clears it). Since 2026-12-17 the registries
+  themselves (`test_registry.c`, `event_manager_registry.c` without its ring
+  and JSON builders): `event_manager_room()` counting down as entries are added
+  and reaching 0, and `event_manager_name_used()`: a source and a status by
+  their exact name, an action or value by its name or the space before its
+  first '.' (`time` is taken by `time.iso`, `time_x` and `tim` are not), a
+  value prefix by its id, the empty name: 59 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

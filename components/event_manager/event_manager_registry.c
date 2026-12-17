@@ -54,6 +54,7 @@ static struct
 } s_values[EM_VALUES_MAX] EXT_RAM_BSS_ATTR;
 static int s_n_values;
 
+#ifndef EM_HOST_TEST /* the ring and the JSON builders: the target's */
 typedef struct
 {
     em_event_t ev;
@@ -64,6 +65,7 @@ static em_ring_entry_t s_ring[EM_RING] EXT_RAM_BSS_ATTR;
 static uint32_t s_ring_next;
 static SemaphoreHandle_t s_ring_lock;
 static StaticSemaphore_t s_ring_lock_buf;          /* internal object    */
+#endif
 
 /* ---- registration ------------------------------------------------------------------- */
 
@@ -386,6 +388,8 @@ em_kv_t em_kv_str(const char *key, const char *v)
     return kv;
 }
 
+#ifndef EM_HOST_TEST /* host tests: the registries only */
+
 /* ---- the event log ring --------------------------------------------------------------- */
 
 void em_ring_append(const em_event_t *ev, uint16_t fired)
@@ -620,3 +624,5 @@ cJSON *em_core_log_json(void)
     xSemaphoreGive(s_ring_lock);
     return o;
 }
+
+#endif /* EM_HOST_TEST */
