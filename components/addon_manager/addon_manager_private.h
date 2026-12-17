@@ -23,8 +23,9 @@
 /**
  * @file addon_manager_private.h
  * @brief The engine's internals. The pure parts (addon_json.c,
- *        addon_manifest.c, addon_manifest_hooks.c, addon_core.c,
- *        addon_timer.c, addon_hooks.c) are host-tested; the glue
+ *        addon_manifest.c, addon_manifest_hooks.c,
+ *        addon_manifest_settings.c, addon_core.c, addon_timer.c,
+ *        addon_hooks.c) are host-tested; the glue
  *        (addon_manager.c, addon_vm.c, addon_bind.c, addon_bind_hooks.c,
  *        addon_reg.c, addon_tramp.c, addon_settings.c, addon_http.c) runs
  *        on the device.
@@ -195,7 +196,34 @@ esp_err_t addon_js_malformed(addon_js_t *j);
 esp_err_t addon_js_field_string(addon_js_t *j, char *out, size_t cap,
                                 const char *too_long);
 
-/* ---- the hook keys of the manifest (addon_manifest_hooks.c, pure) ------ */
+/* ---- the hook keys of the manifest (addon_manifest_hooks.c and
+ *      addon_manifest_settings.c, pure) ---------------------------------- */
+
+#define ADDON_JS_ITEM_DEPTH 3   /* the manifest, a list, an item: its values */
+
+/** A sentence made from @p fmt into the caller's err: ESP_ERR_INVALID_ARG. */
+esp_err_t addon_js_refusef(addon_js_t *j, const char *fmt, ...);
+
+typedef esp_err_t (*addon_js_member_fn)(addon_js_t *j, const char *key,
+                                        void *ctx);
+
+/** An object's members, one @p member call each; a key longer than 15
+ *  characters is skipped with its value. Not an object: @p shape. */
+esp_err_t addon_js_object(addon_js_t *j, const char *shape,
+                          addon_js_member_fn member, void *ctx);
+
+/** @p name among the first @p n names, @p stride bytes apart. */
+bool addon_hook_seen(const char *first, size_t stride, uint8_t n,
+                     const char *name);
+
+/** A hook's name field: refused with @p sentence unless it is 1 to 15 of
+ *  a-z, 0-9 and _. */
+esp_err_t addon_hook_name_field(addon_js_t *j, char *out,
+                                const char *sentence);
+
+/** Item @p i of `settings` into h->setting[i] (addon_manifest_settings.c). */
+esp_err_t addon_manifest_setting_item(addon_js_t *j, addon_hooks_t *h,
+                                      uint8_t i);
 
 /** @p key is one of statuses, events, actions, values, settings: its
  *  value is read into m->hooks (*handled true). Otherwise nothing is read

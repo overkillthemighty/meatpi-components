@@ -13,6 +13,7 @@ idf_component_register(
          "addon_json.c"
          "addon_manifest.c"
          "addon_manifest_hooks.c"
+         "addon_manifest_settings.c"
          "addon_core.c"
          "addon_timer.c"
          "addon_hooks.c"
