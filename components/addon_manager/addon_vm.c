@@ -70,6 +70,8 @@ static size_t s_src_len EXT_RAM_BSS_ATTR;
 static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
 static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
+static addon_vm_fn s_fn EXT_RAM_BSS_ATTR;
+static void *s_fn_arg EXT_RAM_BSS_ATTR;
 
 /* ---- the heap hook: charges the add-on whose VM runs ------------------- */
 
@@ -431,6 +433,33 @@ addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m)
                                        true);
 
     s_act = NULL;
+    s_cur = NULL;
+    return why;
+}
+
+/* ---- any other call (the serial port's) --------------------------------- */
+
+static void body_fn(bvm *vm)
+{
+    s_fn(vm, s_fn_arg);
+}
+
+addon_reason_t addon_vm_call(addon_slot_t *s, addon_vm_fn fn, void *arg)
+{
+    if (s->vm == NULL)
+    {
+        return ADDON_REASON_NONE;
+    }
+
+    s_cur = s;
+    s_fn = fn;
+    s_fn_arg = arg;
+
+    addon_reason_t why = protected_run(s, body_fn,
+                                       addon_cpu_limits(s->man.cpu).cb_limit_ms,
+                                       true);
+
+    s_fn = NULL;
     s_cur = NULL;
     return why;
 }

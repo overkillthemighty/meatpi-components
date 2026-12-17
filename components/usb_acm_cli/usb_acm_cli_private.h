@@ -119,3 +119,47 @@ void usb_acm_cli_gps_publish(const usb_acm_gps_t *fix);
 
 /** The order of the GPS sources (the `gps_sources` setting, applied). */
 void usb_acm_cli_gps_set_order(const usb_acm_gps_src_t *order, int n);
+
+/* ---- the serial claim (usb_acm_cli_claim.c, 2026-12-18) ---------------------- */
+
+struct cdc_line_coding;
+
+/** The claim's lock and state. Init-time. */
+void usb_acm_claim_init(void);
+
+/** Whether an owner holds the port (any task, a plain read). */
+bool usb_acm_claimed(void);
+
+/** The RX task's turn while a claim exists: @p r bytes of @p data (r <= 0:
+ *  none arrived) handed to the owner. false: no claim, the caller feeds
+ *  the console, the bridge and NMEA as before. */
+bool usb_acm_claim_rx(const uint8_t *data, int r, int64_t now_ms);
+
+/** How long the RX task waits for bytes (the claim's gap marking). */
+uint32_t usb_acm_claim_poll_ms(void);
+
+/** A device bound (@p vid, @p pid) or gone: the owner hears of it. */
+void usb_acm_claim_attached(uint16_t vid, uint16_t pid);
+void usb_acm_claim_detached(void);
+
+/* usb_acm_cli.c, for the claim */
+
+/** The DMA buffers and the RX task, started when wanted. */
+esp_err_t usb_acm_cli_reader_ensure(void);
+
+/** Write through the DMA buffer, @p timeout_ms in all. */
+esp_err_t usb_acm_cli_write_raw(const uint8_t *data, size_t len,
+                                uint32_t timeout_ms, size_t *sent);
+
+/** The claim's line(): @p lc on the bound chip, then DTR and RTS in one
+ *  request. ESP_ERR_INVALID_STATE: none bound. */
+esp_err_t usb_acm_cli_port_line(struct cdc_line_coding *lc, bool dtr,
+                                bool rts);
+
+/** The CP210x back-end's line setup (usb_acm_cli_cp210x.c; NOT_SUPPORTED
+ *  when built without the driver). */
+esp_err_t usb_acm_cli_cp210x_line(void *dev, struct cdc_line_coding *lc,
+                                  bool dtr, bool rts);
+
+/** Whether start() ran. */
+bool usb_acm_cli_started(void);

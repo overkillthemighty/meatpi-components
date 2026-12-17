@@ -31,6 +31,7 @@
  *                 value_age(name) -> seconds | nil
  *   store         store.get(k) -> value | nil, store.set(k, v) -> bool,
  *                 store.remove(k) -> bool, store.keys() -> list
+ *   serial        the serial module (addon_bind_serial.c)
  *
  * value() reads what a template reads (event_manager_value_read()): a
  * provider's cache, never another VM. Another add-on's values are not
@@ -322,6 +323,11 @@ void addon_bind_perm_register(bvm *vm, const addon_perms_t *p)
         member(vm, "keys", s_keys);
         be_setglobal(vm, "store");
         be_pop(vm, 1);
+    }
+
+    if ((p->bits & ADDON_PERM_SERIAL) != 0)
+    {
+        addon_bind_serial_register(vm);     /* addon_bind_serial.c */
     }
 
     /* events.read and secrets: accepted names, no binding yet */

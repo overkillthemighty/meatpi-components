@@ -65,7 +65,7 @@ esp_err_t usb_acm_cli_untap(void *queue)
     return err;
 }
 
-esp_err_t usb_acm_cli_write(const uint8_t *data, size_t len)
+esp_err_t usb_acm_cli_tap_write(const uint8_t *data, size_t len)
 {
     if (data == NULL && len > 0)
     {

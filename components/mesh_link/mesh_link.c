@@ -128,7 +128,7 @@ EXT_RAM_BSS_ATTR static StackType_t s_stack[ML_STACK];
 
 static esp_err_t write_frame(size_t n)
 {
-    esp_err_t err = (n > 0) ? usb_acm_cli_write(s_tx_frame, n) : ESP_ERR_NO_MEM;
+    esp_err_t err = (n > 0) ? usb_acm_cli_tap_write(s_tx_frame, n) : ESP_ERR_NO_MEM;
 
     if (err == ESP_OK)
     {

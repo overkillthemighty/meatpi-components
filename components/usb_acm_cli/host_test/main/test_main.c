@@ -485,6 +485,10 @@ static void test_gps_sources_walk(void)
                       usb_acm_gps_order_first(o, 2, NULL, &w, &g));
 }
 
+void test_claim_gap_marks(void);
+void test_claim_drops_and_poll(void);
+void test_claim_chunk_fuzz(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -508,6 +512,9 @@ void app_main(void)
     RUN_TEST(test_port_words);
     RUN_TEST(test_port_skips_only_the_esp_jtag_on_acm);
     RUN_TEST(test_port_poll_only_for_espressif_acm);
+    RUN_TEST(test_claim_gap_marks);
+    RUN_TEST(test_claim_drops_and_poll);
+    RUN_TEST(test_claim_chunk_fuzz);
 
     UNITY_END();
 }

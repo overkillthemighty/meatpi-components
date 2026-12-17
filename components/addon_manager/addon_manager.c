@@ -60,6 +60,7 @@ typedef enum
 {
     ADDON_MSG_STOP_ALL = 1,             /* sleep: every add-on stops      */
     ADDON_MSG_WAKE,                     /* an action waits (addon_reg.c)  */
+    ADDON_MSG_SERIAL,                   /* the serial port (addon_serial.c) */
 } addon_msg_kind_t;
 
 typedef struct
@@ -114,6 +115,16 @@ void addon_wake(void)
     addon_msg_t msg = { .kind = ADDON_MSG_WAKE };
 
     /* never waits: a full inbox is looked at anyway */
+    if (s_inbox != NULL)
+    {
+        (void)xQueueSend(s_inbox, &msg, 0);
+    }
+}
+
+void addon_wake_serial(void)
+{
+    addon_msg_t msg = { .kind = ADDON_MSG_SERIAL };
+
     if (s_inbox != NULL)
     {
         (void)xQueueSend(s_inbox, &msg, 0);
@@ -180,6 +191,7 @@ static void publish_stopped(const addon_slot_t *s)
 void addon_crash(addon_slot_t *s, addon_reason_t why)
 {
     addon_reg_stopped(s);
+    addon_serial_stopped(s);            /* before its VM: its buffer */
 
     size_t left = addon_vm_stop(s);
     int64_t now = addon_now_ms();
@@ -263,6 +275,7 @@ static void start_one(addon_slot_t *s)
 
     s->detail[0] = '\0';
     s->warnings = 0;
+    s->serial_why[0] = '\0';
     s->undeclared_warned = false;
     s->src_total = (uint32_t)len;       /* load() adds to it, 96 KB in all */
     addon_kv_open(s);
@@ -377,6 +390,7 @@ static void stop_all(addon_reason_t why)
         if (s->vm != NULL || s->state == ADDON_STATE_CRASHED)
         {
             addon_reg_stopped(s);
+            addon_serial_stopped(s);
             (void)addon_vm_stop(s);
             addon_kv_close(s);
             s->restart_ms = 0;
@@ -439,7 +453,7 @@ static TickType_t next_wait(void)
         return pdMS_TO_TICKS(10) + 1;
     }
 
-    if (addon_reg_actions_waiting())
+    if (addon_reg_actions_waiting() || addon_serial_waiting())
     {
         return 0;
     }
@@ -491,6 +505,7 @@ static void addon_task(void *arg)
         {
             /* the rules' actions first: a rule waits on them */
             addon_reg_run_actions(stop_waiting);
+            addon_serial_run(stop_waiting);
             run_due(addon_now_ms());
         }
     }
@@ -632,6 +647,7 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->actions_dropped = s->hs.actions_dropped;
         a->perms = s->man.perms;
         a->audits_dropped = s->audits_dropped;
+        a->serial_errors = s->serial_errors;
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

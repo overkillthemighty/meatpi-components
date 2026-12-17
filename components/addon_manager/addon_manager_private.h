@@ -27,8 +27,8 @@
  *        addon_manifest_settings.c, addon_core.c, addon_timer.c,
  *        addon_hooks.c) are host-tested; the glue
  *        (addon_manager.c, addon_vm.c, addon_bind.c, addon_bind_hooks.c,
- *        addon_reg.c, addon_tramp.c, addon_settings.c, addon_http.c) runs
- *        on the device.
+ *        addon_reg.c, addon_tramp.c, addon_settings.c, addon_http.c,
+ *        addon_serial.c) runs on the device.
  */
 #pragma once
 
@@ -377,6 +377,10 @@ typedef struct
     uint32_t          src_total;           /* source bytes this run: the
                                               main file and load()s       */
 
+    uint32_t          serial_errors;       /* exceptions in its serial
+                                              callbacks, since boot       */
+    char              serial_why[32];      /* serial.error(): "" none     */
+
     /* its store (`store`), PSRAM while it runs: kv.json's text */
     char             *kv;
     size_t            kv_len;
@@ -395,6 +399,10 @@ void addon_crash(addon_slot_t *s, addon_reason_t why);
 /** addon_run looks at its work now (an action waits). Any task, never
  *  blocks. */
 void addon_wake(void);
+
+/** addon_run looks at the serial port now (bytes, a device gone). Any
+ *  task, never blocks. */
+void addon_wake_serial(void);
 int64_t addon_now_ms(void);
 void addon_lock(void);
 void addon_unlock(void);
@@ -421,6 +429,11 @@ void addon_vm_io(int64_t us);
 
 /** Run action @p m's handler in @p s's VM (addon_run). */
 addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m);
+
+/** Run @p fn(vm, @p arg) in @p s's VM, under its callback limit and
+ *  charged to its CPU share (addon_run). */
+typedef void (*addon_vm_fn)(struct bvm *vm, void *arg);
+addon_reason_t addon_vm_call(addon_slot_t *s, addon_vm_fn fn, void *arg);
 
 /* addon_bind.c: the add-on's bindings, inside a protected call */
 void addon_bind_register(struct bvm *vm);
@@ -452,6 +465,58 @@ void addon_kv_flush(addon_slot_t *s, bool force);
 
 /** Written if it changed, then its memory freed (a stop). */
 void addon_kv_close(addon_slot_t *s);
+
+/* addon_serial.c: the serial port of an add-on (one at a time), through
+   usb_acm_cli's claim; addon_bind_serial.c: the `serial` binding */
+typedef struct
+{
+    uint32_t baud;
+    uint8_t  bits;                  /* 5 to 8                              */
+    char     parity;                /* n o e m s                           */
+    uint8_t  stop;                  /* 1, 2, 15 (1.5)                      */
+    bool     dtr;
+    bool     rts;
+    uint32_t idle_ms;               /* 0: no gap marking                   */
+} addon_line_t;
+
+extern const char ADDON_SERIAL_MAP[];
+
+/** Open the port for @p s (@p vid / @p pid -1: any its permission
+ *  allows). NULL and its number in @p gen, or why not (serial.error()). */
+const char *addon_serial_open(addon_slot_t *s, int32_t vid, int32_t pid,
+                              const addon_line_t *ln, uint32_t *gen);
+
+/** Port @p gen is @p s's and open. */
+bool addon_serial_ok(const addon_slot_t *s, uint32_t gen);
+
+/** NULL, or why nothing was written (timeout, rate, closed). */
+const char *addon_serial_write(addon_slot_t *s, uint32_t gen,
+                               const uint8_t *data, size_t len,
+                               size_t *written);
+bool addon_serial_line(addon_slot_t *s, uint32_t gen, uint32_t baud,
+                       bool dtr, bool rts);
+
+/** Give port @p gen back. false: it was not open. */
+bool addon_serial_close(addon_slot_t *s, uint32_t gen);
+
+/** @p s stops: its port is given back, nothing called (before its VM
+ *  is deleted). */
+void addon_serial_stopped(addon_slot_t *s);
+
+/** Handler @p key (data, close, attach) set to the value at @p arg (0:
+ *  none). */
+void addon_serial_handler(struct bvm *vm, const char *key, int arg);
+
+/** Push serial.info()'s map. */
+void addon_serial_push_info(struct bvm *vm);
+
+/** Whether addon_serial_run() has work (addon_run's wait). */
+bool addon_serial_waiting(void);
+
+/** Deliver what came, a device gone, a device come (addon_run). */
+void addon_serial_run(bool (*stop_waits)(void));
+
+void addon_bind_serial_register(struct bvm *vm);
 
 /* addon_bind_hooks.c: set_status, on_action, set_value, clear_value,
    settings */

@@ -28,8 +28,10 @@ Phase 2 of the design (Discussion #1135) is the engine core and the
 bindings an add-on needs to run on its own. Phase 3 (2026-12-17) lets an
 add-on take part the way a component does: it offers **statuses, events,
 rule actions, values and settings**, declared in its manifest and
-registered at init (below, "What an add-on offers the firmware"). The
-serial port and installing a `.wca` package come in later phases.
+registered at init (below, "What an add-on offers the firmware"). Phase
+4 (2026-12-18) enforces the permissions, adds the helpers and the
+permissioned bindings, and gives an add-on the USB serial port.
+Installing a `.wca` package comes in a later phase.
 
 ### The manifest
 
@@ -230,6 +232,43 @@ callbacks, at most once per 10 s with the changes in between coalesced,
 and at once when the add-on stops (a crash, sleep). A write that fails
 is tried again 10 s later; one that fails at the stop loses that change.
 
+**The serial port** (`serial` or `serial:VID:PID`; `addon_serial.c`,
+`addon_bind_serial.c`), taken through usb_acm_cli's claim (its README),
+one add-on at a time:
+
+| Binding | What |
+|---|---|
+| `serial.open([opts])` → port or nil | `opts`: `vid` and `pid` (a filter, both or neither, within the permission), `baud` 115200 (300 to 4,000,000), `bits` 8, `parity` `"n"` (`n o e m s`), `stop` 1 (1, 2, 15 for 1.5), `dtr` true, `rts` true (set in one request), `idle_ms` 0 (the quiet that marks a gap; 0: none, 60000 at most). nil and `serial.error()` says why: `no_device`, `owned:<owner>` (`owned:addon:<id>` for an add-on), `console_on` (the ESPNetLink console switch is on), `not_permitted` (the device or the filter is outside the permission), `filter`, `no_memory`, `line` |
+| `serial.error()` → text or nil | why this add-on's last `open()` or `write()` failed |
+| `serial.info()` → map | `present`, `vid`, `pid`, `kind` (`"cdc"`), `owner` (nil when free), `attaches` |
+| `serial.on_attach(fn)` | `fn(info)` when a device it may open is bound (reopen here). Told to the add-ons running then; one that starts later looks at `serial.info()` |
+| `port.on_data(fn)` → bool | `fn(data, info)`: `data` bytes, 1 KB at most a call; empty with `gap` true for a quiet line (once per quiet period). `info`: `gap` (idle_ms of quiet before these bytes, measured as they arrived in the USB RX task), `dropped` (bytes lost since the last call), `t_ms` (the first byte's arrival, ms since boot) |
+| `port.on_close(fn)` → bool | `fn(reason)`: `detached` (the device went: the port is closed, reopen from `on_attach`) or `released` (`close()`) |
+| `port.write(b)` → bytes written or nil | 512 bytes at most a call, 100 ms at most, 4 KB a second (bursts of 4 KB); nil and `serial.error()` `timeout`, `rate` or `closed` |
+| `port.line(baud [, dtr, rts])` → bool | a new speed (bits, parity and stop kept), DTR and RTS in the same request |
+| `port.close()` | gives the port back; its `on_close("released")` runs at once |
+
+A port is an instance of a class no global names; its number is checked
+on every call, so an old port does nothing (false, nil, `closed`). The
+USB RX task writes what it reads into the holder's stream buffer
+(`addon_sbuf.c`, pure: 2 KB and 32 segments, one writer and one reader,
+no lock), kept in PSRAM and charged to the add-on (about 3.9 KB with the
+delivery copy) while the port is open, and posts one coalesced `SERIAL`
+message to the inbox. A segment starts at a gap, after a loss or when the
+reader had taken everything, so each delivery's `gap`, `dropped` and
+`t_ms` belong to its first byte; bytes the buffer cannot hold are
+`dropped` in the next delivery. `addon_run` delivers 8 calls a pass at
+most, between the rules' actions and the timers. The port is given back
+when the add-on stops (sleep, a crash: nothing called, its VM goes).
+
+**An exception in a serial callback** (`on_data`, `on_close`,
+`on_attach`) does not stop the add-on: it is counted (`serial_errors`
+in `GET /api/addons`), logged as a W line (10 a run), and the add-on
+goes on. A device's frames are input the add-on does not choose: with
+the usual rule, three bad frames in 10 minutes would turn it off until
+the next boot. Running past its time limit or its PSRAM stops it as
+anywhere.
+
 **Waits on I/O.** A binding that waits on the filesystem (`load()`) or
 the serial port moves the callback's deadline on by its wait and is not
 charged to the CPU share for it, 500 ms a call at most: past that the
@@ -320,8 +359,9 @@ to PSRAM).
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
 filesystem http_server_manager log_manager esp_timer esp_http_server
-rtc_manager security_log mbedtls` (the last three for the helpers:
-`clock()`, `audit()`, `sha256()`).
+rtc_manager security_log mbedtls usb_acm_cli` (rtc_manager,
+security_log and mbedtls for the helpers: `clock()`, `audit()`,
+`sha256()`; usb_acm_cli for the serial port's claim).
 Its phases come from ext_manager, so it needs every component's init
 before it (event_manager's registries hold the firmware's entries, the
 HTTP server, the filesystem mounted) and the settings apply pass after
@@ -369,7 +409,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (43 tests, under AddressSanitizer and
+`host_test/` (47 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -387,7 +427,15 @@ texts that stay texts) and an add-on's own value space, the store (each
 kind of value read back, a whole real kept a real, escapes, one of each
 key, keys in order, removal, every refusal leaving the store whole, the
 4 KB and 64-key limits, a kv.json made canonical with the last of a
-repeated key, malformed files refused), the names (ids, file names,
+repeated key, malformed files refused), the serial stream buffer (one delivery a
+segment with its flags on the first byte, the loss told with the next
+segment, a quiet line's marker once, the arrival time of a burst after
+the reader took everything, a delivery split at its size, a full buffer
+and a full segment ring with the losses held back and told later, and a
+fuzz: 30,000 random puts and reads over 6 seeds, random chunk sizes,
+gaps, markers and read sizes, in which every byte kept comes out once and
+in order, every gap lands on its byte and nowhere else, and every loss is
+told once), the write rate, the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the

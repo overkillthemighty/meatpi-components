@@ -148,7 +148,90 @@ esp_err_t usb_acm_cli_untap(void *queue);
 
 /** Raw write to the bound device through the shared TX lock (no CR added,
  *  works with the console switch off). ESP_ERR_INVALID_STATE: none bound. */
-esp_err_t usb_acm_cli_write(const uint8_t *data, size_t len);
+esp_err_t usb_acm_cli_tap_write(const uint8_t *data, size_t len);
+
+/* ---- the serial claim (2026-12-18) ------------------------------------------
+ *
+ * One owner at a time takes the port for a protocol of its own (a radio, a
+ * GPS puck's binary protocol, a modem, a Modbus adapter), whatever the chip
+ * behind it (CDC-ACM or the CP210x bridge). While a claim
+ * exists: every byte read goes to the owner only (NMEA is paused, the
+ * request/response console and the `acm` bridge get nothing, and the
+ * bridge refuses subscribers), and the RX task runs whatever the two
+ * switches say. A claim is refused while the console switch is on: the
+ * port is the ESPNetLink's console then.
+ */
+
+#define USB_ACM_OWNER_LEN 24            /* 23 characters + NUL               */
+
+typedef struct
+{
+    /**
+     * Bytes from the device, on the RX task: MUST NOT block, take a lock
+     * held for long, or touch storage. @p gap: idle_ms or more of quiet
+     * came before them, measured as they arrived; a quiet line with no
+     * bytes at all is one call with @p len 0 and @p gap true, once per
+     * quiet period. @p dropped: bytes lost since the last call (the owner
+     * took fewer than it was given). @p t_ms: their arrival (ms since
+     * boot). @return the bytes taken; the rest are dropped.
+     */
+    size_t (*rx)(const uint8_t *data, size_t len, bool gap, uint32_t dropped,
+                 int64_t t_ms, void *ctx);
+    /** The device went away (the USB host's task; never blocks). The claim
+     *  stays until released; a device that comes back is the owner's again
+     *  (@p attached). Either may be NULL. No callback may call the claim
+     *  functions below: they are called with the claim's lock held. */
+    void (*detached)(void *ctx);
+    void (*attached)(void *ctx);
+} usb_acm_owner_t;
+
+/**
+ * Take the port for @p owner (1 to 23 characters), with gap marking after
+ * @p idle_ms of quiet (0: none; 60 s at most). Exclusive.
+ * @return ESP_OK; ESP_ERR_INVALID_STATE when another owner holds it
+ *         (usb_acm_cli_claimed_by() names it) or the component has not
+ *         started; ESP_ERR_NOT_SUPPORTED while the console switch is on;
+ *         ESP_ERR_INVALID_ARG; ESP_ERR_NO_MEM (the reader's DMA buffers).
+ */
+esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
+                            void *ctx, uint32_t idle_ms);
+
+/** Give the port back. Once it returns, @p ops is never called again.
+ *  ESP_ERR_INVALID_STATE when @p owner does not hold it. */
+esp_err_t usb_acm_cli_release(const char *owner);
+
+/**
+ * The line of the device (CDC SET_LINE_CODING, then DTR and RTS together
+ * in one SET_CONTROL_LINE_STATE; on a CP210x SET_LINE_CTL and one SET_MHS:
+ * an ESP32's auto-reset circuit sees no half state). @p parity 'n', 'o',
+ * 'e', 'm' or 's'; @p stop 1 or 2 (15: 1.5). The owner only; blocks for
+ * the chip's control transfers (two on CDC-ACM, three on a CP210x).
+ */
+esp_err_t usb_acm_cli_line(const char *owner, uint32_t baud, uint8_t bits,
+                           char parity, uint8_t stop, bool dtr, bool rts);
+
+/**
+ * Write @p len bytes for the owner, waiting @p timeout_ms in all at most.
+ * @p written (may be NULL): what went out. ESP_ERR_TIMEOUT when not all of
+ * it did; ESP_ERR_INVALID_STATE without a device or for another owner.
+ */
+esp_err_t usb_acm_cli_write(const char *owner, const uint8_t *data,
+                            size_t len, uint32_t timeout_ms, size_t *written);
+
+/** The owner's name into @p out; false (and "") when the port is free. */
+bool usb_acm_cli_claimed_by(char *out, size_t len);
+
+/** The bound device, as an owner sees it. */
+typedef struct
+{
+    bool        present;
+    uint16_t    vid;
+    uint16_t    pid;
+    uint32_t    attaches;               /* devices bound since boot          */
+    const char *kind;                   /* "cdc" or "cp210x"                 */
+} usb_acm_device_t;
+
+void usb_acm_cli_device(usb_acm_device_t *out);
 
 #ifdef __cplusplus
 }

@@ -87,6 +87,21 @@ void usbh_cp210x_stop(struct usbh_cp210x *cls)
     usb_acm_cli_port_detach(cls);
 }
 
+/* a claim's line(): the CDC line coding maps onto SET_LINE_CTL as it is
+   (stop bits 0/1/2, parity 0..4), then DTR and RTS in one SET_MHS */
+esp_err_t usb_acm_cli_cp210x_line(void *dev, struct cdc_line_coding *lc,
+                                  bool dtr, bool rts)
+{
+    struct usbh_cp210x *cls = (struct usbh_cp210x *)dev;
+
+    if (usbh_cp210x_set_line_coding(cls, lc) < 0)
+    {
+        return ESP_FAIL;
+    }
+
+    return (usbh_cp210x_set_line_state(cls, dtr, rts) < 0) ? ESP_FAIL : ESP_OK;
+}
+
 int usb_acm_cli_cp210x_in(void *dev, uint8_t *buf, uint32_t len,
                           uint32_t timeout_ms)
 {
@@ -102,6 +117,16 @@ int usb_acm_cli_cp210x_out(void *dev, uint8_t *buf, uint32_t len,
 }
 
 #else /* built without the driver: nothing ever attaches as CP210x */
+
+esp_err_t usb_acm_cli_cp210x_line(void *dev, struct cdc_line_coding *lc,
+                                  bool dtr, bool rts)
+{
+    (void)dev;
+    (void)lc;
+    (void)dtr;
+    (void)rts;
+    return ESP_ERR_NOT_SUPPORTED;
+}
 
 int usb_acm_cli_cp210x_in(void *dev, uint8_t *buf, uint32_t len,
                           uint32_t timeout_ms)

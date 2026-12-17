@@ -19,7 +19,8 @@ default: the version stays):
 | `cli` | `true` | Register the `acm` console command (standard section 6b). |
 | `gps_sources` | `"usb,link,car"` | **Which GPS, in order** (2026-12-02). `GET /api/gps` and the `gps_*` values take the first source of this list that has a live fix: `usb` (this component's cache: a receiver, or the dongle's console poll), `link` (the ESPNetLink over the network, `espnetlink_link`), `car` (the car's own, `car_gps`: a vehicle profile's `GPS_LAT` / `GPS_LON`). A source left out is never served. `"car,usb,link"` prefers the car; `"usb,link"` never uses it; `""` = no GPS at all. A list with another word, a word twice or an empty item is refused when saved (400 `gps_sources: unknown source "gnss" (usb, link, car)`). The web UI: the GPS card of the USB settings, a row a source with a checkbox and up / down. |
 
-The reader runs while either switch is on. Why two keys and not one named
+The reader runs while either switch is on, or while a claim (below)
+exists. Why two keys and not one named
 `enabled`: the web UI's generic settings form shows only a component's
 `enabled` switch while that key is false, which would hide the GPS switch
 exactly where a user looks (the All Settings page, the USB page's console
@@ -129,11 +130,52 @@ be one more back-end file in the same shape, not enabled.
 A raw TCP route to the device is configuration only: a socket_manager
 server bridged `<-raw->` to the `acm` endpoint (needs `console` on).
 
+## The serial claim (2026-12-18)
+
+One owner at a time can take the port for a protocol of its own (a
+radio, a GPS puck's binary protocol, a modem, a Modbus adapter): the
+add-on engine's `serial` binding is the first. `usb_acm_cli.h`:
+
+| Function | What |
+|---|---|
+| `usb_acm_cli_claim(owner, ops, ctx, idle_ms)` | take the port: `owner` 1 to 23 characters, `ops` its callbacks, `idle_ms` the quiet that marks a gap (0: none; 60000 at most). `ESP_ERR_INVALID_STATE` when another owner holds it (or before start), `ESP_ERR_NOT_SUPPORTED` while the `console` switch is on (the port is the ESPNetLink's console then) |
+| `usb_acm_cli_release(owner)` | give it back. A barrier: once it returns, the owner's callbacks are never called again |
+| `usb_acm_cli_line(owner, baud, bits, parity, stop, dtr, rts)` | CDC SET_LINE_CODING (on a CP210x: SET_LINE_CTL and the baud request), then DTR and RTS **in one request** (no half state for an ESP32's auto-reset circuit); `parity` `n o e m s`, `stop` 1, 2 or 15 (1.5) |
+| `usb_acm_cli_write(owner, data, len, timeout_ms, &written)` | the owner's bytes, `timeout_ms` in all; `written` says how far it got |
+| `usb_acm_cli_claimed_by(out, len)` | the owner's name, false when free |
+| `usb_acm_cli_device(&dev)` | `present`, `vid`, `pid`, `attaches` (since boot), `kind` (`"cdc"` or `"cp210x"`) |
+
+While a claim exists every chunk read goes to the owner alone: the NMEA
+reader is paused, the request/response console gets nothing, and the
+`acm` bridge endpoint refuses subscribers and sends. The RX task runs
+whatever the two switches say. The owner's `rx(data, len, gap, dropped,
+t_ms, ctx)` is called **on the RX task** and must not block; it returns
+the bytes it took. `gap` (idle_ms or more of quiet before these bytes)
+and `dropped` (bytes it did not take since the last call) are measured
+there, as the bytes arrive (`usb_acm_claim_core.c`, pure): bytes that
+waited in a queue never look like a quiet line. A quiet line with no
+bytes at all is one call with `len` 0 and `gap` true, once per quiet
+period, so the owner hears of it without a timer; the RX task polls a
+quarter of `idle_ms` (10 to 200 ms) for it. `detached` and `attached`
+tell the owner of its device going and coming (the claim stays until it
+is released). No callback may call the claim functions: they run with
+the claim's lock held.
+
+Either chip (this fork, 2026-12-17): the claim is on the port, so a
+CP210x bridge is claimed exactly like a CDC-ACM device. Its IDs are set
+under the claim's lock before the device is published, `line()` goes to
+the bound chip (`usb_acm_cli_port_line()`: CDC-ACM's two class requests,
+or the CP210x back-end's `usb_acm_cli_cp210x_line()`), and the reads and
+writes are the port's. CH34x, FTDI and PL2303 would each be one more
+back-end in the same shape, not enabled.
+
 ## Files
 
 `usb_acm_cli.c` (the host glue, the port, the RX task),
 `usb_acm_cli_console.c` (the console's request/response and the `acm` bridge
 endpoint, moved out of `usb_acm_cli.c` 2026-12-17),
+`usb_acm_cli_claim.c` (the serial claim), `usb_acm_claim_core.c` (its
+pure gap and drop measures),
 `usb_acm_cli_cdc.c` (the CDC-ACM class callbacks, moved out of `usb_acm_cli.c` 2026-12-15), `usb_acm_cli_events.c` (the `usb_gps` and `gps_fix` status providers), `usb_acm_cli_cp210x.c` (the CP210x back-end), `usb_acm_port.c` (the pure
 per-chip rules), `usb_acm_cli_poll.c`
 (the fix cache and the dongle poll task), `usb_acm_cli_settings.c` (the field
@@ -144,7 +186,8 @@ pure `gps_sources` parse).
 
 ## Memory footprint (estimated)
 
-Internal: the two 64 B DMA buffers (heap, while either switch is on), the
+Internal: the two 64 B DMA buffers (heap, while either switch is on or
+once a claim was made), the claim's mutex (80 B .bss), the
 StreamBuffer control block, the task TCBs and mutexes. PSRAM: the 2 KB
 StreamBuffer store, the 4 KB RX task stack, the 4 KB poll task stack, and
 (2026-12-09) the two 12 B port slots. The CP210x back-end adds no buffer of
@@ -159,7 +202,7 @@ heap.
 
 ## Testing
 
-Host suite (`host_test/`, 19 tests; unchanged 2026-12-15, the usb events are glue over `event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 22 tests; unchanged 2026-12-15, the usb events are glue over `event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -179,7 +222,13 @@ first, a source left out never asked, a source without a live fix or with
 nothing to say passed over, an empty list asking nobody; and the port rules (2026-12-09): the chip words, only the
 ESP32 serial-JTAG on CDC-ACM is skipped, and the dongle's poll goes only to
 an Espressif CDC-ACM device (never a CP210x, another vendor's radio, a GNSS
-receiver or a device without ids). The suite needs cJSON (`main/idf_component.yml`;
+receiver or a device without ids); and the serial claim's measures
+(2026-12-18): a gap at exactly idle_ms and not before, the quiet
+marker once per quiet period, no marking at idle_ms 0, the clamp, drops
+summed and saturating, the poll interval; and a fuzz of 20,000 chunks a
+seed over 8 seeds, cut at random sizes with random spacing and random
+takes, in which every byte is taken or told dropped once and a chunk is
+marked a gap exactly when idle_ms of quiet came before it. The suite needs cJSON (`main/idf_component.yml`;
 the bench Pi is offline from the registry: copy another suite's
 `managed_components` + `dependencies.lock` next to `host_test/`).
 

@@ -14,6 +14,8 @@ idf_component_register(
          "usb_acm_cli_migrate.c"
          "usb_acm_cli_http.c"
          "usb_acm_cli_cli.c"
+         "usb_acm_cli_claim.c"
+         "usb_acm_claim_core.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Feature: USB serial devices on the host port: a plain USB GPS receiver
@@ -25,5 +27,5 @@ idf_component_register(
     # CONFIG_CHERRYUSB_HOST_CP210X), feeding the same port.
     PRIV_REQUIRES cherryusb bridge_manager settings_manager log_manager
                   esp_mm http_server_manager esp_http_server espressif__cjson
-                  cmdline_manager console event_manager
+                  cmdline_manager console event_manager esp_timer
 )

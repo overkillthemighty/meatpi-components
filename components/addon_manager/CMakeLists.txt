@@ -9,6 +9,9 @@ idf_component_register(
          "addon_bind_lib.c"
          "addon_bind_wire.c"
          "addon_bind_perm.c"
+         "addon_bind_serial.c"
+         "addon_serial.c"
+         "addon_sbuf.c"
          "addon_http.c"
          "addon_http_json.c"
          "addon_reg.c"
@@ -33,9 +36,9 @@ idf_component_register(
     # filesystem: /data/addons (manifests, main files, load(), kv.json);
     # ext_manager: the boot hooks; http_server_manager: GET /api/addons;
     # the helpers: rtc_manager (clock), security_log (audit), mbedtls
-    # (PSA: sha256, hmac_sha256)
+    # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   http_server_manager log_manager esp_timer esp_http_server
-                  rtc_manager security_log mbedtls
+                  rtc_manager security_log mbedtls usb_acm_cli
 )
 ext_manager_register_extension(addon_manager)

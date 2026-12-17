@@ -47,6 +47,11 @@
  * USB-UART bridge (CP210x, usb_acm_cli_cp210x.c) serves everything above
  * exactly like a CDC-ACM device. Only attach and the two bulk transfers
  * know the chip; the per-chip rules are pure (usb_acm_port.c).
+ *
+ * A claim (usb_acm_cli_claim.c, 2026-12-18) takes the port for one owner,
+ * whatever the chip: while it exists every chunk goes to the owner alone
+ * (no stream buffer, no bridge subscribers, no NMEA), and the RX task runs
+ * whatever the switches say.
  */
 #include "usb_acm_cli.h"
 
@@ -63,6 +68,8 @@
 #include "usbh_cdc_acm.h"
 
 #include "log_manager.h"
+
+#include "esp_timer.h"
 
 #include "usb_acm_cli_private.h"
 #include "usb_acm_nmea.h"
@@ -117,6 +124,7 @@ static TaskHandle_t s_rx_task;
 static StaticTask_t s_rx_tcb;
 EXT_RAM_BSS_ATTR static StackType_t s_rx_stack[ACM_RX_STACK];
 static volatile bool s_rx_run;
+static portMUX_TYPE s_reader_mux = portMUX_INITIALIZER_UNLOCKED; /* internal */
 
 /* a plain GNSS receiver on the console (2026-10-07): it streams NMEA by
  * itself, so the RX task parses the sentences and nothing is ever sent to
@@ -158,44 +166,62 @@ static int port_out(const acm_port_t *p, uint8_t *buf, uint32_t len,
 
 /* ---- write ---------------------------------------------------------------- */
 
-static esp_err_t acm_write(const uint8_t *data, size_t len)
+esp_err_t usb_acm_cli_write_raw(const uint8_t *data, size_t len,
+                                uint32_t timeout_ms, size_t *sent)
 {
     const acm_port_t *port = port_load();
+    int64_t until = esp_timer_get_time() / 1000 + (int64_t)timeout_ms;
+    esp_err_t err = ESP_OK;
+
+    *sent = 0;
 
     if (port == NULL || s_tx_dma == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
 
-    xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-
-    size_t sent = 0;
-    esp_err_t err = ESP_OK;
-
-    while (sent < len)
+    if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(timeout_ms)) != pdTRUE)
     {
-        size_t chunk = len - sent;
+        return ESP_ERR_TIMEOUT;
+    }
 
-        if (chunk > ACM_DMA_CHUNK)
+    while (*sent < len)
+    {
+        int64_t left = until - esp_timer_get_time() / 1000;
+        size_t chunk = len - *sent;
+
+        if (left <= 0)
         {
-            chunk = ACM_DMA_CHUNK;
-        }
-
-        memcpy(s_tx_dma, data + sent, chunk); /* PSRAM → internal DMA */
-
-        int r = port_out(port, s_tx_dma, (uint32_t)chunk, 3000);
-
-        if (r <= 0)
-        {
-            err = ESP_FAIL;
+            err = ESP_ERR_TIMEOUT;
             break;
         }
 
-        sent += (size_t)r;
+        chunk = (chunk > ACM_DMA_CHUNK) ? ACM_DMA_CHUNK : chunk;
+        memcpy(s_tx_dma, data + *sent, chunk); /* PSRAM -> internal DMA */
+
+        int r = port_out(port, s_tx_dma, (uint32_t)chunk, (uint32_t)left);
+
+        if (r <= 0)
+        {
+            err = (r == -USB_ERR_TIMEOUT) ? ESP_ERR_TIMEOUT : ESP_FAIL;
+            break;
+        }
+
+        *sent += (size_t)r;
     }
 
     xSemaphoreGive(s_tx_lock);
     return err;
+}
+
+/* the console's and the bridge's writes: 3 s a 64-byte chunk, as before */
+static esp_err_t acm_write(const uint8_t *data, size_t len)
+{
+    size_t sent;
+
+    return usb_acm_cli_write_raw(data, len,
+                                 3000u * (uint32_t)(len / ACM_DMA_CHUNK + 1),
+                                 &sent);
 }
 
 /* ---- RX task -------------------------------------------------------------- */
@@ -241,7 +267,19 @@ static void rx_task(void *arg)
             continue;
         }
 
-        int r = port_in(port, s_rx_dma, ACM_DMA_CHUNK, 200);
+        int r = port_in(port, s_rx_dma, ACM_DMA_CHUNK,
+                        usb_acm_claim_poll_ms());
+
+        /* a claim: the owner alone, its gap measured at arrival */
+        if (usb_acm_claim_rx(s_rx_dma, r, esp_timer_get_time() / 1000))
+        {
+            if (r < 0 && r != -USB_ERR_TIMEOUT)
+            {
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+
+            continue;
+        }
 
         if (r > 0)
         {
@@ -287,20 +325,20 @@ void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
     s_nmea_mode = false;
     port_publish(slot);
     usb_acm_cli_events_changed();
+    usb_acm_claim_attached(vid, pid);
 
-    /* the reader starts with the device while either switch is on (the
-     * DMA buffers may come a moment later at start(): the task waits) */
-    if (s_rx_task == NULL && reader_wanted())
+    /* the reader starts with the device while either switch is on or a
+     * claim exists */
+    bool read = reader_wanted() || usb_acm_claimed();
+
+    if (read)
     {
-        s_rx_run = true;
-        s_rx_task = xTaskCreateStatic(rx_task, "usb_acm_rx", ACM_RX_STACK,
-                                      NULL, ACM_RX_PRIO, s_rx_stack,
-                                      &s_rx_tcb);
+        (void)usb_acm_cli_reader_ensure();
     }
 
     ESP_LOGI(TAG, "%s device %04X:%04X attached (intf %u)%s",
              usb_acm_port_word(kind), vid, pid, intf,
-             reader_wanted() ? "" : ": not read, both switches are off");
+             read ? "" : ": not read, both switches are off");
 }
 
 void usb_acm_cli_port_detach(void *dev)
@@ -312,6 +350,7 @@ void usb_acm_cli_port_detach(void *dev)
         port_publish(NULL);
         usb_acm_cli_events_changed();
         s_nmea_mode = false;
+        usb_acm_claim_detached();
         ESP_LOGI(TAG, "%s device detached", usb_acm_port_word(port->kind));
     }
 }
@@ -368,6 +407,100 @@ esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len)
     return (s_tx_lock != NULL) ? acm_write(data, len) : ESP_ERR_INVALID_STATE;
 }
 
+/* ---- the reader, for the switches and for a claim ---------------------------- */
+
+/* DMA-capable internal buffers for the bulk transfers (64 B each): made
+   once, by start() when a switch wants the reader, or by the first claim */
+static esp_err_t dma_ensure(void)
+{
+    uint8_t *rx = s_rx_dma ? NULL : heap_caps_malloc(ACM_DMA_CHUNK,
+                                                     MALLOC_CAP_INTERNAL |
+                                                     MALLOC_CAP_DMA);
+    uint8_t *tx = s_tx_dma ? NULL : heap_caps_malloc(ACM_DMA_CHUNK,
+                                                     MALLOC_CAP_INTERNAL |
+                                                     MALLOC_CAP_DMA);
+
+    portENTER_CRITICAL(&s_reader_mux);
+
+    if (s_rx_dma == NULL)
+    {
+        s_rx_dma = rx;
+        rx = NULL;
+    }
+
+    if (s_tx_dma == NULL)
+    {
+        s_tx_dma = tx;
+        tx = NULL;
+    }
+
+    portEXIT_CRITICAL(&s_reader_mux);
+    heap_caps_free(rx);                 /* another caller was first */
+    heap_caps_free(tx);
+    return (s_rx_dma != NULL && s_tx_dma != NULL) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+esp_err_t usb_acm_cli_reader_ensure(void)
+{
+    bool create = false;
+
+    if (dma_ensure() != ESP_OK)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* one task: the USB host's task (attach) and a claimer may both ask */
+    portENTER_CRITICAL(&s_reader_mux);
+
+    if (s_rx_task == NULL && !s_rx_run)
+    {
+        s_rx_run = true;
+        create = true;
+    }
+
+    portEXIT_CRITICAL(&s_reader_mux);
+
+    if (create)
+    {
+        s_rx_task = xTaskCreateStatic(rx_task, "usb_acm_rx", ACM_RX_STACK,
+                                      NULL, ACM_RX_PRIO, s_rx_stack,
+                                      &s_rx_tcb);
+    }
+
+    return ESP_OK;
+}
+
+/* the claim's line(): the bound chip's line coding, then DTR and RTS in one
+   request (no half state for an auto-reset circuit) */
+esp_err_t usb_acm_cli_port_line(struct cdc_line_coding *lc, bool dtr, bool rts)
+{
+    const acm_port_t *p = port_load();
+
+    if (p == NULL)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (p->kind == USB_ACM_PORT_CP210X)
+    {
+        return usb_acm_cli_cp210x_line(p->dev, lc, dtr, rts);
+    }
+
+    struct usbh_cdc_acm *acm = (struct usbh_cdc_acm *)p->dev;
+
+    if (usbh_cdc_acm_set_line_coding(acm, lc) < 0)
+    {
+        return ESP_FAIL;
+    }
+
+    return (usbh_cdc_acm_set_line_state(acm, dtr, rts) < 0) ? ESP_FAIL : ESP_OK;
+}
+
+bool usb_acm_cli_started(void)
+{
+    return s_started;
+}
+
 /* ---- lifecycle -------------------------------------------------------------- */
 
 esp_err_t usb_acm_cli_init(void)
@@ -379,6 +512,7 @@ esp_err_t usb_acm_cli_init(void)
     usb_acm_cli_cdc_link(); /* keeps the CDC-ACM callbacks in the link */
     s_tx_lock = xSemaphoreCreateMutexStatic(&s_tx_lock_buf);
     usb_acm_cli_console_init();
+    usb_acm_claim_init();
     (void)usb_acm_cli_poll_init();
     usb_acm_cli_events_register();
 
@@ -405,19 +539,7 @@ esp_err_t usb_acm_cli_start(void)
         return ESP_OK;
     }
 
-    /* DMA-capable internal buffers for the bulk transfers */
-    if (s_rx_dma == NULL)
-    {
-        s_rx_dma = heap_caps_malloc(ACM_DMA_CHUNK,
-                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    }
-    if (s_tx_dma == NULL)
-    {
-        s_tx_dma = heap_caps_malloc(ACM_DMA_CHUNK,
-                                    MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    }
-
-    if (s_rx_dma == NULL || s_tx_dma == NULL)
+    if (dma_ensure() != ESP_OK)
     {
         ESP_LOGE(TAG, "DMA buffer alloc failed");
         return ESP_ERR_NO_MEM;

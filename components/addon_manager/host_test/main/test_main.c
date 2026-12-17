@@ -73,6 +73,10 @@ void test_wire_fuzz(void);
 void test_value_text_and_space(void);
 void test_store_values(void);
 void test_store_limits_and_load(void);
+void test_sbuf_segments(void);
+void test_sbuf_full(void);
+void test_sbuf_fuzz(void);
+void test_sbuf_txrate(void);
 
 void setUp(void)
 {
@@ -128,5 +132,9 @@ void app_main(void)
     RUN_TEST(test_value_text_and_space);
     RUN_TEST(test_store_values);
     RUN_TEST(test_store_limits_and_load);
+    RUN_TEST(test_sbuf_segments);
+    RUN_TEST(test_sbuf_full);
+    RUN_TEST(test_sbuf_fuzz);
+    RUN_TEST(test_sbuf_txrate);
     UNITY_END();
 }

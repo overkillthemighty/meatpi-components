@@ -212,7 +212,8 @@ esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
 
 static esp_err_t ep_send(const uint8_t *data, size_t len)
 {
-    if (!usb_acm_cli_connected())
+    /* a claim's port: no TCP client talks to its device */
+    if (!usb_acm_cli_connected() || usb_acm_claimed())
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -223,6 +224,11 @@ static esp_err_t ep_send(const uint8_t *data, size_t len)
 static esp_err_t ep_subscribe(QueueHandle_t q)
 {
     esp_err_t err = ESP_ERR_NO_MEM;
+
+    if (usb_acm_claimed())
+    {
+        return ESP_ERR_INVALID_STATE;   /* the claim's bytes are its own */
+    }
 
     xSemaphoreTake(s_subs_lock, portMAX_DELAY);
 

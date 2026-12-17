@@ -127,6 +127,7 @@ typedef struct
                                            refused, not counted            */
     uint32_t          uptime_s;         /* since its last start           */
     uint32_t          audits_dropped;   /* audit() over its rate, since boot */
+    uint32_t          serial_errors;    /* exceptions in serial callbacks    */
     addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 
