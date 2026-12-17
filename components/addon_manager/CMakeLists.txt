@@ -7,6 +7,7 @@ idf_component_register(
          "addon_bind.c"
          "addon_bind_hooks.c"
          "addon_http.c"
+         "addon_http_json.c"
          "addon_reg.c"
          "addon_settings.c"
          "addon_tramp.c"

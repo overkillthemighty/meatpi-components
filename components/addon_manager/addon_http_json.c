@@ -1,0 +1,188 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_http_json.c
+ * @brief PURE: an add-on's part of GET /api/addons as JSON, written
+ *        without cJSON into a buffer of the caller's. A part that does not
+ *        fit is written again without the hooks, flagged, so the answer
+ *        stays whole JSON. Host-tested.
+ */
+#include "addon_manager_private.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+static void put(addon_out_t *o, const char *fmt, ...)
+{
+    va_list ap;
+
+    if (o->len >= o->cap)
+    {
+        return;
+    }
+
+    va_start(ap, fmt);
+
+    int w = vsnprintf(o->buf + o->len, o->cap - o->len, fmt, ap);
+
+    va_end(ap);
+    o->len = (w < 0) ? o->cap : o->len + (size_t)w;
+}
+
+/* a JSON string: quotes, backslashes and control characters escaped */
+static void put_str(addon_out_t *o, const char *s)
+{
+    put(o, "\"");
+
+    for (; s != NULL && *s != '\0'; s++)
+    {
+        unsigned char c = (unsigned char)*s;
+
+        if (c == '"' || c == '\\')
+        {
+            put(o, "\\%c", c);
+        }
+        else if (c < 0x20)
+        {
+            put(o, "\\u%04x", c);
+        }
+        else
+        {
+            put(o, "%c", c);
+        }
+    }
+
+    put(o, "\"");
+}
+
+static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
+{
+    put(o, "%s{\"id\":", first ? "" : ",");
+    put_str(o, a->id);
+    put(o, ",\"version\":");
+    put_str(o, a->version);
+    put(o, ",\"state\":\"%s\",\"reason\":\"%s\",\"detail\":",
+        addon_state_name(a->state), addon_reason_name(a->reason));
+    put_str(o, a->detail);
+    put(o, ",\"psram\":{\"used\":%u,\"peak\":%u,\"cap\":%u}",
+        (unsigned)a->psram_used, (unsigned)a->psram_peak,
+        (unsigned)a->psram_cap);
+    put(o, ",\"cpu\":{\"class\":\"%s\",\"permille\":%u}",
+        addon_cpu_class_name(a->cpu), (unsigned)a->cpu_permille);
+    put(o, ",\"crashes\":%u,\"emits_dropped\":%u,\"actions_dropped\":%u,"
+        "\"uptime_s\":%u", (unsigned)a->crashes, (unsigned)a->emits_dropped,
+        (unsigned)a->actions_dropped, (unsigned)a->uptime_s);
+}
+
+/* what the add-on offers: its statuses, actions, values and settings */
+static void put_hooks(addon_out_t *o, const addon_hooks_view_t *v)
+{
+    put(o, ",\"statuses\":[");
+
+    for (uint8_t i = 0; i < v->n_status; i++)
+    {
+        put(o, "%s{\"id\":", i ? "," : "");
+        put_str(o, v->status[i].id);
+        put(o, ",\"label\":");
+        put_str(o, v->status[i].label);
+        put(o, ",\"ready\":%s}", v->status_on[i] ? "true" : "false");
+    }
+
+    put(o, "],\"actions\":[");
+
+    for (uint8_t i = 0; i < v->n_actions; i++)
+    {
+        put(o, "%s{\"name\":", i ? "," : "");
+        put_str(o, v->action[i]);
+        put(o, ",\"label\":");
+        put_str(o, v->action_label[i]);
+        put(o, ",\"handler\":%s}", v->handler[i] ? "true" : "false");
+    }
+
+    put(o, "],\"values\":[");
+
+    for (uint8_t i = 0; i < v->n_values; i++)
+    {
+        char text[ADDON_VAL_STR_LEN + 16];
+
+        put(o, "%s{\"name\":", i ? "," : "");
+        put_str(o, v->value[i].name);
+        put(o, ",\"unit\":");
+        put_str(o, v->value[i].unit);
+        put(o, ",\"value\":");
+
+        if (addon_val_render(&v->val[i], text, sizeof(text)) == ESP_OK)
+        {
+            put_str(o, text);
+        }
+        else
+        {
+            put(o, "null");             /* missing */
+        }
+
+        put(o, "}");
+    }
+
+    put(o, "],\"settings\":");
+
+    if (v->settings[0] != '\0')
+    {
+        put_str(o, v->settings);
+    }
+    else
+    {
+        put(o, "null");
+    }
+}
+
+addon_part_t addon_json_part(addon_out_t *o, const addon_info_t *a,
+                             const addon_hooks_view_t *v, bool first)
+{
+    size_t start = o->len;
+
+    put_addon(o, a, first);
+    put_hooks(o, v);
+    put(o, "}");
+
+    if (o->len < o->cap)
+    {
+        return ADDON_PART_WHOLE;
+    }
+
+    /* past the buffer its JSON would be cut: back to where the part
+       began (what was written before it is kept), the add-on without
+       what it offers, flagged */
+    o->len = start;
+    put_addon(o, a, first);
+    put(o, ",\"hooks_omitted\":true}");
+
+    if (o->len < o->cap)
+    {
+        return ADDON_PART_NO_HOOKS;
+    }
+
+    o->len = start;
+    return ADDON_PART_NONE;
+}
+

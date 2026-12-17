@@ -456,3 +456,23 @@ esp_err_t addon_settings_apply(uint8_t slot, const struct cJSON *settings);
 
 /* addon_http.c */
 esp_err_t addon_http_register(void);
+
+/* addon_http_json.c (pure): an add-on's part of GET /api/addons */
+typedef struct
+{
+    char  *buf;
+    size_t cap;
+    size_t len;
+} addon_out_t;
+
+typedef enum
+{
+    ADDON_PART_WHOLE = 0,
+    ADDON_PART_NO_HOOKS,        /* "hooks_omitted":true: it did not fit  */
+    ADDON_PART_NONE,            /* not even that: o->len unchanged       */
+} addon_part_t;
+
+/** Add-on @p a's object (with what it offers, @p v) appended to @p o, a
+ *  comma first unless @p first. What @p o held before is never cut. */
+addon_part_t addon_json_part(addon_out_t *o, const addon_info_t *a,
+                             const addon_hooks_view_t *v, bool first);

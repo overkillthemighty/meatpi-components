@@ -26,11 +26,14 @@
  *        lock) and a run of the add-on as the rules see it: an action
  *        taken only while it runs and has a handler, a full queue and an
  *        action of an ended run dropped and counted, what a stop clears
- *        and the status edges it announces.
+ *        and the status edges it announces; an add-on's part of
+ *        GET /api/addons, whole or without its hooks, never cut.
  */
 #include <string.h>
 
 #include "unity.h"
+
+#include "cJSON.h"
 
 #include "addon_manager_private.h"
 
@@ -243,3 +246,67 @@ void test_hooks_stop_clears(void)
     TEST_ASSERT_FALSE(hs.status_on[3]);
 }
 
+static bool json_ok(const char *text, size_t len, const char *close)
+{
+    static char doc[4096];
+
+    snprintf(doc, sizeof(doc), "%.*s%s", (int)len, text, close);
+
+    cJSON *root = cJSON_Parse(doc);
+    bool ok = root != NULL;
+
+    cJSON_Delete(root);
+    return ok;
+}
+
+void test_hooks_http_part(void)
+{
+    static char buf[4000];
+    static addon_info_t a;
+    static addon_hooks_view_t v;
+    const char head[] = "{\"addons\":[";
+    addon_out_t o = { buf, sizeof(buf), 0 };
+
+    memset(&a, 0, sizeof(a));
+    memset(&v, 0, sizeof(v));
+    snprintf(a.id, sizeof(a.id), "demo");
+    snprintf(a.version, sizeof(a.version), "1");
+    v.hooked = true;
+    v.n_values = ADDON_VALUES_PER_ADDON;
+
+    for (int i = 0; i < ADDON_VALUES_PER_ADDON; i++)
+    {
+        snprintf(v.value[i].name, sizeof(v.value[i].name), "v%d", i);
+        v.val[i].type = ADDON_VAL_STR;
+        memset(v.val[i].v.s, '"', ADDON_VAL_STR_LEN - 1); /* 2 bytes each */
+    }
+
+    /* room enough: the whole part, after the answer's head */
+    o.len = (size_t)snprintf(buf, sizeof(buf), "%s", head);
+    TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
+    TEST_ASSERT_TRUE(json_ok(buf, o.len, "]}"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"values\":["));
+
+    /* the first add-on too long: the head kept, the part without hooks */
+    o.cap = 600;
+    o.len = (size_t)snprintf(buf, sizeof(buf), "%s", head);
+    TEST_ASSERT_EQUAL(ADDON_PART_NO_HOOKS, addon_json_part(&o, &a, &v, true));
+    TEST_ASSERT_EQUAL(0, strncmp(buf, head, strlen(head)));
+    TEST_ASSERT_TRUE(json_ok(buf, o.len, "]}"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"hooks_omitted\":true}"));
+    TEST_ASSERT_NULL(strstr(buf, "\"values\""));
+
+    /* a later one: its comma first, what was written before kept */
+    size_t before = o.len;
+
+    TEST_ASSERT_EQUAL(ADDON_PART_NO_HOOKS, addon_json_part(&o, &a, &v,
+                                                           false));
+    TEST_ASSERT_EQUAL(',', buf[before]);
+    TEST_ASSERT_TRUE(json_ok(buf, o.len, "]}"));
+
+    /* not even the base fits: nothing of it written */
+    o.cap = o.len + 8;
+    before = o.len;
+    TEST_ASSERT_EQUAL(ADDON_PART_NONE, addon_json_part(&o, &a, &v, false));
+    TEST_ASSERT_EQUAL(before, o.len);
+}

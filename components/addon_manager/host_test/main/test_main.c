@@ -61,6 +61,7 @@ void test_hooks_queue_states(void);
 void test_hooks_action_reaches_a_live_run(void);
 void test_hooks_full_queue_drops(void);
 void test_hooks_stop_clears(void);
+void test_hooks_http_part(void);
 void test_hooks_manifest_settings_fit_a_save(void);
 void test_hooks_setting_defaults(void);
 
@@ -107,6 +108,7 @@ void app_main(void)
     RUN_TEST(test_hooks_action_reaches_a_live_run);
     RUN_TEST(test_hooks_full_queue_drops);
     RUN_TEST(test_hooks_stop_clears);
+    RUN_TEST(test_hooks_http_part);
     RUN_TEST(test_hooks_setting_defaults);
     UNITY_END();
 }

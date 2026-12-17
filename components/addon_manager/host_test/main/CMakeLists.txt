@@ -1,8 +1,8 @@
 # The engine's pure parts only: the JSON scanner and the manifest (its hook
 # keys too), the meter, the CPU window, the crash limit, the key pool, the
-# timer wheel and the hooks' core (the action queue and a run's state
-# too). The VM, the task, the registrations and
-# the HTTP route are glue, run on the device.
+# timer wheel, the hooks' core (the action queue and a run's state too)
+# and an add-on's part of GET /api/addons. The VM, the task, the
+# registrations and the HTTP route are glue, run on the device.
 set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 
 idf_component_register(
@@ -19,6 +19,7 @@ idf_component_register(
          "${comp_dir}/addon_core.c"
          "${comp_dir}/addon_timer.c"
          "${comp_dir}/addon_hooks.c"
+         "${comp_dir}/addon_http_json.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )
