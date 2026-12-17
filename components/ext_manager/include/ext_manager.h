@@ -22,31 +22,52 @@
 
 /**
  * @file ext_manager.h
- * @brief Boot hooks for optional add-on component packs.
+ * @brief Boot hooks for optional component packs, several per build.
  *
- * A build can carry extra component packs through the component-overlay
- * mechanism (see the root CMakeLists: a later component dir overrides an
- * earlier component with the same name). A pack ships its own ext_manager
- * component which wires the pack's features into the firmware's
- * registries at these hook points: bridge jacks
- * (bridge_manager_register_endpoint), the ISO-TP providers
- * (can_isotp_provide, j2534_isotp_provide), settings components, CLI
- * commands, …
+ * A build can carry extra component packs: a sibling repository
+ * meatpi-components-<suffix> beside meatpi-components is added to the
+ * build by the firmware's root CMakeLists. Each pack component joins the
+ * boot sequence with one line in a source file,
  *
- * This stock ext_manager is the no-op default: without a pack the hooks
- * do nothing and the firmware runs with its built-in feature set.
+ *     WICAN_EXTENSION(my_pack, 100, .init = my_pack_init,
+ *                     .start = my_pack_start);
  *
- * Contract with main:
- *   - ext_manager_init()  runs in the init phase, after the core
- *     managers' *_init (settings registration window is still open,
- *     bridge_manager's registry exists, nothing is started yet).
- *   - ext_manager_start() runs in the start phase, after
- *     can_manager_start (bus handle available) and before
- *     bridge_manager pulls its endpoints.
- *   - ext_manager_stop()  runs in the ordered shutdown/sleep-prepare
- *     sequence, after uds_manager_stop and before can_manager_stop.
+ * and one line in its CMakeLists, after idf_component_register():
+ *
+ *     ext_manager_register_extension(my_pack)
+ *
+ * which keeps the descriptor in the image (an object file that nothing
+ * references is otherwise left out of the link). The descriptors sit in
+ * a linker section; ext_manager collects them at boot and calls them in
+ * `order` (lower first, the name breaks a tie). A stock build has none
+ * and every hook does nothing.
+ *
+ * Contract with main (the phase each hook runs in):
+ *   - ext_manager_init()       the init phase, after the core managers'
+ *     *_init: settings can still register, bridge_manager's registry
+ *     exists, nothing is started. Runs every pack's init_early first,
+ *     then every pack's init.
+ *   - ext_manager_init_late()  right after event_manager_init: sources,
+ *     actions and values can be registered.
+ *   - ext_manager_start()      the start phase, after can_manager_start
+ *     (the bus handle exists) and before bridge_manager pulls its
+ *     endpoints.
+ *   - ext_manager_start_late() right before event_manager_start: every
+ *     other feature (USB, the console, the filesystem) is up.
+ *   - ext_manager_stop()       the ordered shutdown before sleep, after
+ *     uds_manager_stop and before can_manager_stop. Every pack's
+ *     on_sleep runs first (all packs still up), then every pack's stop,
+ *     in reverse order.
+ *   - on_restart              from esp_restart(), through one shutdown
+ *     handler that ext_manager registers when a pack has the hook.
+ *
+ * A pack whose init_early, init or init_late fails gets no further call
+ * (no later init, no start, no stop) and the failure is logged. Every
+ * other pack carries on.
  */
 #pragma once
+
+#include <stddef.h>
 
 #include "esp_err.h"
 
@@ -54,14 +75,68 @@
 extern "C" {
 #endif
 
-/** Register the pack's settings/jacks/providers. Idempotent. */
+/** The packs ext_manager runs at most (more are refused at boot). */
+#define EXT_MANAGER_MAX 16
+
+/** One pack's boot hooks. Every hook is optional (NULL). */
+typedef struct
+{
+    const char *name;               /**< the pack's name, unique      */
+    int         order;              /**< lower runs first             */
+    esp_err_t (*init_early)(void);
+    esp_err_t (*init)(void);
+    esp_err_t (*init_late)(void);
+    esp_err_t (*start)(void);
+    esp_err_t (*start_late)(void);
+    esp_err_t (*stop)(void);
+    void      (*on_sleep)(void);
+    void      (*on_restart)(void);
+} ext_manager_ext_t;
+
+/* The section the descriptors' pointers go to. The linux target (host
+ * tests) needs a name that is a C identifier for the linker's
+ * __start_/__stop_ symbols; the device's linker fragment (linker.lf)
+ * places ".wican_ext". */
+#if defined(__linux__)
+#define EXT_MANAGER_SECTION "wican_ext"
+#else
+#define EXT_MANAGER_SECTION ".wican_ext"
+#endif
+
+/**
+ * Declare a pack. @p id is a C identifier (the pack's name), @p ord its
+ * order, then the hooks as designated initialisers. The pointer
+ * wican_ext_<id> is what ext_manager_register_extension(<id>) keeps.
+ */
+#define WICAN_EXTENSION(id, ord, ...)                                       \
+    static const ext_manager_ext_t s_wican_ext_desc_##id =                  \
+    {                                                                       \
+        .name = #id, .order = (ord), __VA_ARGS__                            \
+    };                                                                      \
+    const ext_manager_ext_t *const wican_ext_##id                           \
+        __attribute__((used, section(EXT_MANAGER_SECTION))) =               \
+        &s_wican_ext_desc_##id
+
+/** Every pack's init_early, then every pack's init. */
 esp_err_t ext_manager_init(void);
 
-/** Bring the pack's engines up (CAN is running by now). */
+/** Every pack's init_late (event_manager's registries are open). */
+esp_err_t ext_manager_init_late(void);
+
+/** Every pack's start (CAN is running by now). */
 esp_err_t ext_manager_start(void);
 
-/** Stop the pack's engines (sleep prepare / ordered shutdown). */
+/** Every pack's start_late (the rest of the device is up). */
+esp_err_t ext_manager_start_late(void);
+
+/** Every pack's on_sleep, then every pack's stop in reverse order. */
 esp_err_t ext_manager_stop(void);
+
+/** The packs in this build (after ext_manager_init). */
+size_t ext_manager_count(void);
+
+/** The name of pack @p i in the order they run; NULL past the end. */
+const char *ext_manager_name(size_t i);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,16 @@
+# The packs' descriptors (WICAN_EXTENSION in ext_manager.h): every
+# ".wican_ext" input section is kept and placed in flash rodata between
+# _wican_ext_start and _wican_ext_end, where ext_manager reads them.
+[sections:wican_ext]
+entries:
+    .wican_ext+
+
+[scheme:wican_ext_table]
+entries:
+    wican_ext -> flash_rodata
+
+[mapping:wican_ext]
+archive: *
+entries:
+    * (wican_ext_table);
+        wican_ext -> flash_rodata KEEP() ALIGN(4) SURROUND(wican_ext)
