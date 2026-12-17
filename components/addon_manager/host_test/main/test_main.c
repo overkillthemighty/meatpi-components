@@ -1,0 +1,78 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file test_main.c
+ * @brief Host suite for addon_manager's pure parts: the manifest, the
+ *        names, the PSRAM meter, the CPU window, the crash limit, the
+ *        event-key pool and the timer wheel.
+ */
+#include "unity.h"
+
+void test_manifest_full(void);
+void test_manifest_defaults(void);
+void test_manifest_unknown_keys_skipped(void);
+void test_manifest_escapes(void);
+void test_manifest_refusals(void);
+void test_manifest_malformed(void);
+void test_manifest_limits(void);
+void test_names(void);
+void test_mem_meter(void);
+void test_cpu_limits_and_window(void);
+void test_crash_limit(void);
+void test_key_pool(void);
+void test_emit_rate(void);
+void test_timers_order_and_ties(void);
+void test_timers_periodic(void);
+void test_timers_cancel_and_limits(void);
+void test_timers_ids(void);
+
+void setUp(void)
+{
+}
+
+void tearDown(void)
+{
+}
+
+void app_main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_manifest_full);
+    RUN_TEST(test_manifest_defaults);
+    RUN_TEST(test_manifest_unknown_keys_skipped);
+    RUN_TEST(test_manifest_escapes);
+    RUN_TEST(test_manifest_refusals);
+    RUN_TEST(test_manifest_malformed);
+    RUN_TEST(test_manifest_limits);
+    RUN_TEST(test_names);
+    RUN_TEST(test_mem_meter);
+    RUN_TEST(test_cpu_limits_and_window);
+    RUN_TEST(test_crash_limit);
+    RUN_TEST(test_key_pool);
+    RUN_TEST(test_emit_rate);
+    RUN_TEST(test_timers_order_and_ties);
+    RUN_TEST(test_timers_periodic);
+    RUN_TEST(test_timers_cancel_and_limits);
+    RUN_TEST(test_timers_ids);
+    UNITY_END();
+}

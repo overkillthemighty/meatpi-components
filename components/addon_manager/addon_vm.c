@@ -1,0 +1,387 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_vm.c
+ * @brief Every entry into an add-on's Berry VM: creation, the main file,
+ *        a timer's callback, deletion. Each runs on the addon_run task
+ *        inside one protected call, under a deadline (the VM's
+ *        observability hook, every 4096 instructions) and with the VM's
+ *        heap charged to the add-on (the Berry heap hook).
+ */
+#include "addon_manager_private.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "berry.h"
+#include "berry_port.h"
+/* Berry's own headers: the module cache and the GC's status */
+#include "be_gc.h"
+#include "be_module.h"
+#include "be_string.h"
+#include "be_vm.h"
+
+/* be_gc.c's GC_ALLOC (private there): while set, no destructor runs */
+#define ADDON_GC_ALLOC (1 << 2)
+
+/* PSRAM an add-on's start leaves free for the firmware, beyond its cap */
+#define ADDON_PSRAM_RESERVE (256 * 1024)
+
+typedef void (*vm_body_t)(bvm *vm);
+
+static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
+static addon_slot_t *volatile s_cur EXT_RAM_BSS_ATTR;
+static volatile int64_t s_deadline_us EXT_RAM_BSS_ATTR;
+static vm_body_t s_body EXT_RAM_BSS_ATTR;
+static const char *s_src EXT_RAM_BSS_ATTR;
+static size_t s_src_len EXT_RAM_BSS_ATTR;
+static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
+
+/* ---- the heap hook: charges the add-on whose VM runs ------------------- */
+
+static addon_slot_t *charged(void)
+{
+    addon_slot_t *s = s_cur;
+
+    if (s == NULL || xTaskGetCurrentTaskHandle() != s_task)
+    {
+        return NULL; /* script_engine's runs, or the engine between calls */
+    }
+
+    return s;
+}
+
+static bool hook_admit(size_t more)
+{
+    addon_slot_t *s = charged();
+
+    return (s == NULL) || addon_mem_admit(&s->mem, more);
+}
+
+static void hook_account(size_t freed, size_t taken)
+{
+    addon_slot_t *s = charged();
+
+    if (s != NULL)
+    {
+        addon_mem_account(&s->mem, freed, taken);
+    }
+}
+
+static const berry_port_heap_hook_t HEAP_HOOK = { hook_admit, hook_account };
+
+void addon_vm_install_hooks(void *task)
+{
+    s_task = (TaskHandle_t)task;
+    berry_port_set_heap_hook(&HEAP_HOOK);
+}
+
+addon_slot_t *addon_vm_current(void)
+{
+    return s_cur;
+}
+
+/* ---- the observability hook: the deadline and the memory error -------- */
+
+static void obs_hook(bvm *vm, int event, ...)
+{
+    addon_slot_t *s = s_cur;
+
+    if (s == NULL)
+    {
+        return;
+    }
+
+    if (event == BE_OBS_MALLOC_FAIL)
+    {
+        s->oom = true;
+        return;
+    }
+
+    if (event == BE_OBS_VM_HEARTBEAT && s_deadline_us != 0 &&
+        esp_timer_get_time() > s_deadline_us)
+    {
+        /* be_exit, not be_raise: Berry's except catches BE_EXCEPTION only,
+           so a loop that catches every error still ends here (a raised
+           error landed inside such a loop's try and kept it going) */
+        s->over_time = true;
+        be_exit(vm, 0);
+    }
+}
+
+/* ---- one protected call ------------------------------------------------ */
+
+static int body_native(bvm *vm)
+{
+    s_body(vm);
+    be_return_nil(vm);
+}
+
+static addon_reason_t verdict(addon_slot_t *s, int r, uint32_t refused,
+                              uint32_t limit_ms)
+{
+    bvm *vm = s->vm;
+
+    if (s->oom || r == BE_MALLOC_FAIL)
+    {
+        if (s->mem.refused != refused)
+        {
+            snprintf(s->detail, sizeof(s->detail), "it needed more than "
+                     "its %u KB of PSRAM", (unsigned)s->man.psram_kb);
+        }
+        else
+        {
+            snprintf(s->detail, sizeof(s->detail), "the PSRAM is full");
+        }
+
+        return ADDON_REASON_OOM;
+    }
+
+    if (s->over_time)
+    {
+        snprintf(s->detail, sizeof(s->detail), "it ran longer than %u ms "
+                 "without returning", (unsigned)limit_ms);
+        return ADDON_REASON_TIMEOUT;
+    }
+
+    if (r != BE_OK)
+    {
+        /* outside the protected call: texts only, never a conversion (an
+           instance's tostring() would run add-on code unprotected) */
+        int top = be_top(vm);
+        const char *kind = (top >= 2 && be_isstring(vm, -2))
+                           ? be_tostring(vm, -2) : NULL;
+        const char *msg = (top >= 1 && be_isstring(vm, -1))
+                          ? be_tostring(vm, -1) : NULL;
+
+        snprintf(s->detail, sizeof(s->detail), "%s: %s",
+                 kind ? kind : "error", msg ? msg : "?");
+        return ADDON_REASON_EXCEPTION;
+    }
+
+    return ADDON_REASON_NONE;
+}
+
+/** Run @p body in a protected call within @p limit_ms. With @p charge the
+ *  time counts against the add-on's CPU share. */
+static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
+                                    uint32_t limit_ms, bool charge)
+{
+    bvm *vm = s->vm;
+    uint32_t refused = s->mem.refused;
+
+    s->over_time = false;
+    s->oom = false;
+    s_body = body;
+
+    int64_t t0 = esp_timer_get_time();
+
+    s_deadline_us = t0 + (int64_t)limit_ms * 1000;
+    be_pushntvfunction(vm, body_native);
+
+    int r = be_pcall(vm, 0);
+    int64_t t1 = esp_timer_get_time();
+
+    s_deadline_us = 0;
+
+    addon_reason_t why = verdict(s, r, refused, limit_ms);
+
+    be_pop(vm, be_top(vm));
+
+    if (why == ADDON_REASON_NONE && charge)
+    {
+        addon_cpu_limits_t lim = addon_cpu_limits(s->man.cpu);
+
+        if (addon_cpu_charge(&s->cpu, t1 / 1000, (uint32_t)(t1 - t0),
+                             lim.duty_permille))
+        {
+            snprintf(s->detail, sizeof(s->detail), "it used more than %u %% "
+                     "of the CPU in 10 s", (unsigned)(lim.duty_permille / 10));
+            why = ADDON_REASON_CPU;
+        }
+    }
+
+    return why;
+}
+
+/* ---- the main file ------------------------------------------------------ */
+
+/* Modules an add-on does not get: introspect (with bytes() it reads and
+ * writes any address), global (the engine's own globals), debug and
+ * solidify (they write through the console port script_engine captures).
+ * Each is cached as nil, so `import` hands back nil. */
+static void block_modules(bvm *vm)
+{
+    static const char *const BLOCKED[] =
+    {
+        "introspect", "global", "debug", "solidify",
+    };
+
+    for (size_t i = 0; i < sizeof(BLOCKED) / sizeof(BLOCKED[0]); i++)
+    {
+        be_pushnil(vm);
+        be_cache_module(vm, be_newstr(vm, BLOCKED[i]));
+        be_pop(vm, 1);
+    }
+}
+
+static void body_setup(bvm *vm)
+{
+    addon_slot_t *s = s_cur;
+
+    block_modules(vm);
+    addon_bind_register(vm);
+
+    int64_t t0 = esp_timer_get_time();
+    int r = be_loadbuffer(vm, s->man.main, s_src, s_src_len);
+
+    s->compile_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
+
+    if (r != BE_OK)
+    {
+        if (r == BE_MALLOC_FAIL)
+        {
+            s->oom = true;
+        }
+
+        be_raise(vm, (be_top(vm) >= 2) ? be_tostring(vm, -2) : "syntax_error",
+                 (be_top(vm) >= 1) ? be_tostring(vm, -1) : "?");
+    }
+
+    be_call(vm, 0);
+    be_pop(vm, 1);
+}
+
+addon_reason_t addon_vm_start(addon_slot_t *s, const char *src, size_t len)
+{
+    size_t cap = (size_t)s->man.psram_kb * 1024;
+
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < cap + ADDON_PSRAM_RESERVE)
+    {
+        snprintf(s->detail, sizeof(s->detail), "there is not enough PSRAM "
+                 "free to start it");
+        return ADDON_REASON_OOM;
+    }
+
+    memset(&s->mem, 0, sizeof(s->mem));
+    memset(&s->cpu, 0, sizeof(s->cpu));
+    s->mem.cap = cap;
+    s_cur = s;
+
+    /* outside a protected call a refused block would abort the device:
+       the VM itself is charged but never refused */
+    s->vm = be_vm_new();
+    s->mem.enforce = true;
+
+    if (s->mem.used > cap)
+    {
+        snprintf(s->detail, sizeof(s->detail), "an empty VM takes more "
+                 "than its %u KB of PSRAM", (unsigned)s->man.psram_kb);
+        s_cur = NULL;
+        return ADDON_REASON_OOM;
+    }
+
+    be_set_obs_hook(s->vm, obs_hook);
+    s_src = src;
+    s_src_len = len;
+
+    addon_reason_t why = protected_run(s, body_setup, ADDON_START_LIMIT_MS,
+                                       false);
+
+    s_src = NULL;
+    s_cur = NULL;
+    return why;
+}
+
+/* ---- a timer's callback ------------------------------------------------ */
+
+static void body_timer(bvm *vm)
+{
+    be_getglobal(vm, ADDON_CB_MAP);
+    be_pushint(vm, (bint)s_timer.id);
+    be_getindex(vm, -2);
+
+    if (!be_isfunction(vm, -1))
+    {
+        be_pop(vm, 3); /* cancelled meanwhile */
+        return;
+    }
+
+    if (s_timer.period_ms == 0)
+    {
+        addon_bind_forget_timer(vm, s_timer.id); /* once: forgotten first */
+    }
+
+    be_call(vm, 0);
+    be_pop(vm, 3);
+}
+
+addon_reason_t addon_vm_timer(addon_slot_t *s, const addon_timer_t *t)
+{
+    if (s->vm == NULL)
+    {
+        return ADDON_REASON_NONE;
+    }
+
+    s_cur = s;
+    s_timer = *t;
+
+    addon_reason_t why = protected_run(s, body_timer,
+                                       addon_cpu_limits(s->man.cpu).cb_limit_ms,
+                                       true);
+
+    s_cur = NULL;
+    return why;
+}
+
+/* ---- the end ------------------------------------------------------------ */
+
+size_t addon_vm_stop(addon_slot_t *s)
+{
+    if (s->vm != NULL)
+    {
+        s_cur = s;
+        s->mem.enforce = false;
+        /* No deinit() runs at the deletion: it would run outside any
+           protected call and without a deadline (an error in it aborts
+           the device, a loop in it hangs the task). Berry skips the
+           destructors while its GC says it is allocating. */
+        s->vm->gc.status |= ADDON_GC_ALLOC;
+        be_vm_delete(s->vm);
+        s->vm = NULL;
+        s_cur = NULL;
+    }
+
+    (void)addon_timers_cancel_slot(addon_timers(), addon_slot_index(s));
+
+    size_t left = s->mem.used;
+
+    s->mem.used = 0;
+    return left;
+}

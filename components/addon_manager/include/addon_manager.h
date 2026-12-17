@@ -1,0 +1,121 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_manager.h
+ * @brief The runtime add-on engine: Berry add-ons installed in
+ *        /data/addons/<id>/, each in its own VM, on one task, within a
+ *        PSRAM cap and a CPU budget of its own.
+ *
+ * An add-on is a folder /data/addons/<id>/ with a manifest.json and a
+ * Berry file (main.be unless the manifest names another). At boot the
+ * engine reads every manifest, then starts every add-on it accepts on its
+ * one `addon_run` task: a VM per add-on, its main file run once, then its
+ * timers' callbacks one at a time. An add-on that raises an error, runs
+ * past its time, takes more than its PSRAM or more than its share of the
+ * CPU is stopped and its VM deleted; it starts again 10 s later, and the
+ * third crash within 10 minutes disables it until the next boot.
+ *
+ * The engine joins the boot through ext_manager (WICAN_EXTENSION): its
+ * init runs in ext_manager_init_late (after event_manager_init), its
+ * start in ext_manager_start_late, its stop in ext_manager_stop. main
+ * calls nothing of it. Without a /data/addons folder it creates no task
+ * and takes no memory beyond its static state.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ADDON_MAX          8    /* add-ons the engine runs at most       */
+#define ADDON_ID_LEN       16   /* 15 characters + NUL                    */
+#define ADDON_VERSION_LEN  16
+#define ADDON_DETAIL_LEN   64
+
+typedef enum
+{
+    ADDON_CPU_LOW = 0,          /* 50 ms a callback, 5 % of 10 s          */
+    ADDON_CPU_NORMAL,           /* 200 ms a callback, 20 % of 10 s        */
+} addon_cpu_class_t;
+
+typedef enum
+{
+    ADDON_STATE_INVALID = 0,    /* its manifest or file was refused       */
+    ADDON_STATE_LOADED,         /* accepted, not started yet              */
+    ADDON_STATE_RUNNING,
+    ADDON_STATE_STOPPED,        /* stopped on purpose (sleep)             */
+    ADDON_STATE_CRASHED,        /* stopped by the engine; starts again    */
+    ADDON_STATE_DISABLED,       /* crashed too often: until the next boot */
+} addon_state_t;
+
+typedef enum
+{
+    ADDON_REASON_NONE = 0,
+    ADDON_REASON_MANIFEST,      /* manifest.json refused                  */
+    ADDON_REASON_LOAD,          /* the main file missing or too big       */
+    ADDON_REASON_EXCEPTION,     /* an error the add-on did not catch      */
+    ADDON_REASON_TIMEOUT,       /* a callback ran past its time           */
+    ADDON_REASON_CPU,           /* over its share of the CPU              */
+    ADDON_REASON_OOM,           /* over its PSRAM cap, or no PSRAM free   */
+    ADDON_REASON_SLEEP,         /* the device went to sleep               */
+} addon_reason_t;
+
+/** One add-on as GET /api/addons shows it. */
+typedef struct
+{
+    char              id[ADDON_ID_LEN];
+    char              version[ADDON_VERSION_LEN];
+    addon_state_t     state;
+    addon_reason_t    reason;
+    char              detail[ADDON_DETAIL_LEN];
+    uint32_t          psram_used;       /* bytes                          */
+    uint32_t          psram_peak;
+    uint32_t          psram_cap;
+    addon_cpu_class_t cpu;
+    uint16_t          cpu_permille;     /* duty over the last 10 s        */
+    uint16_t          crashes;          /* since boot                     */
+    uint32_t          emits_dropped;    /* events over its rate, since boot */
+    uint32_t          uptime_s;         /* since its last start           */
+} addon_info_t;
+
+/** Log descriptor, the addon.stopped source, GET /api/addons. Idempotent. */
+esp_err_t addon_manager_init(void);
+
+/** Read /data/addons and start the add-ons on the addon_run task. */
+esp_err_t addon_manager_start(void);
+
+/** Stop every add-on (sleep): their VMs are deleted. Waits 3 s at most. */
+esp_err_t addon_manager_stop(void);
+
+/** A copy of up to @p max add-ons' state. @return how many. Any task. */
+size_t addon_manager_list(addon_info_t *out, size_t max);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,20 @@
+# addon_manager: the runtime add-on engine (Berry add-ons in /data/addons).
+# A pack of the base build: it joins the boot through ext_manager
+# (WICAN_EXTENSION in addon_manager.c), so main calls nothing of it.
+idf_component_register(
+    SRCS "addon_manager.c"
+         "addon_vm.c"
+         "addon_bind.c"
+         "addon_http.c"
+         "addon_manifest.c"
+         "addon_core.c"
+         "addon_timer.c"
+    INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "."
+    # berry: the VMs and the heap hook; event_manager: emit, the
+    # addon.stopped source; filesystem: /data/addons; ext_manager: the
+    # boot hooks; http_server_manager: GET /api/addons
+    PRIV_REQUIRES berry event_manager ext_manager filesystem
+                  http_server_manager log_manager esp_timer esp_http_server
+)
+ext_manager_register_extension(addon_manager)
