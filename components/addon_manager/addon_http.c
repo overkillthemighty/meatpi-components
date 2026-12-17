@@ -23,7 +23,9 @@
 /**
  * @file addon_http.c
  * @brief GET /api/addons: every add-on the engine found, its state, why
- *        it stopped, its PSRAM and its CPU duty. Written without cJSON.
+ *        it stopped, its PSRAM and its CPU duty, and what it offers the
+ *        firmware (its statuses, actions, values and settings). Written
+ *        without cJSON, one chunk an add-on.
  */
 #include "addon_manager_private.h"
 
@@ -37,7 +39,8 @@
 
 #include "http_server_manager.h"
 
-#define ADDON_JSON_MAX  (ADDON_MAX * 400 + 64)
+/* one add-on: its 16 values of 47 characters escaped at worst fit */
+#define ADDON_JSON_MAX  (8 * 1024)
 
 static const char *TAG = "addon_manager";
 
@@ -105,21 +108,86 @@ static void put_addon(out_t *o, const addon_info_t *a, bool first)
         (unsigned)a->psram_cap);
     put(o, ",\"cpu\":{\"class\":\"%s\",\"permille\":%u}",
         addon_cpu_class_name(a->cpu), (unsigned)a->cpu_permille);
-    put(o, ",\"crashes\":%u,\"emits_dropped\":%u,\"uptime_s\":%u}",
-        (unsigned)a->crashes, (unsigned)a->emits_dropped,
-        (unsigned)a->uptime_s);
+    put(o, ",\"crashes\":%u,\"emits_dropped\":%u,\"actions_dropped\":%u,"
+        "\"uptime_s\":%u", (unsigned)a->crashes, (unsigned)a->emits_dropped,
+        (unsigned)a->actions_dropped, (unsigned)a->uptime_s);
+}
+
+/* what the add-on offers: its statuses, actions, values and settings */
+static void put_hooks(out_t *o, const addon_hooks_view_t *v)
+{
+    put(o, ",\"statuses\":[");
+
+    for (uint8_t i = 0; i < v->n_status; i++)
+    {
+        put(o, "%s{\"id\":", i ? "," : "");
+        put_str(o, v->status[i].id);
+        put(o, ",\"label\":");
+        put_str(o, v->status[i].label);
+        put(o, ",\"ready\":%s}", v->status_on[i] ? "true" : "false");
+    }
+
+    put(o, "],\"actions\":[");
+
+    for (uint8_t i = 0; i < v->n_actions; i++)
+    {
+        put(o, "%s{\"name\":", i ? "," : "");
+        put_str(o, v->action[i]);
+        put(o, ",\"label\":");
+        put_str(o, v->action_label[i]);
+        put(o, ",\"handler\":%s}", v->handler[i] ? "true" : "false");
+    }
+
+    put(o, "],\"values\":[");
+
+    for (uint8_t i = 0; i < v->n_values; i++)
+    {
+        char text[ADDON_VAL_STR_LEN + 16];
+
+        put(o, "%s{\"name\":", i ? "," : "");
+        put_str(o, v->value[i].name);
+        put(o, ",\"unit\":");
+        put_str(o, v->value[i].unit);
+        put(o, ",\"value\":");
+
+        if (addon_val_render(&v->val[i], text, sizeof(text)) == ESP_OK)
+        {
+            put_str(o, text);
+        }
+        else
+        {
+            put(o, "null");             /* missing */
+        }
+
+        put(o, "}");
+    }
+
+    put(o, "],\"settings\":");
+
+    if (v->settings[0] != '\0')
+    {
+        put_str(o, v->settings);
+    }
+    else
+    {
+        put(o, "null");
+    }
 }
 
 static esp_err_t list_handler(httpd_req_t *req)
 {
     addon_info_t *list = heap_caps_calloc(ADDON_MAX, sizeof(addon_info_t),
                                           MALLOC_CAP_SPIRAM);
+    addon_hooks_view_t *view = heap_caps_malloc(sizeof(*view),
+                                                MALLOC_CAP_SPIRAM);
     out_t o = { heap_caps_malloc(ADDON_JSON_MAX, MALLOC_CAP_SPIRAM),
                 ADDON_JSON_MAX, 0 };
+    esp_err_t err = ESP_OK;
 
-    if (list == NULL || o.buf == NULL)
+    if (list == NULL || view == NULL || o.buf == NULL)
     {
         heap_caps_free(list);
+        heap_caps_free(view);
         heap_caps_free(o.buf);
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                                    "oom");
@@ -127,29 +195,40 @@ static esp_err_t list_handler(httpd_req_t *req)
 
     size_t n = addon_manager_list(list, ADDON_MAX);
 
+    httpd_resp_set_type(req, "application/json");
     put(&o, "{\"addons\":[");
 
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i < n && err == ESP_OK; i++)
     {
+        addon_reg_view((uint8_t)i, view);
         put_addon(&o, &list[i], i == 0);
+        put_hooks(&o, view);
+        put(&o, "}");
+
+        /* one chunk an add-on; past the buffer its JSON would be cut */
+        err = (o.len < o.cap) ? httpd_resp_send_chunk(req, o.buf, (ssize_t)o.len)
+                              : ESP_ERR_INVALID_SIZE;
+        o.len = 0;
     }
 
-    put(&o, "],\"max\":%d}", ADDON_MAX);
-
-    esp_err_t err;
-
-    if (o.len >= o.cap)
+    if (err == ESP_OK)
     {
-        err = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                  "the list does not fit");
+        put(&o, "],\"max\":%d}", ADDON_MAX);
+        err = httpd_resp_send_chunk(req, o.buf, (ssize_t)o.len);
+    }
+
+    if (err == ESP_OK)
+    {
+        err = httpd_resp_send_chunk(req, NULL, 0);
     }
     else
     {
-        httpd_resp_set_type(req, "application/json");
-        err = httpd_resp_send(req, o.buf, (ssize_t)o.len);
+        ESP_LOGW(TAG, "GET /api/addons cut short: %s", esp_err_to_name(err));
+        (void)httpd_resp_send_chunk(req, NULL, 0);
     }
 
     heap_caps_free(list);
+    heap_caps_free(view);
     heap_caps_free(o.buf);
     return err;
 }

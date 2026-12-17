@@ -36,7 +36,7 @@
  * third crash within 10 minutes disables it until the next boot.
  *
  * The engine joins the boot through ext_manager (WICAN_EXTENSION): its
- * init runs in ext_manager_init_late (after event_manager_init), its
+ * init runs in ext_manager_init_late (after every component's init), its
  * start in ext_manager_start_late, its stop in ext_manager_stop. main
  * calls nothing of it. Without a /data/addons folder it creates no task
  * and takes no memory beyond its static state.
@@ -101,13 +101,18 @@ typedef struct
     uint16_t          cpu_permille;     /* duty over the last 10 s        */
     uint16_t          crashes;          /* since boot                     */
     uint32_t          emits_dropped;    /* events over its rate, since boot */
+    uint32_t          actions_dropped;  /* rule actions not run: no handler,
+                                           a full queue, a stop; since boot */
     uint32_t          uptime_s;         /* since its last start           */
 } addon_info_t;
 
-/** Log descriptor, the addon.stopped source, GET /api/addons. Idempotent. */
+/** Log descriptor, the addon.stopped source, GET /api/addons; reads
+ *  /data/addons and registers what each accepted add-on's manifest offers
+ *  (statuses, events, actions, values, settings: all of an add-on or
+ *  none). Before the settings apply pass. Idempotent. */
 esp_err_t addon_manager_init(void);
 
-/** Read /data/addons and start the add-ons on the addon_run task. */
+/** Start the add-ons on the addon_run task. */
 esp_err_t addon_manager_start(void);
 
 /** Stop every add-on (sleep): their VMs are deleted. Waits 3 s at most. */

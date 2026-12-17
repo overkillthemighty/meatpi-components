@@ -59,6 +59,7 @@ static const char *TAG = "addon_manager";
 typedef enum
 {
     ADDON_MSG_STOP_ALL = 1,             /* sleep: every add-on stops      */
+    ADDON_MSG_WAKE,                     /* an action waits (addon_reg.c)  */
 } addon_msg_kind_t;
 
 typedef struct
@@ -100,6 +101,22 @@ addon_slot_t *addon_slot(uint8_t i)
 uint8_t addon_slot_index(const addon_slot_t *s)
 {
     return (uint8_t)(s - s_slots);
+}
+
+size_t addon_slot_count(void)
+{
+    return s_n_slots;
+}
+
+void addon_wake(void)
+{
+    addon_msg_t msg = { .kind = ADDON_MSG_WAKE };
+
+    /* never waits: a full inbox is looked at anyway */
+    if (s_inbox != NULL)
+    {
+        (void)xQueueSend(s_inbox, &msg, 0);
+    }
 }
 
 int64_t addon_now_ms(void)
@@ -156,10 +173,13 @@ static void publish_stopped(const addon_slot_t *s)
     (void)event_manager_publish(&ev);
 }
 
-/** The engine stops @p s for @p why: its VM goes, then it starts again in
- *  10 s, or stays off until the next boot after its third crash in 10 min. */
-static void crash(addon_slot_t *s, addon_reason_t why)
+/** The engine stops @p s for @p why: its statuses go false and its values
+ *  missing, its VM goes, then it starts again in 10 s, or stays off until
+ *  the next boot after its third crash in 10 min. */
+void addon_crash(addon_slot_t *s, addon_reason_t why)
 {
+    addon_reg_stopped(s);
+
     size_t left = addon_vm_stop(s);
     int64_t now = addon_now_ms();
     bool off = addon_crash_record(&s->crashes, now);
@@ -239,6 +259,8 @@ static void start_one(addon_slot_t *s)
     }
 
     s->detail[0] = '\0';
+    s->warnings = 0;
+    s->undeclared_warned = false;
 
     addon_reason_t why = addon_vm_start(s, src, len);
 
@@ -246,7 +268,7 @@ static void start_one(addon_slot_t *s)
 
     if (why != ADDON_REASON_NONE)
     {
-        crash(s, why);
+        addon_crash(s, why);
         return;
     }
 
@@ -288,11 +310,11 @@ static void read_manifest(addon_slot_t *s)
         snprintf(s->detail, sizeof(s->detail), "its id is not the name of "
                  "its folder");
     }
-    else if (event_manager_source_declared(s->man.id))
+    else if (!addon_reg_hooks(s))
     {
-        /* its events would speak for a component of the firmware */
-        snprintf(s->detail, sizeof(s->detail), "the id %s is taken by the "
-                 "firmware", s->man.id);
+        /* its id or a status is the firmware's (its events would speak
+           for a component), or it asks for more than is free: refused
+           whole, nothing of it registered (s->detail says why) */
     }
     else
     {
@@ -346,6 +368,7 @@ static void stop_all(addon_reason_t why)
 
         if (s->vm != NULL || s->state == ADDON_STATE_CRASHED)
         {
+            addon_reg_stopped(s);
             (void)addon_vm_stop(s);
             s->restart_ms = 0;
             set_state(s, ADDON_STATE_STOPPED, why, "");
@@ -371,7 +394,7 @@ static void run_due(int64_t now)
 
         if (why != ADDON_REASON_NONE)
         {
-            crash(s, why);
+            addon_crash(s, why);
         }
 
         now = addon_now_ms();
@@ -394,6 +417,11 @@ static TickType_t next_wait(void)
     int64_t now = addon_now_ms();
     int64_t due = now + 1000; /* a look at least every second */
     int64_t t;
+
+    if (addon_reg_actions_waiting())
+    {
+        return 0;
+    }
 
     if (addon_timers_next(&s_timers, &t) && t < due)
     {
@@ -439,6 +467,8 @@ static void addon_task(void *arg)
 
         if (!s_halted)
         {
+            /* the rules' actions first: a rule waits on them */
+            addon_reg_run_actions(inbox_waiting);
             run_due(addon_now_ms());
         }
     }
@@ -470,6 +500,23 @@ esp_err_t addon_manager_init(void)
     s_inited = true;
     (void)log_manager_register(&LOG);
     (void)event_manager_declare_source(&STOPPED);
+
+    /* the manifests here, not at start: what an add-on offers (statuses,
+       events, actions, values, settings) is registered before the settings
+       apply pass, so rules and the LED table can name it. The firmware's
+       own entries are in by now (ext_manager_init_late runs after every
+       component's init), so what is free is known */
+    addon_timers_init(&s_timers);
+    s_n_slots = 0;
+
+    if (filesystem_list(ADDON_ROOT, on_entry, NULL) == ESP_OK)
+    {
+        for (size_t i = 0; i < s_n_slots; i++)
+        {
+            read_manifest(&s_slots[i]);
+        }
+    }
+
     return addon_http_register();
 }
 
@@ -480,20 +527,10 @@ esp_err_t addon_manager_start(void)
         return ESP_OK;
     }
 
-    addon_timers_init(&s_timers);
-    s_n_slots = 0;
-
-    esp_err_t err = filesystem_list(ADDON_ROOT, on_entry, NULL);
-
-    if (err != ESP_OK || s_n_slots == 0)
+    if (s_n_slots == 0)
     {
         ESP_LOGI(TAG, "no add-ons in " ADDON_ROOT);
         return ESP_OK;
-    }
-
-    for (size_t i = 0; i < s_n_slots; i++)
-    {
-        read_manifest(&s_slots[i]);
     }
 
     s_inbox = xQueueCreateStatic(ADDON_INBOX_LEN, sizeof(addon_msg_t),
@@ -558,6 +595,7 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->cpu_permille = addon_cpu_duty(&s->cpu, now);
         a->crashes = s->crashes.total;
         a->emits_dropped = s->emit_dropped;
+        a->actions_dropped = s->actions_dropped;
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

@@ -23,7 +23,8 @@
 /**
  * @file addon_vm.c
  * @brief Every entry into an add-on's Berry VM: creation, the main file,
- *        a timer's callback, deletion. Each runs on the addon_run task
+ *        a timer's callback, an action's handler, deletion. Each runs on
+ *        the addon_run task
  *        inside one protected call, under a deadline (the VM's
  *        observability hook, every 4096 instructions) and with the VM's
  *        heap charged to the add-on (the Berry heap hook).
@@ -62,6 +63,7 @@ static vm_body_t s_body EXT_RAM_BSS_ATTR;
 static const char *s_src EXT_RAM_BSS_ATTR;
 static size_t s_src_len EXT_RAM_BSS_ATTR;
 static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
+static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 
 /* ---- the heap hook: charges the add-on whose VM runs ------------------- */
 
@@ -257,6 +259,7 @@ static void body_setup(bvm *vm)
 
     block_modules(vm);
     addon_bind_register(vm);
+    addon_bind_hooks_register(vm);
 
     int64_t t0 = esp_timer_get_time();
     int r = be_loadbuffer(vm, s->man.main, s_src, s_src_len);
@@ -356,6 +359,46 @@ addon_reason_t addon_vm_timer(addon_slot_t *s, const addon_timer_t *t)
                                        addon_cpu_limits(s->man.cpu).cb_limit_ms,
                                        true);
 
+    s_cur = NULL;
+    return why;
+}
+
+/* ---- an action's handler ---------------------------------------------- */
+
+static void body_action(bvm *vm)
+{
+    addon_slot_t *s = s_cur;
+
+    be_getglobal(vm, ADDON_ACT_MAP);
+    be_pushstring(vm, s->man.hooks.action[s_act->action].name);
+    be_getindex(vm, -2);
+
+    if (!be_isfunction(vm, -1))
+    {
+        be_pop(vm, 3); /* none set in this run: on_action() set the bit */
+        return;
+    }
+
+    addon_bind_push_args(vm, s_act);
+    be_call(vm, 1);
+    be_pop(vm, 4);
+}
+
+addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m)
+{
+    if (s->vm == NULL)
+    {
+        return ADDON_REASON_NONE;
+    }
+
+    s_cur = s;
+    s_act = m;
+
+    addon_reason_t why = protected_run(s, body_action,
+                                       addon_cpu_limits(s->man.cpu).cb_limit_ms,
+                                       true);
+
+    s_act = NULL;
     s_cur = NULL;
     return why;
 }

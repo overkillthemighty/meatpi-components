@@ -244,6 +244,19 @@ static void emit_values(bvm *vm)
     be_pop(vm, 2);
 }
 
+static bool declared(const addon_slot_t *s, const char *name)
+{
+    for (uint8_t i = 0; i < s->man.hooks.n_events; i++)
+    {
+        if (strcmp(s->man.hooks.event[i], name) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static int b_emit(bvm *vm)
 {
     addon_slot_t *s = cur(vm);
@@ -259,6 +272,15 @@ static int b_emit(bvm *vm)
     {
         be_raise(vm, "value_error", "emit: the name is 1 to 15 of a-z, 0-9, "
                  "_ and .");
+    }
+
+    if (!s->undeclared_warned && !declared(s, name))
+    {
+        /* still published (the event log shows it), but no rule can
+           match it: said once a run */
+        s->undeclared_warned = true;
+        ESP_LOGW(TAG, "%s: emit(\"%s\"): not in the manifest's events, so "
+                 "no rule can match it", s->man.id, name);
     }
 
     memset(&s_ev, 0, sizeof(s_ev));

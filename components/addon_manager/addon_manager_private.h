@@ -497,11 +497,34 @@ typedef struct
     struct bvm       *vm;
     bool              over_time;           /* set by the VM hook          */
     bool              oom;                 /* set by the VM hook          */
+
+    /* the hooks (addon_reg.c). The names are written at init and kept by
+       the registries; the caches are written by addon_run and read by the
+       event_manager task, both under addon_lock() */
+    bool              hooked;              /* its entries are registered  */
+    char              act_name[ADDON_ACTIONS_PER_ADDON][ADDON_HOOK_NAME_LEN];
+    char              vprefix[ADDON_ID_LEN + 1];        /* "<id>."         */
+    bool              status_on[ADDON_STATUSES_PER_ADDON];
+    addon_val_t       val[ADDON_VALUES_PER_ADDON];
+    addon_setval_t    set[ADDON_SETTINGS_PER_ADDON];    /* saved, at boot  */
+    uint8_t           handlers;            /* a bit an action: fn is set  */
+    uint32_t          gen;                 /* its run: +1 at every stop   */
+    uint32_t          actions_dropped;     /* since boot                  */
+    uint8_t           warnings;            /* W lines of this run         */
+    bool              undeclared_warned;   /* emit() of an undeclared one */
 } addon_slot_t;
 
 /* addon_manager.c */
 addon_slot_t *addon_slot(uint8_t i);
 uint8_t addon_slot_index(const addon_slot_t *s);
+size_t addon_slot_count(void);
+
+/** The engine stops @p s for @p why (addon_run only). */
+void addon_crash(addon_slot_t *s, addon_reason_t why);
+
+/** addon_run looks at its work now (an action waits). Any task, never
+ *  blocks. */
+void addon_wake(void);
 int64_t addon_now_ms(void);
 void addon_lock(void);
 void addon_unlock(void);
@@ -522,10 +545,77 @@ size_t addon_vm_stop(addon_slot_t *s);
 /** The add-on whose VM runs now (NULL outside a call). */
 addon_slot_t *addon_vm_current(void);
 
+/** Run action @p m's handler in @p s's VM (addon_run). */
+addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m);
+
 /* addon_bind.c: the add-on's bindings, inside a protected call */
 void addon_bind_register(struct bvm *vm);
 void addon_bind_forget_timer(struct bvm *vm, uint32_t id);
 extern const char ADDON_CB_MAP[];
+
+/* addon_bind_hooks.c: set_status, on_action, set_value, clear_value,
+   settings */
+void addon_bind_hooks_register(struct bvm *vm);
+
+/** Push the handler's argument: a map of @p m's arguments. */
+void addon_bind_push_args(struct bvm *vm, const addon_act_msg_t *m);
+extern const char ADDON_ACT_MAP[];
+
+/* addon_reg.c: the hooks' glue */
+
+/** Register @p s's statuses, events, actions, values and settings, all or
+ *  none (init, before the settings apply pass). false: @p s is refused,
+ *  with the sentence in s->detail. */
+bool addon_reg_hooks(addon_slot_t *s);
+
+/** @p s stopped, crashed or went to sleep (addon_run, before its VM is
+ *  deleted): its statuses go false, its values missing, its handlers and
+ *  waiting actions go. */
+void addon_reg_stopped(addon_slot_t *s);
+
+/** The trampolines' targets (event_manager's task): never a VM, never a
+ *  wait beyond the lock. */
+bool addon_reg_status(uint8_t k);
+esp_err_t addon_reg_action(uint8_t k, const struct cJSON *with);
+
+/** Whether an action waits for addon_run. */
+bool addon_reg_actions_waiting(void);
+
+/** Run up to ADDON_ACTQ_LEN waiting actions (addon_run). @p stop_waits:
+ *  ask before each, a stop goes first. */
+void addon_reg_run_actions(bool (*stop_waits)(void));
+
+/** What GET /api/addons shows of add-on @p i's hooks. */
+typedef struct
+{
+    uint8_t             n_status;
+    uint8_t             n_actions;
+    uint8_t             n_values;
+    bool                hooked;
+    addon_status_decl_t status[ADDON_STATUSES_PER_ADDON];
+    bool                status_on[ADDON_STATUSES_PER_ADDON];
+    char                action[ADDON_ACTIONS_PER_ADDON][ADDON_HOOK_NAME_LEN];
+    char                action_label[ADDON_ACTIONS_PER_ADDON][ADDON_LABEL_LEN];
+    bool                handler[ADDON_ACTIONS_PER_ADDON];
+    addon_value_decl_t  value[ADDON_VALUES_PER_ADDON];
+    addon_val_t         val[ADDON_VALUES_PER_ADDON];
+    uint32_t            actions_dropped;
+    char                settings[ADDON_SETTINGS_NAME_LEN]; /* "" none   */
+} addon_hooks_view_t;
+
+void addon_reg_view(uint8_t i, addon_hooks_view_t *out);
+
+/* addon_settings.c */
+
+/** The settings descriptor addon_<id> (none without settings); the
+ *  defaults in s->set. */
+esp_err_t addon_settings_register(addon_slot_t *s);
+
+/** The descriptor's name for @p slot ("" without one). */
+const char *addon_settings_name(uint8_t slot);
+
+/** on_apply of add-on @p slot's descriptor (the trampoline's target). */
+esp_err_t addon_settings_apply(uint8_t slot, const struct cJSON *settings);
 
 /* addon_http.c */
 esp_err_t addon_http_register(void);

@@ -5,7 +5,11 @@ idf_component_register(
     SRCS "addon_manager.c"
          "addon_vm.c"
          "addon_bind.c"
+         "addon_bind_hooks.c"
          "addon_http.c"
+         "addon_reg.c"
+         "addon_settings.c"
+         "addon_tramp.c"
          "addon_json.c"
          "addon_manifest.c"
          "addon_manifest_hooks.c"
@@ -15,9 +19,11 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # berry: the VMs and the heap hook; event_manager: emit, the
-    # addon.stopped source; filesystem: /data/addons; ext_manager: the
-    # boot hooks; http_server_manager: GET /api/addons
-    PRIV_REQUIRES berry event_manager ext_manager filesystem
+    # addon.stopped source, an add-on's statuses, events, actions and
+    # values; settings_manager: an add-on's settings descriptor;
+    # filesystem: /data/addons; ext_manager: the boot hooks;
+    # http_server_manager: GET /api/addons
+    PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   http_server_manager log_manager esp_timer esp_http_server
 )
 ext_manager_register_extension(addon_manager)
