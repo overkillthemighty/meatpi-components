@@ -47,8 +47,11 @@
  *     *_init: settings can still register, bridge_manager's registry
  *     exists, nothing is started. Runs every pack's init_early first,
  *     then every pack's init.
- *   - ext_manager_init_late()  right after event_manager_init: sources,
- *     actions and values can be registered.
+ *   - ext_manager_init_late()  after every component's init, right
+ *     before the settings apply pass: event_manager's registries hold
+ *     the firmware's own entries, and sources, actions, values, statuses
+ *     and settings can still be registered (rules and settings are
+ *     checked in the apply pass, so they see them).
  *   - ext_manager_start()      the start phase, after can_manager_start
  *     (the bus handle exists) and before bridge_manager pulls its
  *     endpoints.
@@ -120,7 +123,8 @@ typedef struct
 /** Every pack's init_early, then every pack's init. */
 esp_err_t ext_manager_init(void);
 
-/** Every pack's init_late (event_manager's registries are open). */
+/** Every pack's init_late (the firmware's own registrations are in; the
+ *  registries and settings are still open). */
 esp_err_t ext_manager_init_late(void);
 
 /** Every pack's start (CAN is running by now). */

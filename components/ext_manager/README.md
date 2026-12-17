@@ -44,7 +44,7 @@ on the link) and calls each phase's hooks from main:
 | main calls | when | the packs' hooks |
 |---|---|---|
 | `ext_manager_init()` | after the core managers' `*_init`: settings can still register, nothing is started | every `init_early`, then every `init` |
-| `ext_manager_init_late()` | right after `event_manager_init` | `init_late`: sources, actions, values, HTTP routes |
+| `ext_manager_init_late()` | after every component's init, right before `settings_manager_start` (2026-12-17; right after `event_manager_init` before): the firmware's own sources, actions, values and statuses are registered, so a pack sees what is free and which names are taken | `init_late`: sources, actions, values, statuses, settings, HTTP routes |
 | `ext_manager_start()` | after `can_manager_start`, before `bridge_manager` pulls its endpoints | `start` |
 | `ext_manager_start_late()` | right before `event_manager_start`: USB, the console and the filesystem are up | `start_late` |
 | `ext_manager_stop()` | the ordered shutdown before sleep, after `uds_manager_stop`, before `can_manager_stop` | every `on_sleep` (all packs still up), then every `stop` in reverse order |
