@@ -24,6 +24,12 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_source_declared(source)` (2026-12-16): whether any event
   of that source is declared; a publisher that takes its source name from
   outside (the add-on engine, an add-on's id) refuses a component's.
+- `event_manager_room(out)` / `event_manager_name_used(name)`
+  (2026-12-17): the free entries of the four registries, and whether a
+  name is taken (a source of that name, an action or a value that is it
+  or begins with `<name>.`, a status with that id). The add-on engine
+  checks both before it registers an add-on's entries, so an add-on
+  registers whole or not at all, and never under a component's name.
 - `event_manager_register_value_age(name, age)` (2026-12-03): the age of a
   registered value's values, for a while-rule's `fresh_s`; optional.
 - `event_manager_reapply(action)` (2026-12-03): the owner of what active

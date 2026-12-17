@@ -230,6 +230,28 @@ esp_err_t event_manager_declare_source(const em_source_decl_t *decl);
 bool event_manager_source_declared(const char *source);
 esp_err_t event_manager_register_action(const em_action_t *action);
 
+/** The free entries of each registry (2026-12-17). */
+typedef struct
+{
+    uint16_t sources;           /* events that may still be declared       */
+    uint16_t actions;
+    uint16_t values;            /* pull values (a prefix is one entry)     */
+    uint16_t statuses;          /* status providers                        */
+} event_manager_room_t;
+
+/** What is still free in the four registries: a component that registers
+ *  several entries at once (the add-on engine) checks that all of them fit
+ *  before it registers the first. Any task; the registries are written at
+ *  boot only. */
+void event_manager_room(event_manager_room_t *out);
+
+/** True when @p name is in use (2026-12-17): a source of that name, an
+ *  action or a pull value that is @p name or begins with "<name>.", or a
+ *  status provider with that id. A registrant that takes its names from
+ *  outside (an add-on's id, its status ids) refuses one that is taken
+ *  before it registers anything. Any task. */
+bool event_manager_name_used(const char *name);
+
 /**
  * Register a pull-value provider: templates resolve `${<name>}` through
  * it at dispatch time (dispatcher context, bounded; NO flash access).

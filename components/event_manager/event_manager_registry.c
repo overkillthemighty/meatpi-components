@@ -297,6 +297,57 @@ void event_manager_capacity(size_t *src_used, size_t *src_cap,
     }
 }
 
+void event_manager_room(event_manager_room_t *out)
+{
+    if (out != NULL)
+    {
+        out->sources = (uint16_t)(EM_SOURCES_MAX - s_n_sources);
+        out->actions = (uint16_t)(EM_ACTIONS_MAX - s_n_actions);
+        out->values = (uint16_t)(EM_VALUES_MAX - s_n_values);
+        out->statuses = (uint16_t)(EM_STATUS_MAX - em_status_count());
+    }
+}
+
+/* @p have is @p name, or begins with "<name>." */
+static bool in_space(const char *have, const char *name, size_t len)
+{
+    return strncmp(have, name, len) == 0 &&
+           (have[len] == '\0' || have[len] == '.');
+}
+
+bool event_manager_name_used(const char *name)
+{
+    size_t len = (name != NULL) ? strlen(name) : 0;
+
+    if (len == 0)
+    {
+        return false;
+    }
+
+    if (event_manager_source_declared(name) || em_status_find(name) != NULL)
+    {
+        return true;
+    }
+
+    for (int i = 0; i < s_n_actions; i++)
+    {
+        if (in_space(s_actions[i].name, name, len))
+        {
+            return true;
+        }
+    }
+
+    for (int i = 0; i < s_n_values; i++)
+    {
+        if (in_space(s_values[i].name, name, len))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 int em_source_count(void) { return s_n_sources; }
 int em_action_count(void) { return s_n_actions; }
 int em_value_count(void)  { return s_n_values; }
