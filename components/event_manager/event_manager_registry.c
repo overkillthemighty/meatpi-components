@@ -85,6 +85,19 @@ esp_err_t event_manager_declare_source(const em_source_decl_t *decl)
     return ESP_OK;
 }
 
+bool event_manager_source_declared(const char *source)
+{
+    for (int i = 0; source != NULL && i < s_n_sources; i++)
+    {
+        if (strcmp(s_sources[i].source, source) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 esp_err_t event_manager_register_action(const em_action_t *action)
 {
     if (action == NULL || action->name == NULL || action->run == NULL)

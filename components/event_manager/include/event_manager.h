@@ -222,6 +222,12 @@ void event_manager_before_restart(void);
 /* ---- the four registries ------------------------------------------------------- */
 
 esp_err_t event_manager_declare_source(const em_source_decl_t *decl);
+
+/** True when an event of @p source (any name) is declared (2026-12-16):
+ *  a publisher that takes its source name from outside (an add-on's id)
+ *  refuses one that would speak for a component. Any task; the registry
+ *  is written at boot only. */
+bool event_manager_source_declared(const char *source);
 esp_err_t event_manager_register_action(const em_action_t *action);
 
 /**

@@ -21,6 +21,9 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_declare_source(decl)` / `_register_action(action)` /
   `_register_value(name, read)`: the three registries (static writes, any
   time after the component's own init; a name ending in `.` is a prefix).
+- `event_manager_source_declared(source)` (2026-12-16): whether any event
+  of that source is declared; a publisher that takes its source name from
+  outside (the add-on engine, an add-on's id) refuses a component's.
 - `event_manager_register_value_age(name, age)` (2026-12-03): the age of a
   registered value's values, for a while-rule's `fresh_s`; optional.
 - `event_manager_reapply(action)` (2026-12-03): the owner of what active
