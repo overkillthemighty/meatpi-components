@@ -19,15 +19,17 @@ cannot hold the CPU, and cannot speak for a component of the firmware.
 
 It is part of the base build and joins the boot as a component pack of
 ext_manager (`WICAN_EXTENSION(addon_manager, 1000, ...)`): its init runs in
-`ext_manager_init_late()` (after `event_manager_init`), its start in
-`ext_manager_start_late()` (before `event_manager_start`), its stop in
-`ext_manager_stop()` (sleep). main calls nothing of it. Without a
-`/data/addons` folder it creates no task.
+`ext_manager_init_late()` (after every component's init, before the
+settings apply pass), its start in `ext_manager_start_late()` (before
+`event_manager_start`), its stop in `ext_manager_stop()` (sleep). main
+calls nothing of it. Without a `/data/addons` folder it creates no task.
 
-This is Phase 2 of the design (Discussion #1135): the engine core and the
-bindings an add-on needs to run on its own. Rule actions, status rows,
-values, settings, the serial port and installing a `.wca` package come in
-later phases.
+Phase 2 of the design (Discussion #1135) is the engine core and the
+bindings an add-on needs to run on its own. Phase 3 (2026-12-17) lets an
+add-on take part the way a component does: it offers **statuses, events,
+rule actions, values and settings**, declared in its manifest and
+registered at init (below, "What an add-on offers the firmware"). The
+serial port and installing a `.wca` package come in later phases.
 
 ### The manifest
 
@@ -55,9 +57,65 @@ later phases.
 | `resources.internal_kb` | 0 | must be 0 |
 | `resources.cpu` | `low` | `low`: 50 ms a callback, 5 % of every 10 s; `normal`: 200 ms, 20 % |
 
+| `statuses` | `[]` | up to 4 `{id, label}`; below |
+| `events` | `[]` | up to 8 names; below |
+| `actions` | `[]` | up to 4 `{name, label}`; below |
+| `values` | `[]` | up to 16 `{name, unit}`; below |
+| `settings` | `[]` | up to 12 `{key, type, default, min, max, label}`; below |
+
 Other keys are skipped, so a newer manifest loads. A refused manifest
 leaves the add-on `invalid` with one sentence saying why (GET
 `/api/addons`, and a W line).
+
+### What an add-on offers the firmware (the hooks)
+
+```json
+{
+  "id": "demo",
+  "statuses": [ { "id": "demo_ready", "label": "Demo ready" } ],
+  "events":   [ "tick", "button" ],
+  "actions":  [ { "name": "ping", "label": "Ping the demo" } ],
+  "values":   [ { "name": "count", "unit": "" } ],
+  "settings": [ { "key": "interval_s", "type": "int", "default": 10,
+                  "min": 1, "max": 3600, "label": "Interval" } ]
+}
+```
+
+| Key | Registered as | Rules |
+|---|---|---|
+| `statuses` | `event_manager_register_status(id, label, ...)`: `${status.demo_ready}` in a rule's `when` or a template, `status.changed {id, ready}`, the Status LED's table | `id` is the add-on's id, or its id, `_` and more (15 characters of `a-z 0-9 _` at most); `label` 31 characters at most (the id when left out). Starts false |
+| `events` | the source `<id>` with these names: a rule matches `on: "demo.tick"` | each 1 to 15 of `a-z 0-9 _`. `emit()` of a name not declared is still published (the event log shows it) but no rule can match it: one W line a run says so |
+| `actions` | the action `<id>.<name>` (`demo.ping`; event_manager's names are `<owner>.<verb>`) | `name` 1 to 15 of `a-z 0-9 _`, `label` 31 characters at most. Not undoable, not for a rule that runs asleep |
+| `values` | one prefix reader `<id>.` for all of them: `${demo.count}` | `name` 1 to 15 of `a-z 0-9 _`, `unit` 7 characters at most. Missing (not found) until `set_value()` |
+| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional), `bool` or `string` (63 characters at most); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). `real` is refused: the firmware's settings have no real type yet (settings_field_t). The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
+
+Each list's items must have different names. **An add-on registers whole
+or not at all**: before it registers anything the engine checks
+- that its id and its status ids are no name of the firmware's
+  (`event_manager_name_used()`: a source of that name, an action or a value
+  that is it or begins with `<name>.`, a status with that id):
+  `the id autopid is taken by the firmware`, `status wifi_x is taken by the
+  firmware`;
+- that each registry has room for all of it (`event_manager_room()`,
+  `settings_manager_capacity()`, and the engine's own totals below):
+  `statuses: the firmware has room for 3 more, this asks for 4`.
+
+Either refusal leaves it `invalid` with that sentence and nothing of it
+registered. The registries are init-time: a script cannot add a status
+or an action at run time, it drives what its manifest declared.
+
+**The engine's totals**, all add-ons together: 8 statuses, 8 actions, 8
+value readers (one an add-on) and 8 declared events. A status reader and
+an action's run take no context argument in event_manager's API, so each
+takes one of a fixed set of trampolines (`addon_tramp.c`: `st0..st7`,
+`act0..act7`; a `void *ctx` upstream would remove them); and the
+registries are shared with the firmware (40 sources, 24 actions, 24
+values, 16 statuses): add-ons register after every component (see the
+start of this README), and the totals keep what is left from going to
+add-ons alone. Measured on this base (2026-12-17, the WiCAN PRO build):
+the firmware registers 30 sources, 15 actions, 9 values and 8 statuses, so
+the room is 10, 9, 15 and 8; the engine's totals are the smaller number
+for each but statuses, where both are 8.
 
 ### The bindings
 
@@ -69,6 +127,16 @@ leaves the add-on `invalid` with one sentence saying why (GET
 | `after(ms, fn)` → id | `fn()` once, `ms` from now (0 to a day) |
 | `cancel(id)` → bool | stops a timer of the add-on's own |
 | `emit(name [, {key: value}])` → bool | publishes an event whose source is the add-on's id, whatever it asks for; `name` 1 to 15 of `a-z 0-9 _ .`; up to 6 values (numbers, bools, texts of 47 characters); 10 events a second, bursts of 20 (past that the event is dropped and counted, never queued, so the firmware's own events keep their place); false while the event manager does not run (the main file runs before it starts) |
+| `set_status(id, on)` → bool | sets a status of its manifest; the LED and rules see it within half a second (`event_manager_status_changed()`). false and a W line for an id its manifest does not declare |
+| `on_action(name, fn)` | `fn(args)` runs when a rule runs `<id>.<name>`; `args` is a map of the rule's rendered `with` (texts of 47 characters at most, numbers, bools; a template such as `"${n}"` arrives as a text, `int(args["n"])`; lists, objects and null are left out; 8 keys at most). One handler an action: a second call replaces it. A name its manifest does not declare raises `value_error` |
+| `set_value(name, v)` → bool | sets a value of its manifest (a number, a bool, a text of 47 characters at most): readers see it at once. false and a W line when undeclared or of another type |
+| `clear_value(name)` → bool | the value goes missing (a template or `when` sees it as not found) |
+| `settings()` → map | its saved settings, the defaults filled in (a change is applied at the next boot, as every setting of the firmware's; settings_manager has no live hook) |
+
+Not `status`, `set` and `clear`: a global the add-on assigns
+(`status = 1`) replaces the binding of that name, and `set` and `clear`
+say nothing of what they set. The W lines of these bindings are 10 a run
+at most.
 
 Each add-on has 16 timers at most (128 in all: 8 add-ons never run
 short). Event keys are kept for good (event_manager keeps the pointer);
@@ -84,8 +152,34 @@ deletes its VM: there they would run outside the protected call and
 without a deadline.
 
 An add-on's events can be seen in `GET /api/events/log`. A rule matches
-declared events only, and Phase 3 declares an add-on's events from its
-manifest.
+declared events only: the manifest's `events`.
+
+### How the hooks reach the add-on
+
+The readers never enter a VM. A status, a value and the settings are C
+copies in the add-on's slot (PSRAM), written by the bindings on
+`addon_run` and read under the engine's spinlock by the event_manager
+task: a status reader reads a bool, the value reader copies one value and
+renders it. A rule's action is fire and forget: its run (on the
+dispatcher, inline) copies the rendered `with` into the engine's action
+queue (16, PSRAM) and returns; `addon_run` runs the handler later in the
+add-on's VM, under the same deadline and CPU share as a timer's callback.
+The action never waits: it answers
+- `ESP_ERR_INVALID_STATE` while the add-on is not running (stopped,
+  crashed, disabled, starting), so the rule's log line says why;
+- `ESP_ERR_NOT_FOUND` before `on_action()` named a handler, and
+  `ESP_ERR_NO_MEM` when the queue is full: both dropped and counted
+  (`actions_dropped` in `GET /api/addons`), as is an action queued for a
+  run of the add-on that ended before it ran.
+
+**When an add-on stops** (crashed, disabled, sleep): first, under the
+lock, its statuses go false (each one that was on gets a
+`status_changed` hint: the LED and `status.changed` follow), its values
+go missing, its handlers and its waiting actions go and its run number
+moves on; then its VM is deleted. Its source, statuses, actions and value
+reader stay registered (the registries are init-time). When it starts
+again its handlers are gone until its main file sets them, and its
+caches start empty.
 
 ### Limits and what happens past them
 
@@ -114,14 +208,19 @@ engine's buffers are PSRAM `.bss` or `heap_caps_malloc(...SPIRAM)`, and
 nothing on the add-on path calls plain `malloc`, `strdup` or cJSON (a
 plain malloc of 32 bytes or less lands in internal RAM,
 `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`): the manifest is read by a scanner
-of its own (`addon_manifest.c`) that allocates nothing.
+of its own (`addon_json.c`) that allocates nothing. The hooks keep to
+that: their caches and the action queue are PSRAM `.bss`, an action's
+arguments are copied out of the rule's cJSON (event_manager's) without
+allocating, and the settings descriptor's field table is PSRAM `.bss`
+(settings_manager's own schema JSON goes through cJSON, which main routes
+to PSRAM).
 
 ## API
 
 | Function | What |
 |---|---|
-| `addon_manager_init()` | log descriptor, the `addon.stopped` source, `GET /api/addons`; from `ext_manager_init_late()` |
-| `addon_manager_start()` | reads `/data/addons`, creates the task, which starts the add-ons; from `ext_manager_start_late()` |
+| `addon_manager_init()` | log descriptor, the `addon.stopped` source, `GET /api/addons`; reads `/data/addons` and each manifest, and registers what each accepted add-on offers (all of it or none); from `ext_manager_init_late()`, before the settings apply pass |
+| `addon_manager_start()` | creates the task, which starts the add-ons; from `ext_manager_start_late()` |
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
 | `ADDON_MAX` | 8 add-ons |
@@ -130,19 +229,25 @@ of its own (`addon_manifest.c`) that allocates nothing.
 
 ## Dependencies
 
-`PRIV_REQUIRES berry event_manager ext_manager filesystem
-http_server_manager log_manager esp_timer esp_http_server`. Its phases
-come from ext_manager, so it needs event_manager's and the HTTP server's
-init before it, and the filesystem started; main provides that order.
+`PRIV_REQUIRES berry event_manager settings_manager ext_manager
+filesystem http_server_manager log_manager esp_timer esp_http_server`.
+Its phases come from ext_manager, so it needs every component's init
+before it (event_manager's registries hold the firmware's entries, the
+HTTP server, the filesystem mounted) and the settings apply pass after
+it; main provides that order.
 
 Upstream hooks it uses, new with it: `berry_port_set_heap_hook()` (the
-berry component), `event_manager_source_declared()`, ext_manager's
-`WICAN_EXTENSION` and its two late phases. `BE_VM_OBSERVABILITY_SAMPLING`
-is 13 (it was 20; script_engine sets no hook and runs as before).
+berry component), `event_manager_source_declared()`,
+`event_manager_room()` and `event_manager_name_used()`, ext_manager's
+`WICAN_EXTENSION` and its two late phases (`init_late` after every
+component's init since 2026-12-17). `BE_VM_OBSERVABILITY_SAMPLING` is 13
+(it was 20; script_engine sets no hook and runs as before).
 
 ## Settings
 
-None. An add-on runs when its folder is there.
+The engine has none: an add-on runs when its folder is there. An add-on
+with `settings` in its manifest gets a descriptor of its own,
+`addon_<id>` (above).
 
 ## Memory footprint
 
@@ -163,16 +268,30 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (17 tests): the manifest (every key, the defaults, unknown
+`host_test/` (28 tests): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the
 crash limit (three in 10 minutes, spread out), the event-key pool (shared
-keys, each add-on's 16), the emit rate and the timer wheel (order and ties, the periodic beat with no catch-up burst,
-cancel by its owner only, the per-add-on and total limits, ids past a
-wrap).
+keys, each add-on's 16), the emit rate, the timer wheel (order and ties,
+the periodic beat with no catch-up burst, cancel by its owner only, the
+per-add-on and total limits, ids past a wrap), and the hooks: the
+manifest's hook keys (every key read, empty lists, each list's limit,
+every refusal with its sentence, each sentence within the 63 characters
+of an add-on's detail), what fits (each registry's sentence, the room the
+smaller of the registry's and the engine's), the names (`<id>.<name>`,
+status ids, a value's index from its full name), the value cache as a
+reader sees it (missing, each type, cut to the reader's room, cleared),
+a rule's `with` as the handler's arguments (types, what is left out, the
+47-character text, at most 8) and the action queue (full: refused,
+oldest first, a stopped add-on's actions dropped, the others in order).
+
+The glue (the registrations, the trampolines, the readers under the
+lock, the handler in its VM, a stop clearing the caches) runs on the
+device: `docs/addon_phase3_device.md` of the Phase 3 notes, with its
+round-trip add-on.
 
 The VM side (the deadline raised from the hook, the refused block as a
 memory error inside the protected call, the meter back to 0 after the
