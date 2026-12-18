@@ -95,6 +95,7 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
         (unsigned)a->actions_dropped, (unsigned)a->uptime_s);
     put(o, ",\"audits_dropped\":%u", (unsigned)a->audits_dropped);
     put(o, ",\"serial_errors\":%u", (unsigned)a->serial_errors);
+    put(o, ",\"logger_dropped\":%u", (unsigned)a->logger_dropped);
     put(o, ",\"permissions\":[");
 
     char name[24];

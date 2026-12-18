@@ -98,6 +98,8 @@ typedef enum
 #define ADDON_PERM_EVENTS_READ  (1u << 2) /* reserved: no binding yet      */
 #define ADDON_PERM_STORE        (1u << 3) /* store                         */
 #define ADDON_PERM_SECRETS      (1u << 4) /* reserved: no binding yet      */
+#define ADDON_PERM_LOGGER       (1u << 5) /* logger.write (2026-12-18)     */
+#define ADDON_PERM_SD           (1u << 6) /* sd: its folder on the card    */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct
@@ -133,6 +135,7 @@ typedef struct
     uint32_t          uptime_s;         /* since its last start           */
     uint32_t          audits_dropped;   /* audit() over its rate, since boot */
     uint32_t          serial_errors;    /* exceptions in serial callbacks    */
+    uint32_t          logger_dropped;   /* logger.write() refused, since boot */
     addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 
@@ -147,6 +150,16 @@ esp_err_t addon_manager_start(void);
 
 /** Stop every add-on (sleep): their VMs are deleted. Waits 3 s at most. */
 esp_err_t addon_manager_stop(void);
+
+/** Where `logger.write(name, number)` goes (2026-12-18): one number into the
+ *  data logger's params stream as source @p source (the add-on's id), name
+ *  @p name. The composition root wires it (main_glue_logger.c), so this
+ *  component does not depend on the logger. NULL (the default): the
+ *  permission's writes answer false with reason `no_logger`. Called on the
+ *  addon_run task, must not block. */
+typedef esp_err_t (*addon_logger_sink_fn)(const char *source,
+                                          const char *name, double value);
+void addon_manager_set_logger_sink(addon_logger_sink_fn fn);
 
 /** A copy of up to @p max add-ons' state. @return how many. Any task. */
 size_t addon_manager_list(addon_info_t *out, size_t max);

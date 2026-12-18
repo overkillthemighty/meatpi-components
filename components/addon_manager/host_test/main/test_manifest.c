@@ -247,10 +247,11 @@ void test_manifest_permissions(void)
     TEST_ASSERT_EQUAL(ESP_OK, parse(
         "{\"id\":\"a\",\"version\":\"1\",\"permissions\":[\"serial:10C4:ea60\","
         "\"serial:1a86:7523\",\"values.read\",\"events.read\",\"store\","
-        "\"secrets\",\"store\",\"serial:10c4:EA60\"]}"));
+        "\"secrets\",\"logger\",\"sd\",\"store\",\"serial:10c4:EA60\"]}"));
     TEST_ASSERT_EQUAL(ADDON_PERM_SERIAL | ADDON_PERM_VALUES_READ |
                       ADDON_PERM_EVENTS_READ | ADDON_PERM_STORE |
-                      ADDON_PERM_SECRETS, m.perms.bits);
+                      ADDON_PERM_SECRETS | ADDON_PERM_LOGGER |
+                      ADDON_PERM_SD, m.perms.bits);
     TEST_ASSERT_FALSE(m.perms.serial_any);
     TEST_ASSERT_EQUAL(2, m.perms.n_serial);
     TEST_ASSERT_TRUE(addon_perm_serial_ok(&m.perms, 0x10c4, 0xea60));
@@ -261,16 +262,16 @@ void test_manifest_permissions(void)
     static const char *const WANT[] =
     {
         "serial:10c4:ea60", "serial:1a86:7523", "values.read", "events.read",
-        "store", "secrets",
+        "store", "secrets", "logger", "sd",
     };
 
-    for (unsigned i = 0; i < 6; i++)
+    for (unsigned i = 0; i < 8; i++)
     {
         TEST_ASSERT_TRUE(addon_perm_name(&m.perms, i, name, sizeof(name)));
         TEST_ASSERT_EQUAL_STRING(WANT[i], name);
     }
 
-    TEST_ASSERT_FALSE(addon_perm_name(&m.perms, 6, name, sizeof(name)));
+    TEST_ASSERT_FALSE(addon_perm_name(&m.perms, 8, name, sizeof(name)));
 
     /* `serial` alone: any device; none at all: no device */
     TEST_ASSERT_EQUAL(ESP_OK, parse("{\"id\":\"a\",\"version\":\"1\","

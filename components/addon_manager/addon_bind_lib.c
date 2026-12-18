@@ -30,6 +30,8 @@
  *   random_u32() -> int              the hardware RNG (CSPRNG with RF on)
  *   random_bytes(n) -> bytes         n from 0 to 256
  *   clock() -> {epoch, valid}        the wall clock, and whether it was set
+ *   memory() -> {internal_free, internal_min_free, internal_largest,
+ *                psram_free, psram_min_free}   the heap, bytes
  *   crc(kind, data [, init]) -> int  ccitt16, modbus16, crc32; 4 KB a call
  *   sha256(data) -> bytes(32)        4 KB a call
  *   hmac_sha256(key, data) -> bytes(32)
@@ -139,6 +141,31 @@ static int b_clock(bvm *vm)
     be_pushbool(vm, valid);
     be_data_insert(vm, -3);
     be_pop(vm, 3);                      /* the instance is left */
+    be_return(vm);
+}
+
+/* one entry of memory()'s map: the map is below the key and the value */
+static void put_size(bvm *vm, const char *key, size_t v)
+{
+    be_pushstring(vm, key);
+    be_pushint(vm, (bint)v);
+    be_data_insert(vm, -3);
+    be_pop(vm, 2);
+}
+
+/* 2026-12-18: the heap as the firmware sees it, bytes; a read, no cost */
+static int b_memory(bvm *vm)
+{
+    be_newobject(vm, "map");            /* the instance, then its .p */
+    put_size(vm, "internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    put_size(vm, "internal_min_free",
+             heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    put_size(vm, "internal_largest",
+             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    put_size(vm, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    put_size(vm, "psram_min_free",
+             heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+    be_pop(vm, 1);                      /* the instance is left */
     be_return(vm);
 }
 
@@ -416,6 +443,7 @@ void addon_bind_lib_register(bvm *vm)
     be_regfunc(vm, "random_u32", b_random_u32);
     be_regfunc(vm, "random_bytes", b_random_bytes);
     be_regfunc(vm, "clock", b_clock);
+    be_regfunc(vm, "memory", b_memory);
     be_regfunc(vm, "crc", b_crc);
     be_regfunc(vm, "sha256", b_sha256);
     be_regfunc(vm, "hmac_sha256", b_hmac_sha256);

@@ -45,6 +45,8 @@ static const perm_word_t WORDS[] =
     { "events.read", ADDON_PERM_EVENTS_READ },
     { "store",       ADDON_PERM_STORE },
     { "secrets",     ADDON_PERM_SECRETS },
+    { "logger",      ADDON_PERM_LOGGER },
+    { "sd",          ADDON_PERM_SD },
 };
 
 #define N_WORDS (sizeof(WORDS) / sizeof(WORDS[0]))

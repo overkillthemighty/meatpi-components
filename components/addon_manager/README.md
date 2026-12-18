@@ -56,6 +56,7 @@ Installing a `.wca` package comes in a later phase.
 | `firmware` | | kept; checked when packages are installed (a later phase) |
 | `permissions` | `[]` | what it may use beyond the always-allowed bindings (below, "Permissions"); an unknown name refuses the manifest |
 | `resources.psram_kb` | 64 | 16 to 1024: the VM's cap |
+| `resources.sd_kb` | 1024 | 1 to 65536: the quota of its folder on the card (`sd` permission); above, or not a whole number, refuses the manifest |
 | `resources.internal_kb` | 0 | must be 0 |
 | `resources.cpu` | `low` | `low`: 50 ms a callback, 5 % of every 10 s; `normal`: 200 ms, 20 % |
 
@@ -82,6 +83,8 @@ calls `nil`). There is no prompt at run time.
 | `serial:VID:PID` | the `serial` binding, this device only (1 to 4 hex digits each, `serial:10c4:ea60`); up to 4 of them |
 | `values.read` | `value(name)` and `value_age(name)`: every value a template can name, the car's position included |
 | `store` | `store`: a small key/value file of the add-on's own |
+| `logger` | `logger.write(name, n)`: a number into the data logger's params stream as `<id>.<name>` |
+| `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
 
@@ -187,6 +190,7 @@ declared events only: the manifest's `events`.
 | `random_u32()` → int | 32 bits of the hardware RNG (`esp_random()`: a CSPRNG while the radio is on, which it always is on a WiCAN). Berry's `math.rand` is libc `rand()`: predictable, never for codes or nonces |
 | `random_bytes(n)` → bytes | `n` from 0 to 256 bytes of the same; else `value_error` |
 | `clock()` → `{epoch, valid}` | the wall clock in seconds, and whether it was set from a trusted source this boot (`rtc_manager_time_valid()`); Berry's `time.time()` cannot say that |
+| `memory()` → map | the heap, in bytes: `internal_free`, `internal_min_free`, `internal_largest` (the largest free block), `psram_free`, `psram_min_free` (`heap_caps_*` with `MALLOC_CAP_INTERNAL` and `MALLOC_CAP_SPIRAM`; a read, cheap) |
 | `crc(kind, data [, init])` → int | `ccitt16` (poly 0x1021, init 0xFFFF), `modbus16` (Modbus RTU), `crc32` (IEEE); `data` bytes or a text, 4 KB at most (else `value_error`). `init` carries a CRC on: `crc(k, b, crc(k, a))` is the CRC of `a` then `b`; it is 0 to 0xFFFF (0xFFFFFFFF for crc32), else `value_error` |
 | `sha256(data)` → bytes | 32 bytes, through PSA (as `ota_manager` does); 4 KB a call |
 | `hmac_sha256(key, data)` → bytes | RFC 2104 over the same hash (no PSA key store, so nothing is allocated); the key wiped from the stack after |
@@ -231,6 +235,47 @@ written (atomically, through `filesystem_write`) by `addon_run` between
 callbacks, at most once per 10 s with the changes in between coalesced,
 and at once when the add-on stops (a crash, sleep). A write that fails
 is tried again 10 s later; one that fails at the stop loses that change.
+
+**`logger` and `sd` (2026-12-18).** Two permissions, and `memory()` above
+(always allowed).
+
+| Binding | Permission | What |
+|---|---|---|
+| `logger.write(name, n)` → bool | `logger` | one number as `<id>.<name>` in the data logger's params stream (`memwatch.heap_free`). `name` 1 to 31 of `a-z 0-9 _` (else `value_error`); `n` an int or a real (a bool or a text raises `type_error`). 16 distinct names per add-on and 20 writes per 10 s window; past either, false |
+| `logger.error()` → text or nil | `logger` | why the last write was refused: `no_logger` (no sink wired), `names` (a 17th name), `rate`, `refused` (the logger did not take it: it is off, or its name table is full, or the value is not finite) |
+| `sd.append(name, data)` → bool | `sd` | adds `data` (a text or bytes, 16384 bytes at most) to the end of the file; creates it |
+| `sd.write(name, data)` → bool | `sd` | replaces the whole file atomically (`filesystem_write`: `<name>.tmp`, fsync, rename) |
+| `sd.read(name [, offset [, len]])` → bytes or nil | `sd` | `len` defaults to and is cut at 16384; past the end: empty bytes |
+| `sd.size(name)` → int or nil, `sd.remove(name)` → bool | `sd` | |
+| `sd.list()` → `[{name, size}]` or nil | `sd` | up to 32 files; an empty list when the folder does not exist yet |
+| `sd.free()` → int or nil | `sd` | bytes left of its quota |
+| `sd.error()` → text or nil | `sd` | why the last call failed (nil after one that worked): `no_card`, `name`, `quota`, `too_big`, `files`, `card_full`, `not_found`, `io` |
+
+The logger is behind a sink the composition root installs
+(`addon_manager_set_logger_sink()`; the firmware's `main_glue_logger.c`
+registers each (source, name) once and calls `data_logger_write()`), so
+this component does not depend on `data_logger`, and no setting is added:
+the logger's own on/off decides whether a row is kept. A refused write
+counts in `logger_dropped` of the add-on's entry in `GET /api/addons`. The
+name table and the rate window (`addon_logger_core.c`, pure) live from
+boot: a restart of the add-on does not clear them.
+
+`sd` gives an add-on one folder, `/sd/addons/<id>/`, made on the first
+write; nothing outside it is reachable. A name is 1 to 31 of `A-Z a-z 0-9
+. _ -`, not starting with `.` and not ending in `.tmp` (the atomic
+write's temp file): no `/`, so no traversal. The quota is the manifest's
+`sd_kb` (default 1024, 1 to 65536), at most 32 files, 16384 bytes a call
+(`too_big`). The folder is counted by listing it on the add-on's first use
+after each start (a temp file a cut power left is removed then), then
+tracked. A write is refused (`card_full`) while the card has under 64 MB
+free (the free space is read at most every 30 s), so an add-on never
+crowds out the data logger or the tx log. Every call opens, works and
+closes: no handle lives across calls, so a removed card or a clock step
+cannot leave a file open; no card gives `no_card`. The card is not flash,
+so plain stdio on `/sd` is right even from `addon_run`'s PSRAM stack
+(`filesystem.h`: an `/sd` call needs no internal stack). The time a call
+took is credited with `addon_vm_io()` (500 ms a call at most), so a slow
+card does not trip the CPU limit.
 
 **The serial port** (`serial` or `serial:VID:PID`; `addon_serial.c`,
 `addon_bind_serial.c`), taken through usb_acm_cli's claim (its README),
@@ -357,6 +402,7 @@ to PSRAM).
 | `addon_manager_start()` | creates the task, which starts the add-ons; from `ext_manager_start_late()` |
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
+| `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
 
 `GET /api/addons`: see the firmware's `components/HTTP_API.md` §6e12b.
@@ -364,10 +410,11 @@ to PSRAM).
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
-filesystem http_server_manager log_manager esp_timer esp_http_server
+filesystem external_storage http_server_manager log_manager esp_timer esp_http_server
 rtc_manager security_log mbedtls usb_acm_cli` (rtc_manager,
 security_log and mbedtls for the helpers: `clock()`, `audit()`,
-`sha256()`; usb_acm_cli for the serial port's claim).
+`sha256()`; usb_acm_cli for the serial port's claim; external_storage for
+`external_storage_is_mounted()`, the `sd` permission's card check).
 Its phases come from ext_manager, so it needs every component's init
 before it (event_manager's registries hold the firmware's entries, the
 HTTP server, the filesystem mounted) and the settings apply pass after
@@ -415,7 +462,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (48 tests, under AddressSanitizer and
+`host_test/` (56 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -473,6 +520,31 @@ dropped and counted when taken, even after the next start; and an
 add-on's part of `GET /api/addons` (`addon_http_json.c`): whole when it
 fits, else without its hooks and flagged `hooks_omitted`, the answer's
 head and the parts before it kept, valid JSON each time.
+
+The `logger` and `sd` rules (2026-12-18, `test_logsd.c`, 8 tests in all
+with the permission names): the logger name rule (1 to 31 of `a-z 0-9 _`,
+31 and 32 characters, case, `-`, `.`, space, non-ASCII, empty), the name
+table (16 names, a name written again is no new one, the 17th refused and
+not remembered, no write counted for it), the write rate (20 a 10 s
+window, the 21st refused, a refusal for the rate takes no name, a new
+window after 10 s, a clock that goes back, a window starting at 0), the
+reason words; the sd file name rule (the 31-character edge, `.hidden`,
+`.`, `..`, `../x`, `/`, `\`, space, `:`, the `.tmp` suffix and `.tmpx`),
+what a write is admitted for (the 16384-byte call, the card's 64 MB
+edge, the 32nd and 33rd file and a file that is there, the quota exactly
+full and one byte over, a replace counting its old size out, an append,
+the order of the refusals, the 64 MB quota), the accounting (new file,
+growth, shrink, removal, never below zero, the file count at 255, free
+bytes over the quota), the manifest's `sd_kb` (default 1024, 1 and 65536
+accepted, each of 0, 65537, -5, 1.5, a text, a bool, null, 1e999 and a
+list refused with the exact sentence `sd_kb must be a whole number from
+1 to 65536`), the two permission names (listed, near misses refused) and
+`logger_dropped` in an add-on's part of `GET /api/addons`.
+
+The `logger` and `sd` additions (2026-12-18) have no measured footprint
+yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the
+list; the slots grow by the name table, about 0.6 KB each) and one
+internal `.bss` pointer.
 
 The glue (the registrations, the trampolines, the readers under the
 lock, the handler in its VM) runs on the device: `docs/addon_phase3_device.md` of the Phase 3 notes, with its

@@ -2,9 +2,10 @@
 
 Unity tests of the engine's pure parts: `addon_manifest.c` (the manifest
 and its JSON scanner), `addon_core.c` (the PSRAM meter, the CPU window,
-the crash limit, the event-key pool, the names) and `addon_timer.c` (the
-timer wheel). The VM, the task and the HTTP route are glue and run on the
-device.
+the crash limit, the event-key pool, the names), `addon_timer.c` (the
+timer wheel), and since 2026-12-18 `addon_logger_core.c` and
+`addon_sd_core.c` (the `logger` and `sd` permissions' rules). The VM, the
+task and the HTTP route are glue and run on the device.
 
 Run:
 
@@ -42,6 +43,6 @@ Expected output (the tail):
 ./main/test_main.c:...:test_timers_ids:PASS
 
 -----------------------
-17 Tests 0 Failures 0 Ignored
+56 Tests 0 Failures 0 Ignored
 OK
 ```

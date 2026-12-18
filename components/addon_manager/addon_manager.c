@@ -278,6 +278,7 @@ static void start_one(addon_slot_t *s)
     s->detail[0] = '\0';
     s->warnings = 0;
     s->serial_why[0] = '\0';
+    s->sd.scanned = false;              /* its folder is counted again */
     s->undeclared_warned = false;
     s->src_total = (uint32_t)len;       /* load() adds to it, 96 KB in all */
     addon_kv_open(s);
@@ -653,43 +654,6 @@ esp_err_t addon_manager_stop(void)
     }
 
     return ESP_OK;
-}
-
-size_t addon_manager_list(addon_info_t *out, size_t max)
-{
-    int64_t now = addon_now_ms();
-    size_t n = 0;
-
-    addon_lock();
-
-    for (size_t i = 0; i < s_n_slots && n < max; i++, n++)
-    {
-        const addon_slot_t *s = &s_slots[i];
-        addon_info_t *a = &out[n];
-
-        memset(a, 0, sizeof(*a));
-        memcpy(a->id, s->man.id, sizeof(a->id));
-        memcpy(a->version, s->man.version, sizeof(a->version));
-        memcpy(a->detail, s->detail, sizeof(a->detail));
-        a->state = s->state;
-        a->reason = s->reason;
-        a->psram_used = (uint32_t)s->mem.used;
-        a->psram_peak = (uint32_t)s->mem.peak;
-        a->psram_cap = (uint32_t)s->man.psram_kb * 1024;
-        a->cpu = s->man.cpu;
-        a->cpu_permille = addon_cpu_duty(&s->cpu, now);
-        a->crashes = s->crashes.total;
-        a->emits_dropped = s->emit_dropped;
-        a->actions_dropped = s->hs.actions_dropped;
-        a->perms = s->man.perms;
-        a->audits_dropped = s->audits_dropped;
-        a->serial_errors = s->serial_errors;
-        a->uptime_s = (s->state == ADDON_STATE_RUNNING)
-                      ? (uint32_t)((now - s->started_ms) / 1000) : 0;
-    }
-
-    addon_unlock();
-    return n;
 }
 
 /* The engine is a pack of the base build: main calls nothing of it */

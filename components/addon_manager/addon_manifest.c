@@ -66,6 +66,18 @@ static esp_err_t parse_resources(addon_js_t *j, addon_manifest_t *m)
 
             m->psram_kb = (uint32_t)d;
         }
+        else if (fit && strcmp(key, "sd_kb") == 0)
+        {
+            /* the `sd` permission's quota (2026-12-18) */
+            if (!addon_js_number(j, &d) || d < ADDON_SD_KB_MIN ||
+                d > ADDON_SD_KB_MAX || d != (double)(uint32_t)d)
+            {
+                return addon_js_refuse(j, "sd_kb must be a whole number from 1 "
+                                       "to 65536");
+            }
+
+            m->sd_kb = (uint32_t)d;
+        }
         else if (fit && strcmp(key, "internal_kb") == 0)
         {
             if (!addon_js_number(j, &d) || d != 0.0)
@@ -246,6 +258,7 @@ esp_err_t addon_manifest_parse(const char *json, size_t len,
     memset(out, 0, sizeof(*out));
     snprintf(out->main, sizeof(out->main), "main.be");
     out->psram_kb = ADDON_PSRAM_KB_DEFAULT;
+    out->sd_kb = ADDON_SD_KB_DEFAULT;
     out->cpu = ADDON_CPU_LOW;
 
     if (len > ADDON_MANIFEST_MAX)

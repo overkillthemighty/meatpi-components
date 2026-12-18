@@ -26,6 +26,12 @@ idf_component_register(
          "addon_wire.c"
          "addon_store.c"
          "addon_core.c"
+         "addon_list.c"
+         "addon_logger_core.c"
+         "addon_bind_logger.c"
+         "addon_sd_core.c"
+         "addon_sd.c"
+         "addon_bind_sd.c"
          "addon_timer.c"
          "addon_hooks.c"
     INCLUDE_DIRS "include"
@@ -33,11 +39,14 @@ idf_component_register(
     # berry: the VMs and the heap hook; event_manager: emit, the
     # addon.stopped source, an add-on's statuses, events, actions and
     # values; settings_manager: an add-on's settings descriptor;
-    # filesystem: /data/addons (manifests, main files, load(), kv.json);
+    # filesystem: /data/addons (manifests, main files, load(), kv.json) and
+    # an add-on's folder on the card; external_storage: whether the card is
+    # mounted (the `sd` permission);
     # ext_manager: the boot hooks; http_server_manager: GET /api/addons;
     # the helpers: rtc_manager (clock), security_log (audit), mbedtls
     # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
+                  external_storage
                   http_server_manager log_manager esp_timer esp_http_server
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
 )

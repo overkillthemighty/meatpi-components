@@ -292,15 +292,19 @@ void test_hooks_http_part(void)
     (void)addon_perm_add(&a.perms, "serial:10c4:ea60");
     (void)addon_perm_add(&a.perms, "store");
     a.serial_errors = 3;
+    a.logger_dropped = 7;               /* 2026-12-18 */
+    (void)addon_perm_add(&a.perms, "logger");
+    (void)addon_perm_add(&a.perms, "sd");
     o.len = 0;
     TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
     TEST_ASSERT_TRUE(json_ok(buf, o.len, ""));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"permissions\":[\"serial:10c4:ea60\","
-                                     "\"store\"]"));
+                                     "\"store\",\"logger\",\"sd\"]"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"serial_errors\":3"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"logger_dropped\":7"));
 
     /* the first add-on too long: the head kept, the part without hooks */
-    o.cap = 660;
+    o.cap = 720;                        /* 660 before the logger fields */
     o.len = (size_t)snprintf(buf, sizeof(buf), "%s", head);
     TEST_ASSERT_EQUAL(ADDON_PART_NO_HOOKS, addon_json_part(&o, &a, &v, true));
     TEST_ASSERT_EQUAL(0, strncmp(buf, head, strlen(head)));

@@ -1,0 +1,71 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_list.c
+ * @brief addon_manager_list(): the add-ons' state as GET /api/addons shows
+ *        it (moved out of addon_manager.c, 2026-12-18, to keep that file
+ *        under 700 lines).
+ */
+#include "addon_manager.h"
+
+#include <string.h>
+
+#include "addon_manager_private.h"
+
+size_t addon_manager_list(addon_info_t *out, size_t max)
+{
+    int64_t now = addon_now_ms();
+    size_t n = 0;
+
+    addon_lock();
+
+    for (size_t i = 0; i < addon_slot_count() && n < max; i++, n++)
+    {
+        const addon_slot_t *s = addon_slot((uint8_t)i);
+        addon_info_t *a = &out[n];
+
+        memset(a, 0, sizeof(*a));
+        memcpy(a->id, s->man.id, sizeof(a->id));
+        memcpy(a->version, s->man.version, sizeof(a->version));
+        memcpy(a->detail, s->detail, sizeof(a->detail));
+        a->state = s->state;
+        a->reason = s->reason;
+        a->psram_used = (uint32_t)s->mem.used;
+        a->psram_peak = (uint32_t)s->mem.peak;
+        a->psram_cap = (uint32_t)s->man.psram_kb * 1024;
+        a->cpu = s->man.cpu;
+        a->cpu_permille = addon_cpu_duty(&s->cpu, now);
+        a->crashes = s->crashes.total;
+        a->emits_dropped = s->emit_dropped;
+        a->actions_dropped = s->hs.actions_dropped;
+        a->perms = s->man.perms;
+        a->audits_dropped = s->audits_dropped;
+        a->serial_errors = s->serial_errors;
+        a->logger_dropped = s->logger_dropped;
+        a->uptime_s = (s->state == ADDON_STATE_RUNNING)
+                      ? (uint32_t)((now - s->started_ms) / 1000) : 0;
+    }
+
+    addon_unlock();
+    return n;
+}

@@ -78,6 +78,14 @@ void test_sbuf_full(void);
 void test_sbuf_fuzz(void);
 void test_sbuf_txrate(void);
 void test_sbuf_threads(void);
+void test_logger_names(void);
+void test_logger_name_table(void);
+void test_logger_rate(void);
+void test_sd_names(void);
+void test_sd_admit(void);
+void test_sd_accounting(void);
+void test_sd_manifest_quota(void);
+void test_logger_sd_permission_names(void);
 
 void setUp(void)
 {
@@ -138,5 +146,13 @@ void app_main(void)
     RUN_TEST(test_sbuf_fuzz);
     RUN_TEST(test_sbuf_txrate);
     RUN_TEST(test_sbuf_threads);
+    RUN_TEST(test_logger_names);
+    RUN_TEST(test_logger_name_table);
+    RUN_TEST(test_logger_rate);
+    RUN_TEST(test_sd_names);
+    RUN_TEST(test_sd_admit);
+    RUN_TEST(test_sd_accounting);
+    RUN_TEST(test_sd_manifest_quota);
+    RUN_TEST(test_logger_sd_permission_names);
     UNITY_END();
 }

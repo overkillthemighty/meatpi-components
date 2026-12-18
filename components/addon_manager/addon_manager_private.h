@@ -48,6 +48,9 @@
 #define ADDON_PSRAM_KB_MIN      16
 #define ADDON_PSRAM_KB_MAX      1024
 #define ADDON_PSRAM_KB_DEFAULT  64
+#define ADDON_SD_KB_MIN         1           /* resources.sd_kb (2026-12-18) */
+#define ADDON_SD_KB_MAX         65536
+#define ADDON_SD_KB_DEFAULT     1024
 #define ADDON_TIMERS_MAX        128         /* all add-ons: 16 each        */
 #define ADDON_TIMERS_PER_ADDON  16
 #define ADDON_EVERY_MIN_MS      100
@@ -66,6 +69,7 @@
 #define ADDON_FW_LEN            24
 
 #include "addon_hooks.h"
+#include "addon_logsd.h"
 
 /* ---- the manifest (addon_manifest.c, pure) ---------------------------- */
 
@@ -77,6 +81,7 @@ typedef struct
     char              main[ADDON_MAIN_LEN];       /* "main.be" default   */
     char              firmware[ADDON_FW_LEN];     /* "" when not given   */
     uint32_t          psram_kb;
+    uint32_t          sd_kb;                  /* `sd` quota, KB      */
     addon_cpu_class_t cpu;
     uint8_t           n_permissions;          /* names in the list   */
     addon_perms_t     perms;                  /* what they grant     */
@@ -184,7 +189,8 @@ typedef enum
 } addon_perm_result_t;
 
 /** Grant permission @p name in @p p: `serial`, `serial:VID:PID` (1 to 4
- *  hex digits each), `values.read`, `events.read`, `store`, `secrets`.
+ *  hex digits each), `values.read`, `events.read`, `store`, `secrets`,
+ *  `logger`, `sd`.
  *  A name given twice is granted once. */
 addon_perm_result_t addon_perm_add(addon_perms_t *p, const char *name);
 
@@ -386,6 +392,16 @@ typedef struct
     size_t            kv_len;
     bool              kv_dirty;
     int64_t           kv_written_ms;
+
+    /* `logger` (addon_bind_logger.c): its name table and write rate, kept
+       from boot (a restart does not clear them), the refusals counted */
+    addon_logger_t    logger;
+    uint32_t          logger_dropped;
+    char              logger_why[12];  /* logger.error(): "" none      */
+
+    /* `sd` (addon_sd.c): what its folder holds, scanned on first use */
+    addon_sd_acct_t   sd;
+    char              sd_why[12];      /* sd.error(): "" none          */
 } addon_slot_t;
 
 /* addon_manager.c */
@@ -465,6 +481,31 @@ void addon_kv_flush(addon_slot_t *s, bool force);
 
 /** Written if it changed, then its memory freed (a stop). */
 void addon_kv_close(addon_slot_t *s);
+
+/* addon_bind_logger.c, addon_bind_sd.c: the modules of the `logger` and `sd`
+   permissions (2026-12-18); addon_sd.c: what `sd` does on the card. Each
+   operation answers NULL, or the sd.error() word, and keeps it in
+   s->sd_why. The pointers they hand out are good until the next call. */
+void addon_bind_logger_register(struct bvm *vm);
+void addon_bind_sd_register(struct bvm *vm);
+
+typedef struct
+{
+    char     name[ADDON_SD_NAME_MAX + 1];
+    uint32_t size;
+} addon_sd_entry_t;
+
+const char *addon_sd_append(addon_slot_t *s, const char *name,
+                            const uint8_t *data, size_t len);
+const char *addon_sd_write(addon_slot_t *s, const char *name,
+                           const uint8_t *data, size_t len);
+const char *addon_sd_read(addon_slot_t *s, const char *name, uint32_t off,
+                          uint32_t len, const uint8_t **data, size_t *n);
+const char *addon_sd_size(addon_slot_t *s, const char *name, uint32_t *size);
+const char *addon_sd_remove(addon_slot_t *s, const char *name);
+const char *addon_sd_list(addon_slot_t *s, const addon_sd_entry_t **out,
+                          size_t *n);
+const char *addon_sd_free_bytes(addon_slot_t *s, uint32_t *out);
 
 /* addon_serial.c: the serial port of an add-on (one at a time), through
    usb_acm_cli's claim; addon_bind_serial.c: the `serial` binding */

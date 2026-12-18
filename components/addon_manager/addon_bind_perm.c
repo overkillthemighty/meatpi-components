@@ -32,6 +32,8 @@
  *   store         store.get(k) -> value | nil, store.set(k, v) -> bool,
  *                 store.remove(k) -> bool, store.keys() -> list
  *   serial        the serial module (addon_bind_serial.c)
+ *   logger        the logger module (addon_bind_logger.c)
+ *   sd            the sd module (addon_bind_sd.c)
  *
  * value() reads what a template reads (event_manager_value_read()): a
  * provider's cache, never another VM. Another add-on's values are not
@@ -328,6 +330,16 @@ void addon_bind_perm_register(bvm *vm, const addon_perms_t *p)
     if ((p->bits & ADDON_PERM_SERIAL) != 0)
     {
         addon_bind_serial_register(vm);     /* addon_bind_serial.c */
+    }
+
+    if ((p->bits & ADDON_PERM_LOGGER) != 0)
+    {
+        addon_bind_logger_register(vm);     /* addon_bind_logger.c */
+    }
+
+    if ((p->bits & ADDON_PERM_SD) != 0)
+    {
+        addon_bind_sd_register(vm);         /* addon_bind_sd.c */
     }
 
     /* events.read and secrets: accepted names, no binding yet */
