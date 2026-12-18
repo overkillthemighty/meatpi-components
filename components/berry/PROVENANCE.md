@@ -37,7 +37,17 @@ bindings: `components/uds_manager/TASK_uds_manager.md` §5 and
    `compile(..., "file")` would otherwise open /data from the VM's PSRAM
    stack, which aborts); a heap hook in `berry_esp_port.c`,
    `berry_port_set_heap_hook()` in the new `include/berry_port.h`.
-6. **CMakeLists.txt (NEW):** IDF component; compiles `src/*.c` +
+6. **2026-12-18, a store to a builtin's name:** the builtins are a const
+   table in flash (`generate/be_fixed_m_builtin.h`), and upstream's
+   compiler turns a top-level `def open()`, `print = nil`, `var map = 1`
+   or `class list` into a `SETGBL` on the builtin's own slot. On the
+   device that write to flash is a cache error ("Dbus write to cache
+   rejected") that resets the chip. `be_code.c` now gives such a store a
+   new global of the same name (`gbl_store_idx`), which shadows the
+   builtin from then on, as upstream behaves when the table is in RAM;
+   `be_vm.c`'s `SETGBL` raises `internal_error` instead of writing below
+   the builtin count. Host suite: `host_test/`.
+7. **CMakeLists.txt (NEW):** IDF component; compiles `src/*.c` +
    `default/{be_port,be_modtab}.c` + `berry_esp_port.c`; includes
    `src`, `default`, `include`, `generate`. Third-party -Werror
    relaxations.
