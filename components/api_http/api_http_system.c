@@ -102,6 +102,7 @@ static esp_err_t status_handler(httpd_req_t *req)
 
     cJSON_AddNumberToObject(resp, "boot_count", boot_count);
     cJSON_AddNumberToObject(resp, "unexpected_resets", unexpected);
+    api_recovery_add_status(resp); /* recovery mode (2026-12-18) */
 
     /* the USB connector summary (2026-10-13): what is on the connector and
        its one-line state, for the header pill and the ESPNetLink bar;

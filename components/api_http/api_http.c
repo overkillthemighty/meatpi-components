@@ -671,6 +671,11 @@ esp_err_t api_http_init(void)
         err = api_http_register_datapath();
     }
 
+    if (err == ESP_OK)
+    {
+        err = api_http_register_recovery();
+    }
+
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "route registration failed: %s", esp_err_to_name(err));

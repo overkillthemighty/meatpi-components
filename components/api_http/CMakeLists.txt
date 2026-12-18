@@ -6,6 +6,7 @@ idf_component_register(
          "api_http_datapath.c"
          "api_http_ota.c"
          "api_http_util.c"
+         "api_http_recovery.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Glue layer: depends DOWN on the cores + the server owner (HTTP_API.md

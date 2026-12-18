@@ -127,6 +127,9 @@ esp_err_t api_http_register_diag(void);   /* logs routes             */
 esp_err_t api_http_register_fs(void);
 esp_err_t api_http_register_datapath(void);     /* the UI file manager     */
 esp_err_t api_http_register_ota(void);    /* firmware upload routes  */
+esp_err_t api_http_register_recovery(void); /* recovery mode (2026-12-18) */
+/** The `recovery` object of GET /api/status (api_http_recovery.c). */
+void api_recovery_add_status(cJSON *resp);
 
 /** Batch-changed flag shared between the settings PUT and submit handlers. */
 void api_settings_note_changed(void);

@@ -39,6 +39,6 @@ idf_component_register(
     # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   http_server_manager log_manager esp_timer esp_http_server
-                  rtc_manager security_log mbedtls usb_acm_cli
+                  rtc_manager security_log mbedtls usb_acm_cli restart_tracker
 )
 ext_manager_register_extension(addon_manager)

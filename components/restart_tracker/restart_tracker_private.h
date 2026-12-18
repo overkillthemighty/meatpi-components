@@ -321,6 +321,25 @@ void rt_report_boot(const rt_crash_note_t *note,
                     const restart_tracker_record_t *record,
                     const restart_tracker_brake_t *brake);
 
+/* ---- recovery mode (restart_tracker_recovery_core.c, pure) ---------------- */
+
+typedef enum
+{
+    RT_RECOVERY_NONE = 0,
+    RT_RECOVERY_STREAK, /* the run before crashed before it settled      */
+    RT_RECOVERY_REPORT, /* the stored report names the task, not yet
+                           acknowledged                                  */
+} rt_recovery_why_t;
+
+/** A stored report's identity for the acknowledgement; never 0. */
+uint32_t rt_recovery_identity(const restart_tracker_report_t *report);
+
+/** Whether this start holds (see the file comment). @p report NULL: none
+ *  stored; @p ack 0: none acknowledged. */
+rt_recovery_why_t rt_recovery_decide(uint8_t streak,
+                                     const restart_tracker_report_t *report,
+                                     const char *task, uint32_t ack);
+
 #ifdef __cplusplus
 }
 #endif

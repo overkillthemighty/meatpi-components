@@ -240,6 +240,7 @@ const char *addon_state_name(addon_state_t st)
         [ADDON_STATE_STOPPED]  = "stopped",
         [ADDON_STATE_CRASHED]  = "crashed",
         [ADDON_STATE_DISABLED] = "disabled",
+        [ADDON_STATE_SKIPPED]  = "skipped",
     };
 
     return ((size_t)st < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[st] : "?";
@@ -257,6 +258,7 @@ const char *addon_reason_name(addon_reason_t why)
         [ADDON_REASON_CPU]       = "cpu",
         [ADDON_REASON_OOM]       = "oom",
         [ADDON_REASON_SLEEP]     = "sleep",
+        [ADDON_REASON_RECOVERY]  = "recovery",
     };
 
     return ((size_t)why < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[why] : "?";

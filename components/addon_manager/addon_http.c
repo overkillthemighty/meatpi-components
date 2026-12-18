@@ -37,6 +37,7 @@
 #include "esp_log.h"
 
 #include "http_server_manager.h"
+#include "restart_tracker.h"
 
 /* one add-on: its 16 values of 47 characters escaped at worst fit; an
    add-on that would not is sent without its hooks ("hooks_omitted") */
@@ -96,7 +97,24 @@ static esp_err_t list_handler(httpd_req_t *req)
 
     if (err == ESP_OK)
     {
-        int w = snprintf(o.buf, o.cap, "],\"max\":%d}", ADDON_MAX);
+        /* recovery mode's reason, "" when nothing is held (2026-12-18) */
+        restart_tracker_recovery_t rec;
+        char hold[sizeof(rec.reason)] = "";
+
+        if (restart_tracker_get_recovery(&rec) == ESP_OK && rec.active)
+        {
+            for (size_t k = 0; k + 1 < sizeof(hold) && rec.reason[k]; k++)
+            {
+                char c = rec.reason[k];
+
+                hold[k] = (c == '"' || c == '\\' || (unsigned char)c < 0x20)
+                              ? '?' : c;
+                hold[k + 1] = '\0';
+            }
+        }
+
+        int w = snprintf(o.buf, o.cap, "],\"max\":%d,\"hold\":\"%s\"}",
+                         ADDON_MAX, hold);
 
         err = httpd_resp_send_chunk(req, o.buf, (ssize_t)w);
     }

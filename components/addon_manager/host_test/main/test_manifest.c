@@ -233,6 +233,8 @@ void test_names(void)
     TEST_ASSERT_EQUAL_STRING("timeout",
                              addon_reason_name(ADDON_REASON_TIMEOUT));
     TEST_ASSERT_EQUAL_STRING("sleep", addon_reason_name(ADDON_REASON_SLEEP));
+    TEST_ASSERT_EQUAL_STRING("recovery", addon_reason_name(ADDON_REASON_RECOVERY));
+    TEST_ASSERT_EQUAL_STRING("skipped", addon_state_name(ADDON_STATE_SKIPPED));
     TEST_ASSERT_EQUAL_STRING("?", addon_reason_name((addon_reason_t)99));
     TEST_ASSERT_EQUAL_STRING("normal", addon_cpu_class_name(ADDON_CPU_NORMAL));
 }

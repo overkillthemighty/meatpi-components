@@ -8,10 +8,12 @@ idf_component_register(
          "test_crash_core.c"
          "test_brake_core.c"
          "test_report_core.c"
+         "test_recovery_core.c"
          "${comp_dir}/restart_tracker_core.c"
          "${comp_dir}/restart_tracker_crash_core.c"
          "${comp_dir}/restart_tracker_brake_core.c"
          "${comp_dir}/restart_tracker_report_core.c"
+         "${comp_dir}/restart_tracker_recovery_core.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity
 )

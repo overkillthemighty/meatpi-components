@@ -13,6 +13,8 @@ idf_component_register(
          "restart_tracker_brake_core.c"
          "restart_tracker_report_core.c"
          "restart_tracker_report.c"
+         "restart_tracker_recovery_core.c"
+         "restart_tracker_recovery.c"
          "${crash_src}"
          "restart_tracker_cli.c"
          "restart_tracker_settings.c"

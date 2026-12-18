@@ -72,6 +72,7 @@ typedef enum
     ADDON_STATE_STOPPED,        /* stopped on purpose (sleep)             */
     ADDON_STATE_CRASHED,        /* stopped by the engine; starts again    */
     ADDON_STATE_DISABLED,       /* crashed too often: until the next boot */
+    ADDON_STATE_SKIPPED,        /* not started: recovery mode holds them  */
 } addon_state_t;
 
 typedef enum
@@ -84,6 +85,7 @@ typedef enum
     ADDON_REASON_CPU,           /* over its share of the CPU              */
     ADDON_REASON_OOM,           /* over its PSRAM cap, or no PSRAM free   */
     ADDON_REASON_SLEEP,         /* the device went to sleep               */
+    ADDON_REASON_RECOVERY,      /* recovery mode (restart_tracker)        */
 } addon_reason_t;
 
 /* What an add-on's manifest grants it (`permissions`). Default deny: a

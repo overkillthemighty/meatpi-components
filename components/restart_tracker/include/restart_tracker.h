@@ -378,6 +378,40 @@ esp_err_t restart_tracker_set_test_retry(uint16_t seconds);
 /** "normal", "park", "park_bare", "safe". */
 const char *restart_tracker_boot_mode_to_str(uint8_t mode);
 
+/* ---- recovery mode ------------------------------------------------------------
+ * What a user added (the add-ons) is held back at a start that follows a
+ * crash: the run before crashed before it settled (the brake's streak, RTC
+ * memory), or the stored crash report names the task the caller runs that
+ * code on and no user has acknowledged that report yet (NVS: it holds
+ * through a power cycle, safe mode and a firmware upload). The caller asks
+ * once, before it starts anything; a user clears it (the clear route, the
+ * console), which acknowledges the stored report, and restarts. README.md,
+ * "Recovery mode". */
+
+typedef struct
+{
+    bool     active;       /**< this start holds                          */
+    bool     by_report;    /**< the stored report decided it              */
+    uint8_t  streak;       /**< the brake's quick crashes in a row        */
+    int64_t  report_unix;  /**< when the report was stored; 0: unknown    */
+    char     task[17];     /**< the task the report names                 */
+    char     reason[96];   /**< in words; "" when not active              */
+} restart_tracker_recovery_t;
+
+/** Decide for this start, once (later calls answer the first decision):
+ *  @p task is the task the caller's user code runs on ("addon_run").
+ *  Returns the reason in words, or NULL when nothing is held. Reads NVS
+ *  (through flash_jobs). After restart_tracker_init(). */
+const char *restart_tracker_recovery_check(const char *task);
+
+/** The decision of this start. ESP_ERR_INVALID_STATE before the check. */
+esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out);
+
+/** A user clears recovery mode: the stored report is acknowledged (it stays
+ *  stored, for reading). Takes effect at the next start; the caller
+ *  restarts. Flash: through flash_jobs. */
+esp_err_t restart_tracker_recovery_clear(void);
+
 /* ---- the stored crash report ------------------------------------------------
  * The crash notes live in RTC memory and go with the power. The boot that
  * files a note also stores it in NVS, so that it is still there after the

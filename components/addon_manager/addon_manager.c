@@ -44,12 +44,14 @@
 #include "ext_manager.h"
 #include "filesystem.h"
 #include "log_manager.h"
+#include "restart_tracker.h"
 
 #include "addon_manager_private.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_TASK_PRIO   3
 #define ADDON_TASK_CORE   1
+#define ADDON_TASK_NAME   "addon_run"   /* recovery mode asks by it   */
 #define ADDON_INBOX_LEN   32
 #define ADDON_STOP_WAIT_MS 3000       /* a main file runs 2 s at most */
 #define ADDON_TIMERS_PER_PASS 16        /* then the inbox is looked at   */
@@ -557,11 +559,45 @@ esp_err_t addon_manager_init(void)
     return addon_http_register();
 }
 
+/** Recovery mode (restart_tracker): every add-on stays registered, so the
+ *  rules that name its actions and events still load, and none is started.
+ *  Until a user clears it (POST /api/recovery/clear) and restarts. */
+static bool held_in_recovery(void)
+{
+    const char *why = restart_tracker_recovery_check(ADDON_TASK_NAME);
+
+    if (why == NULL)
+    {
+        return false;
+    }
+
+    size_t held = 0;
+
+    for (size_t i = 0; i < s_n_slots; i++)
+    {
+        if (s_slots[i].state == ADDON_STATE_LOADED)
+        {
+            set_state(&s_slots[i], ADDON_STATE_SKIPPED, ADDON_REASON_RECOVERY,
+                      "recovery mode: not started");
+            held++;
+        }
+    }
+
+    ESP_LOGW(TAG, "recovery mode: %u add-on(s) registered, none started (%s)",
+             (unsigned)held, why);
+    return true;
+}
+
 esp_err_t addon_manager_start(void)
 {
     if (s_task != NULL)
     {
         return ESP_OK;
+    }
+
+    if (held_in_recovery())
+    {
+        return ESP_OK; /* no task: nothing of an add-on runs */
     }
 
     if (s_n_slots == 0)
@@ -573,7 +609,7 @@ esp_err_t addon_manager_start(void)
     s_inbox = xQueueCreateStatic(ADDON_INBOX_LEN, sizeof(addon_msg_t),
                                  s_inbox_buf, &s_inbox_obj);
     s_done = xSemaphoreCreateBinaryStatic(&s_done_obj);
-    s_task = xTaskCreateStaticPinnedToCore(addon_task, "addon_run",
+    s_task = xTaskCreateStaticPinnedToCore(addon_task, ADDON_TASK_NAME,
                                            ADDON_TASK_STACK, NULL,
                                            ADDON_TASK_PRIO, s_stack, &s_tcb,
                                            ADDON_TASK_CORE);

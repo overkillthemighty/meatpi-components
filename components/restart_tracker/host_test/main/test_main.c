@@ -60,6 +60,12 @@ void test_report_a_crash_loop_costs_a_bounded_number_of_writes(void);
 void test_report_text(void);
 void test_report_text_of_what_was_not_recorded(void);
 
+/* test_recovery_core.c: recovery mode's pure half */
+void test_recovery_a_streak_holds(void);
+void test_recovery_the_report_holds_until_acknowledged(void);
+void test_recovery_a_new_crash_holds_again(void);
+void test_recovery_identity_ignores_bytes_past_the_strings(void);
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -112,5 +118,9 @@ void app_main(void)
     RUN_TEST(test_report_a_crash_loop_costs_a_bounded_number_of_writes);
     RUN_TEST(test_report_text);
     RUN_TEST(test_report_text_of_what_was_not_recorded);
+    RUN_TEST(test_recovery_a_streak_holds);
+    RUN_TEST(test_recovery_the_report_holds_until_acknowledged);
+    RUN_TEST(test_recovery_a_new_crash_holds_again);
+    RUN_TEST(test_recovery_identity_ignores_bytes_past_the_strings);
     UNITY_END();
 }
