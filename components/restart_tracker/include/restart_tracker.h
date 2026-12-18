@@ -454,8 +454,8 @@ esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out);
 
 /** A user clears recovery mode, both levels: the stored report is
  *  acknowledged (it stays stored, for reading), the latch is dropped (the
- *  hook tells the root, which removes the file). Takes effect at the next start; the caller restarts.
- *  Flash: through flash_jobs. */
+ *  hook tells the root, which removes the file). Takes effect at the
+ *  next start; the caller restarts. Flash: through flash_jobs. */
 esp_err_t restart_tracker_recovery_clear(restart_tracker_source_t source);
 
 /** A user asks for recovery mode, level 2, from the next start until it is
