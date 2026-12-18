@@ -100,6 +100,16 @@ static cJSON *boot_load(sm_entry_t *e, cJSON *defs)
         }
     }
 
+    /* 2b. The component's own repair of what is stored (on_stored), before
+       the schema sees it: one bad value is put back by itself instead of
+       sending the whole object to its defaults. */
+    int repaired = 0;
+
+    if (e->desc.on_stored != NULL)
+    {
+        repaired = e->desc.on_stored(e->desc.name, data);
+    }
+
     /* 3. Fill non-breaking additions from schema defaults (§5), then validate. */
     int filled = sm_fill_missing(data, defs);
 
@@ -118,7 +128,7 @@ static cJSON *boot_load(sm_entry_t *e, cJSON *defs)
        on EVERY boot: ~130 ms × 37 components = 4.8 s of an 8 s boot,
        plus needless flash wear (found 2026-07-19, per-component boot
        timing). Untouched stored data IS the on-disk content. */
-    if (migrated || filled > 0)
+    if (migrated || filled > 0 || repaired > 0)
     {
         sm_persist(e, data);
     }

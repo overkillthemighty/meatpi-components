@@ -47,6 +47,7 @@
 #include "restart_tracker.h"
 
 #include "addon_manager_private.h"
+#include "addon_uninstall.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_TASK_PRIO   3
@@ -63,6 +64,7 @@ typedef enum
     ADDON_MSG_STOP_ALL = 1,             /* sleep: every add-on stops      */
     ADDON_MSG_WAKE,                     /* an action waits (addon_reg.c)  */
     ADDON_MSG_SERIAL,                   /* the serial port (addon_serial.c) */
+    ADDON_MSG_REMOVE,                   /* uninstall: stop one (slot)     */
 } addon_msg_kind_t;
 
 typedef struct
@@ -86,10 +88,13 @@ static StaticQueue_t s_inbox_obj;                   /* internal: FreeRTOS */
 static uint8_t s_inbox_buf[ADDON_INBOX_LEN * sizeof(addon_msg_t)]
     EXT_RAM_BSS_ATTR;
 static StaticSemaphore_t s_done_obj;                /* internal: FreeRTOS */
+static StaticSemaphore_t s_rm_obj;                  /* internal: FreeRTOS */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
 
 static QueueHandle_t s_inbox EXT_RAM_BSS_ATTR;
 static SemaphoreHandle_t s_done EXT_RAM_BSS_ATTR;
+static SemaphoreHandle_t s_rm_done EXT_RAM_BSS_ATTR; /* a removal is done */
+static bool s_rm_busy EXT_RAM_BSS_ATTR;             /* under the lock    */
 static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
 static bool s_inited EXT_RAM_BSS_ATTR;
 static bool s_halted EXT_RAM_BSS_ATTR;              /* stopped for sleep  */
@@ -160,8 +165,8 @@ addon_keys_t *addon_keys(void)
 
 /* ---- state changes (under the lock: GET /api/addons reads them) -------- */
 
-static void set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
-                      const char *detail)
+void addon_set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
+                     const char *detail)
 {
     addon_lock();
     s->state = st;
@@ -173,18 +178,6 @@ static void set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
     }
 
     addon_unlock();
-}
-
-static void publish_stopped(const addon_slot_t *s)
-{
-    em_event_t ev;
-
-    memset(&ev, 0, sizeof(ev));
-    snprintf(ev.source, sizeof(ev.source), "addon");
-    snprintf(ev.name, sizeof(ev.name), "stopped");
-    ev.kv[ev.n++] = em_kv_str("id", s->man.id);
-    ev.kv[ev.n++] = em_kv_str("reason", addon_reason_name(s->reason));
-    (void)event_manager_publish(&ev);
 }
 
 /** The engine stops @p s for @p why: its statuses go false and its values
@@ -208,12 +201,12 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
     }
 
     s->restart_ms = off ? 0 : now + ADDON_RESTART_DELAY_MS;
-    set_state(s, off ? ADDON_STATE_DISABLED : ADDON_STATE_CRASHED, why,
-              s->detail);
+    addon_set_state(s, off ? ADDON_STATE_DISABLED : ADDON_STATE_CRASHED, why,
+                    s->detail);
     ESP_LOGW(TAG, "%s stopped (%s: %s)%s", s->man.id, addon_reason_name(why),
              s->detail, off ? ": off until the next boot, its third crash "
              "in 10 minutes" : ": it starts again in 10 s");
-    publish_stopped(s);
+    addon_publish_stopped(s);
 }
 
 /* ---- loading ------------------------------------------------------------ */
@@ -270,7 +263,7 @@ static void start_one(addon_slot_t *s)
                  : (err == ESP_ERR_NOT_FOUND) ? "is missing"
                  : "could not be read");
         s->restart_ms = 0;
-        set_state(s, ADDON_STATE_INVALID, ADDON_REASON_LOAD, s->detail);
+        addon_set_state(s, ADDON_STATE_INVALID, ADDON_REASON_LOAD, s->detail);
         ESP_LOGW(TAG, "%s not started: %s", s->man.id, s->detail);
         return;
     }
@@ -295,7 +288,7 @@ static void start_one(addon_slot_t *s)
 
     s->started_ms = addon_now_ms();
     s->restart_ms = 0;
-    set_state(s, ADDON_STATE_RUNNING, ADDON_REASON_NONE, "");
+    addon_set_state(s, ADDON_STATE_RUNNING, ADDON_REASON_NONE, "");
     addon_lock();
     addon_hs_start(&s->hs);             /* rules' actions are taken now */
     addon_unlock();
@@ -384,22 +377,37 @@ static esp_err_t on_entry(const char *name, bool is_dir, size_t size,
 
 /* ---- the task ----------------------------------------------------------- */
 
+/* the VM, the port and the store of @p s given back (addon_run only) */
+static void stop_one(addon_slot_t *s, addon_reason_t why)
+{
+    if (s->vm != NULL || s->state == ADDON_STATE_CRASHED)
+    {
+        addon_reg_stopped(s);
+        addon_serial_stopped(s);
+        (void)addon_vm_stop(s);
+        addon_kv_close(s);
+        s->restart_ms = 0;
+        addon_set_state(s, ADDON_STATE_STOPPED, why, "");
+    }
+}
+
 static void stop_all(addon_reason_t why)
 {
     for (size_t i = 0; i < s_n_slots; i++)
     {
-        addon_slot_t *s = &s_slots[i];
-
-        if (s->vm != NULL || s->state == ADDON_STATE_CRASHED)
-        {
-            addon_reg_stopped(s);
-            addon_serial_stopped(s);
-            (void)addon_vm_stop(s);
-            addon_kv_close(s);
-            s->restart_ms = 0;
-            set_state(s, ADDON_STATE_STOPPED, why, "");
-        }
+        stop_one(&s_slots[i], why);
     }
+}
+
+/* uninstall (2026-12-18): it stops and never starts again; its
+   registrations stay (they are init-time) and its slot is free after a
+   restart */
+static void remove_one(addon_slot_t *s)
+{
+    stop_one(s, ADDON_REASON_NONE);
+    s->restart_ms = 0;
+    addon_set_state(s, ADDON_STATE_REMOVED, ADDON_REASON_NONE,
+                    "uninstalled: restart to free the slot");
 }
 
 /* a stop waits: it goes first (sleep is not kept waiting). Not any
@@ -495,13 +503,20 @@ static void addon_task(void *arg)
         addon_msg_t msg;
 
         if (xQueueReceive(s_inbox, &msg, s_halted ? portMAX_DELAY
-                                                  : next_wait()) == pdTRUE &&
-            msg.kind == ADDON_MSG_STOP_ALL)
+                                                  : next_wait()) == pdTRUE)
         {
-            stop_all(ADDON_REASON_SLEEP);
-            s_halted = true;
-            s_stop_pending = false;
-            (void)xSemaphoreGive(s_done);
+            if (msg.kind == ADDON_MSG_STOP_ALL)
+            {
+                stop_all(ADDON_REASON_SLEEP);
+                s_halted = true;
+                s_stop_pending = false;
+                (void)xSemaphoreGive(s_done);
+            }
+            else if (msg.kind == ADDON_MSG_REMOVE && msg.slot < s_n_slots)
+            {
+                remove_one(&s_slots[msg.slot]);
+                (void)xSemaphoreGive(s_rm_done);
+            }
         }
 
         if (!s_halted)
@@ -514,23 +529,56 @@ static void addon_task(void *arg)
     }
 }
 
+esp_err_t addon_manager_remove(uint8_t slot)
+{
+    addon_slot_t *s = addon_slot(slot);
+
+    if (s == NULL || slot >= s_n_slots)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    if (s_task == NULL)
+    {
+        /* no task (no add-on ran, or recovery mode): nothing to stop */
+        remove_one(s);
+        return ESP_OK;
+    }
+
+    addon_lock();
+
+    bool busy = s_rm_busy;
+
+    s_rm_busy = true;
+    addon_unlock();
+
+    if (busy)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    addon_msg_t msg = { .kind = ADDON_MSG_REMOVE, .slot = slot };
+    esp_err_t err = ESP_ERR_TIMEOUT;
+
+    (void)xSemaphoreTake(s_rm_done, 0);     /* a late give of a timed out one */
+
+    if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) == pdTRUE &&
+        xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) == pdTRUE)
+    {
+        err = ESP_OK;
+    }
+
+    addon_lock();
+    s_rm_busy = false;
+    addon_unlock();
+    return err;
+}
+
 /* ---- lifecycle ---------------------------------------------------------- */
 
 esp_err_t addon_manager_init(void)
 {
     static const log_descriptor_t LOG = { "addon_manager", ESP_LOG_INFO };
-    static const em_key_decl_t KEYS[] =
-    {
-        { "id", EM_VAL_STR },
-        { "reason", EM_VAL_STR },
-    };
-    static const em_source_decl_t STOPPED =
-    {
-        .source = "addon", .name = "stopped",
-        .description = "an add-on was stopped by the engine (its reason: "
-                       "exception, timeout, cpu, oom)",
-        .keys = KEYS, .n_keys = 2,
-    };
 
     if (s_inited)
     {
@@ -539,7 +587,7 @@ esp_err_t addon_manager_init(void)
 
     s_inited = true;
     (void)log_manager_register(&LOG);
-    (void)event_manager_declare_source(&STOPPED);
+    addon_declare_stopped_source();
 
     /* the manifests here, not at start: what an add-on offers (statuses,
        events, actions, values, settings) is registered before the settings
@@ -560,35 +608,6 @@ esp_err_t addon_manager_init(void)
     return addon_http_register();
 }
 
-/** Recovery mode (restart_tracker): every add-on stays registered, so the
- *  rules that name its actions and events still load, and none is started.
- *  Until a user clears it (POST /api/recovery/clear) and restarts. */
-static bool held_in_recovery(void)
-{
-    const char *why = restart_tracker_recovery_check(ADDON_TASK_NAME);
-
-    if (why == NULL)
-    {
-        return false;
-    }
-
-    size_t held = 0;
-
-    for (size_t i = 0; i < s_n_slots; i++)
-    {
-        if (s_slots[i].state == ADDON_STATE_LOADED)
-        {
-            set_state(&s_slots[i], ADDON_STATE_SKIPPED, ADDON_REASON_RECOVERY,
-                      "recovery mode: not started");
-            held++;
-        }
-    }
-
-    ESP_LOGW(TAG, "recovery mode: %u add-on(s) registered, none started (%s)",
-             (unsigned)held, why);
-    return true;
-}
-
 esp_err_t addon_manager_start(void)
 {
     if (s_task != NULL)
@@ -596,7 +615,7 @@ esp_err_t addon_manager_start(void)
         return ESP_OK;
     }
 
-    if (held_in_recovery())
+    if (addon_held_in_recovery())
     {
         return ESP_OK; /* no task: nothing of an add-on runs */
     }
@@ -610,12 +629,14 @@ esp_err_t addon_manager_start(void)
     s_inbox = xQueueCreateStatic(ADDON_INBOX_LEN, sizeof(addon_msg_t),
                                  s_inbox_buf, &s_inbox_obj);
     s_done = xSemaphoreCreateBinaryStatic(&s_done_obj);
+    s_rm_done = xSemaphoreCreateBinaryStatic(&s_rm_obj);
     s_task = xTaskCreateStaticPinnedToCore(addon_task, ADDON_TASK_NAME,
                                            ADDON_TASK_STACK, NULL,
                                            ADDON_TASK_PRIO, s_stack, &s_tcb,
                                            ADDON_TASK_CORE);
 
-    if (s_inbox == NULL || s_done == NULL || s_task == NULL)
+    if (s_inbox == NULL || s_done == NULL || s_rm_done == NULL ||
+        s_task == NULL)
     {
         ESP_LOGE(TAG, "the addon_run task could not be created");
         return ESP_FAIL;

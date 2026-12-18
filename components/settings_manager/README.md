@@ -28,6 +28,7 @@ See the repository `ARCHITECTURE.md` for the full picture.
 - `bool settings_manager_is_degraded(const char *name)`: true if the boot fallback fired (§4.3 steps 4–5). Transports add `"degraded":true` to GET responses from this; the manager never injects synthetic keys into settings objects.
 - `esp_err_t settings_manager_get_schema(const char *name, cJSON **out)`: copy of the parsed schema; caller frees (never dangles across `stop`).
 - `esp_err_t settings_manager_list(cJSON **out)`: array of `{name, version}`; caller frees.
+- `size_t settings_manager_stored_list(const char *prefix, settings_stored_t *out, size_t max)` and `esp_err_t settings_manager_stored_remove(const char *name)` (2026-12-18): the sections stored on the settings filesystem whose name starts with `prefix`, registered or not, and the removal of one. A section nothing registers is kept on purpose (its component may be absent for a while), and until now nothing could list it or remove it; `addon_manager` uses them for the saved settings of an add-on that was uninstalled. Removing a section a component registered puts its live copy back to the defaults (`pending_reboot` then, as after a `set()`; what it ran with at boot is untouched). `ESP_ERR_NOT_FOUND`: nothing was stored; `ESP_ERR_INVALID_ARG`: a name that cannot be a section's (`[a-z0-9_]`, 32 at most).
 - `const char *settings_manager_last_error(void)`: last failure reason. **Single-threaded convenience only**: the buffer is shared across callers, so concurrent transports must use `set`'s `err` out-param instead.
 - `bool settings_manager_is_pending_reboot(const char *name)`: persisted (pending) object differs from what on_apply ran with at boot (exact compare vs the boot snapshot; saving the boot values back clears it). Transports surface it as `"pending_reboot"`: the UI's "restart to apply" indicator (2026-07-05).
 - `esp_err_t settings_manager_export(cJSON **out)`: every component as `{"<name>":{"version":N,"data":{…}}}` for backup/transfer (2026-07-05). Pending values, **passwords verbatim** (redaction is the transport's call); caller frees.
@@ -44,7 +45,7 @@ override** of the schema-derived defaults; validated as a JSON object at
 registration; NULL for most components), `on_apply` (required; boot only),
 `on_validate` (optional), `on_migrate` (optional; called once with the stored
 version when it is older than `version`: must handle any historical version;
-the result is re-validated and persisted).
+the result is re-validated and persisted), `on_stored` (optional, 2026-12-18; `int on_stored(const char *name, cJSON *stored)`: called at boot on a stored object after the migration and before the missing keys are filled and the schema validates it. It may drop keys the component no longer declares and put a bad value back, logging each item; it returns how many it repaired and the object is persisted when that is above 0. Without it a stored value the schema refuses sends the whole object back to its defaults, and a key the schema does not know is kept: `addon_manager`'s per-key check is the user).
 
 > `get()` returns the **pending** (post-reboot) values after a `set()`: that is
 > what a UI wants to display after a save.
@@ -245,7 +246,7 @@ Measure (per Coding Standard §3):
   Since 2026-12-03 also the depth bound and the compare (`test_json.c`: the
   compare against `cJSON_Compare()` on 22 pairs of documents, a 60-level pair
   that the library's compare would not finish, a `set`, a `restore` and a
-  stored file that nest too deep). 68 tests; `.\test.ps1 host settings_manager`.
+  stored file that nest too deep). Since 2026-12-18 `test_stored.c` (7: the stored sections listed by prefix and removed, a bad name refused, a registered section reset, what the boot pass does without `on_stored` (a bad value resets the whole object, an unknown key is kept), and with it (one value repaired, the rest kept, the repair persisted once, clean data not rewritten, nothing stored: not called)). 75 tests; `.\test.ps1 host settings_manager`.
   ```
   cd host_test
   idf.py --preview set-target linux
@@ -275,6 +276,7 @@ Measure (per Coding Standard §3):
 | `settings_manager_fields.c`     | field table to JSON Schema generator        |       ✓       |
 | `settings_manager_json.c`       | the depth bound and the compare of two documents |  ✓       |
 | `settings_manager_lfs.c`        | the superblock probe before the mount       |       ✓       |
-| `settings_manager_storage.c`    | LittleFS mount + atomic file IO             |               |
+| `settings_manager_storage.c`    | LittleFS mount + atomic file IO, list and remove a stored section |  |
+| `settings_manager_stored.c`     | the stored sections listed and removed (2026-12-18) |  ✓ (vs stub)  |
 | `include/settings_manager.h`    | public API                                  |               |
 | `settings_manager_private.h`    | internal shared declarations                |               |

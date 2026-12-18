@@ -29,6 +29,7 @@
  * good file intact (rollback-on-corruption, Coding Standard §7).
  */
 #include <stdio.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -440,4 +441,87 @@ bool sm_storage_file_exists(const char *name)
     snprintf(path, sizeof(path), "%s/%s", SM_BASE_PATH, name);
 
     return flash_jobs_run(exists_job, path) == ESP_OK;
+}
+
+/* ---- listing and removing a stored section (2026-12-18) ------------------- */
+
+typedef struct
+{
+    const char        *prefix;
+    settings_stored_t *out;
+    size_t             max;
+    size_t             n;
+} list_args_t;
+
+static esp_err_t list_job(void *arg)
+{
+    list_args_t *a = arg;
+    DIR *d = opendir(SM_DIR);
+
+    if (d == NULL)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    size_t plen = (a->prefix != NULL) ? strlen(a->prefix) : 0;
+    struct dirent *de;
+
+    while (a->n < a->max && (de = readdir(d)) != NULL)
+    {
+        size_t len = strlen(de->d_name);
+
+        if (len <= 5 || len - 5 > sizeof(a->out[0].name) - 1 ||
+            strcmp(de->d_name + len - 5, ".json") != 0 ||
+            (plen > 0 && strncmp(de->d_name, a->prefix, plen) != 0))
+        {
+            continue;               /* a .tmp, or not the asked family */
+        }
+
+        char path[SM_PATH_MAX];
+        struct stat st;
+        settings_stored_t *o = &a->out[a->n];
+
+        snprintf(path, sizeof(path), "%s/%.40s", SM_DIR, de->d_name);
+        memcpy(o->name, de->d_name, len - 5);
+        o->name[len - 5] = '\0';
+        o->bytes = (stat(path, &st) == 0) ? (uint32_t)st.st_size : 0;
+        a->n++;
+    }
+
+    closedir(d);
+    return ESP_OK;
+}
+
+size_t sm_storage_list(const char *prefix, settings_stored_t *out, size_t max)
+{
+    list_args_t a = { prefix, out, max, 0 };
+
+    if (out == NULL || max == 0 || !s_mounted)
+    {
+        return 0;
+    }
+
+    (void)flash_jobs_run(list_job, &a);
+    return a.n;
+}
+
+static esp_err_t remove_job(void *arg)
+{
+    const char *name = arg;
+    char path[SM_PATH_MAX];
+
+    build_path(path, sizeof(path), name, ".tmp");
+    (void)remove(path);
+    build_path(path, sizeof(path), name, ".json");
+    return (remove(path) == 0) ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t sm_storage_remove(const char *name)
+{
+    if (name == NULL || !s_mounted)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return flash_jobs_run(remove_job, (void *)name);
 }

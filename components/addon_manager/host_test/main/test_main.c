@@ -86,6 +86,14 @@ void test_sd_admit(void);
 void test_sd_accounting(void);
 void test_sd_manifest_quota(void);
 void test_logger_sd_permission_names(void);
+void test_uninstall_route(void);
+void test_uninstall_query(void);
+void test_uninstall_sentences(void);
+void test_leftover_pick(void);
+void test_settings_repair_clean_is_untouched(void);
+void test_settings_repair_drops_undeclared_keys(void);
+void test_settings_repair_puts_bad_values_back(void);
+void test_settings_repair_one_item_at_a_time(void);
 
 void setUp(void)
 {
@@ -154,5 +162,13 @@ void app_main(void)
     RUN_TEST(test_sd_accounting);
     RUN_TEST(test_sd_manifest_quota);
     RUN_TEST(test_logger_sd_permission_names);
+    RUN_TEST(test_uninstall_route);
+    RUN_TEST(test_uninstall_query);
+    RUN_TEST(test_uninstall_sentences);
+    RUN_TEST(test_leftover_pick);
+    RUN_TEST(test_settings_repair_clean_is_untouched);
+    RUN_TEST(test_settings_repair_drops_undeclared_keys);
+    RUN_TEST(test_settings_repair_puts_bad_values_back);
+    RUN_TEST(test_settings_repair_one_item_at_a_time);
     UNITY_END();
 }

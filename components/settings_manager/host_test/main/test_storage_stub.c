@@ -3,6 +3,7 @@
  * @brief In-memory sm_storage_* for host tests. Uses the real codec so version
  *        and CRC behavior match the target exactly.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -179,4 +180,38 @@ bool sm_storage_file_exists(const char *name)
 {
     (void)name;
     return true;   /* format:"file" checks always pass on the host */
+}
+
+size_t sm_storage_list(const char *prefix, settings_stored_t *out, size_t max)
+{
+    size_t n = 0;
+    size_t plen = (prefix != NULL) ? strlen(prefix) : 0;
+
+    for (int i = 0; i < STUB_MAX_FILES && n < max; i++)
+    {
+        if (s_files[i].used && s_files[i].envelope != NULL &&
+            strncmp(s_files[i].name, prefix != NULL ? prefix : "", plen) == 0)
+        {
+            snprintf(out[n].name, sizeof(out[n].name), "%s", s_files[i].name);
+            out[n].bytes = (uint32_t)strlen(s_files[i].envelope);
+            n++;
+        }
+    }
+
+    return n;
+}
+
+esp_err_t sm_storage_remove(const char *name)
+{
+    stub_file_t *f = stub_find(name);
+
+    if (f == NULL || f->envelope == NULL)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    free(f->envelope);
+    f->envelope = NULL;
+    f->used = false;
+    return ESP_OK;
 }

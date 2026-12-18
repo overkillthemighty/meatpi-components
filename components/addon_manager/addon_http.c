@@ -22,12 +22,14 @@
 
 /**
  * @file addon_http.c
- * @brief GET /api/addons: every add-on the engine found, its state, why
+ * @brief GET /api/addons (and the route of DELETE /api/addons/<id>, whose
+ *        handler is addon_uninstall.c): every add-on the engine found, its state, why
  *        it stopped, its PSRAM and its CPU duty, and what it offers the
  *        firmware (its statuses, actions, values and settings). Written
  *        without cJSON, one chunk an add-on.
  */
 #include "addon_manager_private.h"
+#include "addon_uninstall.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -113,8 +115,12 @@ static esp_err_t list_handler(httpd_req_t *req)
             }
         }
 
-        int w = snprintf(o.buf, o.cap, "],\"max\":%d,\"hold\":\"%s\"}",
-                         ADDON_MAX, hold);
+        /* the saved settings no folder explains (2026-12-18) */
+        int w = snprintf(o.buf, o.cap, "],");
+
+        w += (int)addon_leftovers_json(o.buf + w, o.cap - (size_t)w);
+        w += snprintf(o.buf + w, o.cap - (size_t)w,
+                      ",\"max\":%d,\"hold\":\"%s\"}", ADDON_MAX, hold);
 
         err = httpd_resp_send_chunk(req, o.buf, (ssize_t)w);
     }
@@ -137,16 +143,21 @@ static esp_err_t list_handler(httpd_req_t *req)
 
 esp_err_t addon_http_register(void)
 {
-    static const httpd_uri_t URI =
+    static const httpd_uri_t URIS[] =
     {
-        .uri = "/api/addons", .method = HTTP_GET, .handler = list_handler,
+        { .uri = "/api/addons", .method = HTTP_GET,
+          .handler = list_handler },
+        /* uninstall, and the saved settings (addon_uninstall.c) */
+        { .uri = "/api/addons/*", .method = HTTP_DELETE,
+          .handler = addon_delete_handler },
     };
 
-    esp_err_t err = http_server_manager_register_uri(&URI);
+    esp_err_t err = http_server_manager_register_handlers(
+        URIS, sizeof(URIS) / sizeof(URIS[0]));
 
     if (err != ESP_OK)
     {
-        ESP_LOGW(TAG, "GET /api/addons not registered: %s",
+        ESP_LOGW(TAG, "/api/addons routes not registered: %s",
                  esp_err_to_name(err));
     }
 

@@ -12,6 +12,7 @@ idf_component_register(
          "test_storage_stub.c"
          "test_lfs.c"
          "test_json.c"
+         "test_stored.c"
          "${comp_dir}/settings_manager.c"
          "${comp_dir}/settings_manager_json.c"
          "${comp_dir}/settings_manager_boot.c"
@@ -20,6 +21,7 @@ idf_component_register(
          "${comp_dir}/settings_manager_schema.c"
          "${comp_dir}/settings_manager_codec.c"
          "${comp_dir}/settings_manager_fields.c"
+         "${comp_dir}/settings_manager_stored.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     # cJSON comes from the espressif/cjson managed dep (idf_component.yml);
     # IDF v6 dropped the bundled `json` component.

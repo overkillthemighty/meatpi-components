@@ -134,6 +134,14 @@ esp_err_t sm_storage_load(const char *name, uint32_t *version_out, cJSON **data_
 /** @brief Encode + atomically (temp file then rename) write a settings file. */
 esp_err_t sm_storage_save(const char *name, uint32_t version, const cJSON *data);
 
+/** @brief The stored sections whose name starts with @p prefix (NULL: all),
+ *         at most @p max, into @p out. @return how many. */
+size_t sm_storage_list(const char *prefix, settings_stored_t *out, size_t max);
+
+/** @brief Delete the stored file of section @p name (and a left temp file).
+ *         ESP_ERR_NOT_FOUND when there was none. */
+esp_err_t sm_storage_remove(const char *name);
+
 /** @brief True if a referenced file (format:"file") exists on the FS. */
 bool sm_storage_file_exists(const char *name);
 

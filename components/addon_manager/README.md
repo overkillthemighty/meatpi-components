@@ -31,7 +31,8 @@ rule actions, values and settings**, declared in its manifest and
 registered at init (below, "What an add-on offers the firmware"). Phase
 4 (2026-12-18) enforces the permissions, adds the helpers and the
 permissioned bindings, and gives an add-on the USB serial port.
-Installing a `.wca` package comes in a later phase.
+Installing a `.wca` package comes in a later phase; uninstalling, and what
+happens to the saved settings, is below ("Settings on install and uninstall").
 
 ### The manifest
 
@@ -402,10 +403,73 @@ to PSRAM).
 | `addon_manager_start()` | creates the task, which starts the add-ons; from `ext_manager_start_late()` |
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
+| `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
 
-`GET /api/addons`: see the firmware's `components/HTTP_API.md` §6e12b.
+`GET /api/addons` and the two `DELETE` routes below: see the firmware's
+`components/HTTP_API.md` §6e12b.
+
+### Settings on install and uninstall (2026-12-18, the API half)
+
+Found on the car: deleting an add-on's files left its settings section
+`addon_<id>`, a reinstall picked the old values up without a word, and
+before the add-on loaded, its section could not be reset (`PUT` gave 404:
+settings_manager keeps a section nothing registers, and could neither list
+nor remove it). Design: `docs/PLAN_mesh_addon.md` section 4.6. This half
+is the API; the page and the install (a `.wca` package) come with Phase 5.
+
+| Route | Answer |
+|---|---|
+| `DELETE /api/addons/<id>?settings=keep\|delete` | uninstall. `200 {"removed":"<id>","settings":"kept"\|"deleted"}` |
+| `DELETE /api/addons/<id>/settings` | remove the saved settings section. `200 {"removed":"<id>","settings":"deleted"}` |
+| `GET /api/addons` | gains `"leftover_settings":[{"id":"old","bytes":142}]` |
+
+The refusals, word for word (a JSON `{"error": ...}`):
+- `400` `settings must be keep or delete (keep saves the add-on's settings for a later install, delete removes them)`: `settings` missing, empty, or any other value (case matters; the first `settings=` of the query counts);
+- `400` `id must be 1 to 15 of a-z, 0-9 and _`;
+- `404` `no add-on with this id`: no loaded add-on and no folder `/data/addons/<id>/`; `404` `no saved settings for this add-on` (the settings route); `404` `no such route` for any other path under `/api/addons/`;
+- `409` `the add-on is running: uninstall it or restart the device before deleting its settings` (the settings route, while it runs); `409` while another uninstall is stopping an add-on;
+- `500` when it did not stop in 5 s, or its files or its settings could not be removed (the sentence says which).
+
+**Uninstall** stops the add-on on the `addon_run` task (the stop path of a
+sleep: its serial port, statuses, VM, timers and store are given back; the
+store is written first), then removes `/data/addons/<id>/` with every file
+(`filesystem_delete_tree`, through the flash worker like every `/data`
+write), then with `delete` its section. The add-on's registrations
+(statuses, actions, values, its settings descriptor) are init-time and stay
+until the next restart: its slot reads `state: "removed"` (and takes one of
+the 8 slots) until then, and its settings section, if kept, is a leftover
+only once the folder is gone, which is at once. An add-on that was never
+loaded (a folder added after boot, or refused) is removed the same way,
+without the stop. The settings deletion is a record of the security log's
+change class (`settings`, detail `addon_<id>`); the uninstall itself is an
+I line (`<id> uninstalled (N files removed, settings kept|deleted)`): the
+log has no event of its own for it.
+
+**Leftovers.** `leftover_settings` lists the stored sections named
+`addon_<id>` (a valid id) whose folder is not in `/data/addons` (48 sections
+and 32 folders looked at, 24 listed). `DELETE /api/addons/<id>/settings`
+removes one, and also the section of an installed add-on that is not
+running; while it runs it is `409` (it would be reset on the live copy
+only, and the add-on would keep running on the old values). settings_manager
+puts a registered section's live copy back to the defaults and the add-on
+keeps what it started with until the next restart.
+
+**Kept settings are checked at load** (`addon_settings_check.c`, pure).
+settings_manager did not do this: a stored value the schema refuses sent
+the **whole** section back to its defaults (one W line from it), and a key
+the manifest no longer declares was kept for ever. The descriptor of an
+add-on now has an `on_stored` hook (settings_manager, new), called at boot
+on the stored object before it is filled and validated: a key the manifest
+does not declare is dropped, and a value of the wrong type (an int that is
+not a whole number, a bool that is not `true`/`false`, a text that is not
+a text), out of its `min`/`max` or longer than its `max_len` bytes goes back
+to its default, each with one W line `<id>: saved setting <key> <why>`
+(`is not in the manifest: dropped`, `is not a whole number from 1 to 3600:
+the default 10 is used`, ...). The good values are kept and the repaired
+object is persisted. It is the same check for a section that was kept
+through an uninstall and for an upgrade with a new manifest.
 
 ## Dependencies
 
@@ -462,7 +526,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (56 tests, under AddressSanitizer and
+`host_test/` (64 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -540,6 +604,27 @@ accepted, each of 0, 65537, -5, 1.5, a text, a bool, null, 1e999 and a
 list refused with the exact sentence `sd_kb must be a whole number from
 1 to 65536`), the two permission names (listed, near misses refused) and
 `logger_dropped` in an add-on's part of `GET /api/addons`.
+
+Settings on install and uninstall (2026-12-18, `test_uninstall.c`, 8
+tests): the route (`/api/addons/<id>`, with `/settings`, with a query, an
+id of 20 characters still parsed so `addon_id_ok()` answers it, and each
+path that is no route: none, empty id, a trailing slash, `settingsx`,
+another word, a longer path, an id past the buffer); the query
+(`keep`, `delete`, among other parameters, the first `settings=` counting
+even when it is wrong, and the refusals: missing, `settings`, `settings=`,
+`Keep`, `keeps`, `kee`, `yes`, `settingsx=`, `xsettings=`, `keep=delete`,
+NULL, each with the exact sentence); the sentences and the new state name
+`removed`; the leftover pick (a folder explains a section, `addon_`
+alone, `addon_BAD`, a 16-character id, `addonx_c` and a folder of a
+similar name do not, the limit, none, no folders); and the check of a
+stored section against the manifest (clean data untouched with the bounds
+themselves and a text of exactly `max_len`, a missing key not added, an
+object that is not an object left to the schema; undeclared keys dropped,
+the names case sensitive; each of `0`, `3601`, `-5`, `2.5`, a text, a bool,
+null, a list and `1e999` for an int with the exact sentence, a number for
+a bool, a text of 9 bytes for 8, a number for a text; one bad value among
+good ones leaves the good ones). settings_manager's own host suite has 7
+tests for `on_stored` and the stored list and remove (75 in all).
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the

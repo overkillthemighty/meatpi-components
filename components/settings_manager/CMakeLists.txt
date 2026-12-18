@@ -8,6 +8,7 @@ idf_component_register(
          "settings_manager_fields.c"
          "settings_manager_storage.c"
          "settings_manager_lfs.c"
+         "settings_manager_stored.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # flash_jobs: the settings files are read and written on an internal

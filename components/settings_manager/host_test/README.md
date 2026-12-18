@@ -4,7 +4,7 @@ Pure-logic suite (IDF `linux` target, no hardware). Run via
 `.\test.ps1 host settings_manager` (or `.\test.ps1 host` for all suites, on
 rpi001) or manually per `components/TESTBENCH.md` §4.
 
-## What is covered (68 tests)
+## What is covered (75 tests)
 
 | Area | Cases | What they prove |
 |---|---|---|
@@ -14,11 +14,12 @@ rpi001) or manually per `components/TESTBENCH.md` §4.
 | Field-table schema generator (`test_fields.c`, 10) | generated keywords (enum/minLength/maxLength/max); validator roundtrip accept+reject; defaults collected; duplicate/empty keys rejected; `required` emitted + enforced; the array schema's shape, its validator roundtrip and its defaults; `SETTINGS_JSON` stringizing; malformed array tables rejected | rev 2.2 / 2.5 table authoring produces the same schema semantics |
 | The superblock probe (`test_lfs.c`, 2) | erased flash, our own filesystem and the factory firmware's told apart; another filesystem and bad input | the mount formats what is not ours without a loud error |
 | A document that nests too deep, and the compare (`test_json.c`, 8, 2026-12-03) | the depth count (a scalar is 0, `{"a":1}` is 1); the bound holds at 12, 13 and 60 levels; `sm_json_equal()` agrees with `cJSON_Compare()` on 22 pairs of documents, each tried in both directions (member order, the case of a name, array order and length, `1.0` against `1`, a string against a number, null, booleans, an object against an array, nested objects, a missing and an extra member), and differs from it in one place that is pinned: an object that holds a name twice is not equal to one that holds it once; a pair of 60 levels compares at once (the library's compare would need 2^60 steps: the test would not end); a `set` of 13 levels is refused with `settings nested deeper than 12 levels` and nothing is saved; a `set` of exactly 12 levels is taken and the same document again reports unchanged; a `restore` of 13 levels is refused; a stored file of 13 levels falls back to defaults at boot | the bound of README "Constraints & limitations" and the compare of README "Settings" (CVE-2026-67216 of cJSON) |
+| Stored sections and `on_stored` (`test_stored.c`, 7, 2026-12-18) | the stored sections listed by prefix and removed (a second removal `ESP_ERR_NOT_FOUND`); a missing, empty, `../x`, upper case and 33-character name refused; a registered section removed: defaults shown, the boot values kept, reboot pending; without `on_stored` a value above its maximum resets the whole object and an unknown key stays; with it one value is repaired, the text and the rest kept, the unknown key dropped, one write; clean data not rewritten; nothing stored: not called | an add-on's saved settings can be listed and removed, and checked key by key |
 
 ## Expected result
 
 ```
-68 Tests 0 Failures 0 Ignored
+75 Tests 0 Failures 0 Ignored
 OK
 ```
 

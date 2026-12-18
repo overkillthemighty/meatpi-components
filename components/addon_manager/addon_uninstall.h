@@ -1,0 +1,133 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_uninstall.h
+ * @brief Internal (2026-12-18): settings on install and uninstall, and the
+ *        engine's own calls that go with them (the removal of one add-on,
+ *        its state change, the recovery hold, the `addon.stopped` event).
+ *        Split from addon_manager_private.h to keep that file under 700
+ *        lines.
+ */
+#pragma once
+
+#include "addon_manager_private.h"
+
+/* ---- settings on install and uninstall (2026-12-18) ------------------- */
+
+struct httpd_req;
+
+/** What DELETE /api/addons/<id>... asks for. */
+typedef enum
+{
+    ADDON_ROUTE_BAD = 0,        /* not a route of ours                    */
+    ADDON_ROUTE_UNINSTALL,      /* /api/addons/<id>                       */
+    ADDON_ROUTE_SETTINGS,       /* /api/addons/<id>/settings              */
+} addon_route_t;
+
+typedef enum
+{
+    ADDON_SETTINGS_NONE = 0,    /* missing, or another value: refused     */
+    ADDON_SETTINGS_KEEP,
+    ADDON_SETTINGS_DELETE,
+} addon_settings_mode_t;
+
+/* the sentences of the refusals (400, 404, 409), word for word */
+#define ADDON_ERR_SETTINGS \
+    "settings must be keep or delete (keep saves the add-on's settings for " \
+    "a later install, delete removes them)"
+#define ADDON_ERR_ID     "id must be 1 to 15 of a-z, 0-9 and _"
+#define ADDON_ERR_NO_ADDON "no add-on with this id"
+#define ADDON_ERR_NO_SETTINGS "no saved settings for this add-on"
+#define ADDON_ERR_RUNNING \
+    "the add-on is running: uninstall it or restart the device before " \
+    "deleting its settings"
+
+/* addon_settings_check.c (pure) */
+
+/** Split @p uri (`/api/addons/<id>[/settings][?query]`): the id into
+ *  @p id (@p cap bytes), the text after `?` into @p query (a pointer into
+ *  @p uri, "" when none). The id is not judged here (addon_id_ok()). */
+addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
+                                const char **query);
+
+/** The `settings=keep|delete` of @p query. @return NULL, or the 400
+ *  sentence (ADDON_ERR_SETTINGS); @p mode is ADDON_SETTINGS_NONE then. */
+const char *addon_uninstall_query(const char *query,
+                                  addon_settings_mode_t *mode);
+
+/** Of the stored section names @p sections, the indexes (into @p out, at
+ *  most @p max) of those named `addon_<id>` with a valid id and no
+ *  folder @p folders named <id>. @return how many. */
+size_t addon_leftover_pick(const char *const *sections, size_t n_sections,
+                           const char *const *folders, size_t n_folders,
+                           size_t *out, size_t max);
+
+/** One repaired item of a stored section: its key and why (a sentence). */
+typedef void (*addon_repair_note_t)(void *ctx, const char *key,
+                                    const char *why);
+
+/** A stored settings object @p stored against the manifest's settings
+ *  @p h: a key it does not declare is dropped, a value of the wrong type
+ *  or out of range goes back to its default, @p note says each one.
+ *  @return how many items it changed. */
+int addon_settings_repair(const addon_hooks_t *h, struct cJSON *stored,
+                          addon_repair_note_t note, void *ctx);
+
+/* addon_uninstall.c */
+
+/** A saved section no folder explains (GET /api/addons). */
+typedef struct
+{
+    char     id[ADDON_ID_LEN];
+    uint32_t bytes;
+} addon_leftover_t;
+
+/** The leftovers, at most @p max. @return how many. */
+size_t addon_leftovers(addon_leftover_t *out, size_t max);
+
+/** `"leftover_settings":[{"id":...,"bytes":n},...]` into @p buf. */
+size_t addon_leftovers_json(char *buf, size_t cap);
+
+/** DELETE /api/addons/<id>[/settings] (the route is registered by
+ *  addon_http_register()). */
+esp_err_t addon_delete_handler(struct httpd_req *req);
+
+/** on_stored of an add-on's settings descriptor (addon_settings.c). */
+int addon_settings_stored(const char *name, struct cJSON *stored);
+
+/** The engine stops add-on @p slot and marks it removed (addon_manager.c):
+ *  any task but addon_run's; waits for it (5 s at most). ESP_ERR_INVALID_STATE
+ *  while another removal runs, ESP_ERR_TIMEOUT when it did not stop. */
+esp_err_t addon_manager_remove(uint8_t slot);
+
+/** The `addon.stopped` source, declared at init; its event (addon_events.c). */
+void addon_declare_stopped_source(void);
+void addon_publish_stopped(const addon_slot_t *s);
+
+/** Change @p s's state under the lock (addon_manager.c). */
+void addon_set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
+                     const char *detail);
+
+/** Recovery mode holds every loaded add-on (addon_list.c).
+ *  @return true when it does. */
+bool addon_held_in_recovery(void);

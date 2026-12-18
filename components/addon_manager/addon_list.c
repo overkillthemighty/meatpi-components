@@ -23,14 +23,20 @@
 /**
  * @file addon_list.c
  * @brief addon_manager_list(): the add-ons' state as GET /api/addons shows
- *        it (moved out of addon_manager.c, 2026-12-18, to keep that file
- *        under 700 lines).
+ *        it, and the recovery-mode hold (moved out of addon_manager.c,
+ *        2026-12-18, to keep that file under 700 lines).
  */
 #include "addon_manager.h"
 
 #include <string.h>
 
+#include "esp_log.h"
+#include "restart_tracker.h"
+
 #include "addon_manager_private.h"
+#include "addon_uninstall.h"
+
+static const char *TAG = "addon_manager";
 
 size_t addon_manager_list(addon_info_t *out, size_t max)
 {
@@ -68,4 +74,35 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
 
     addon_unlock();
     return n;
+}
+
+/** Recovery mode (restart_tracker): every add-on stays registered, so the
+ *  rules that name its actions and events still load, and none is started.
+ *  Until a user clears it (POST /api/recovery/clear) and restarts. */
+bool addon_held_in_recovery(void)
+{
+    const char *why = restart_tracker_recovery_check(ADDON_MANAGER_TASK_NAME);
+
+    if (why == NULL)
+    {
+        return false;
+    }
+
+    size_t held = 0;
+
+    for (size_t i = 0; i < addon_slot_count(); i++)
+    {
+        addon_slot_t *s = addon_slot((uint8_t)i);
+
+        if (s->state == ADDON_STATE_LOADED)
+        {
+            addon_set_state(s, ADDON_STATE_SKIPPED, ADDON_REASON_RECOVERY,
+                            "recovery mode: not started");
+            held++;
+        }
+    }
+
+    ESP_LOGW(TAG, "recovery mode: %u add-on(s) registered, none started (%s)",
+             (unsigned)held, why);
+    return true;
 }

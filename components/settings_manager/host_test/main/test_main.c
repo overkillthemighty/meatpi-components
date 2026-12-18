@@ -88,6 +88,13 @@ void test_set_refuses_a_document_nested_too_deep(void);
 void test_set_takes_a_document_at_the_bound_and_compares_it(void);
 void test_restore_refuses_a_document_nested_too_deep(void);
 void test_boot_drops_a_stored_document_nested_too_deep(void);
+void test_stored_list_and_remove_of_an_unregistered_section(void);
+void test_stored_remove_refuses_a_bad_name(void);
+void test_stored_remove_of_a_registered_section_resets_it(void);
+void test_without_on_stored_a_bad_value_resets_the_whole_section(void);
+void test_without_on_stored_an_unknown_key_is_kept(void);
+void test_on_stored_repairs_one_item_and_persists(void);
+void test_on_stored_clean_data_is_not_rewritten_and_missing_is_not_called(void);
 
 void app_main(void)
 {
@@ -167,6 +174,13 @@ void app_main(void)
     RUN_TEST(test_set_takes_a_document_at_the_bound_and_compares_it);
     RUN_TEST(test_restore_refuses_a_document_nested_too_deep);
     RUN_TEST(test_boot_drops_a_stored_document_nested_too_deep);
+    RUN_TEST(test_stored_list_and_remove_of_an_unregistered_section);
+    RUN_TEST(test_stored_remove_refuses_a_bad_name);
+    RUN_TEST(test_stored_remove_of_a_registered_section_resets_it);
+    RUN_TEST(test_without_on_stored_a_bad_value_resets_the_whole_section);
+    RUN_TEST(test_without_on_stored_an_unknown_key_is_kept);
+    RUN_TEST(test_on_stored_repairs_one_item_and_persists);
+    RUN_TEST(test_on_stored_clean_data_is_not_rewritten_and_missing_is_not_called);
 
     UNITY_END();
 }

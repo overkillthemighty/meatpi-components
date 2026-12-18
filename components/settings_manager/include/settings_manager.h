@@ -192,7 +192,27 @@ typedef struct
      * persisted. Absent or failing => defaults are used (and an error logged).
      */
     esp_err_t (*on_migrate)(uint32_t from_version, cJSON *settings);
+
+    /**
+     * Optional (2026-12-18): repair what is stored before it is filled and
+     * validated, at boot. Called with the stored object of @c name (after
+     * a migration, before the missing keys are filled from the defaults),
+     * which it may change in place: drop keys the component no longer
+     * declares, put a value of the wrong type or range back, logging each
+     * item itself. @return how many items it repaired; above 0 the repaired
+     * object is persisted. Without it a stored value the schema refuses
+     * sends the WHOLE object back to its defaults, and a key the schema
+     * does not know is kept. Not called when nothing is stored.
+     */
+    int (*on_stored)(const char *name, cJSON *stored);
 } settings_descriptor_t;
+
+/** One stored settings section (settings_manager_stored_list()). */
+typedef struct
+{
+    char     name[33];         /**< the section's name (SM_NAME_MAX + NUL)  */
+    uint32_t bytes;            /**< its file's size on the settings FS      */
+} settings_stored_t;
 
 /**
  * @brief Mount the settings filesystem and prepare the registry.
@@ -315,6 +335,29 @@ esp_err_t settings_manager_get_schema(const char *name, cJSON **out);
  * @param[out] out  Receives a newly allocated cJSON array. Caller frees.
  */
 esp_err_t settings_manager_list(cJSON **out);
+
+/**
+ * @brief The sections stored on the settings filesystem whose name starts
+ *        with @p prefix (NULL or "": all), registered or not (2026-12-18).
+ *        A section nothing registers is kept on purpose (its component may
+ *        be absent for a while); this is how a transport shows them.
+ * @param[out] out  Up to @p max entries, in the directory's order.
+ * @return how many were written. Any task (the flash goes through
+ *         flash_jobs).
+ */
+size_t settings_manager_stored_list(const char *prefix, settings_stored_t *out,
+                                    size_t max);
+
+/**
+ * @brief Remove the stored section @p name (2026-12-18). When a component
+ *        registered it, its live copy goes back to the defaults (pending a
+ *        reboot, as after a set()); what it ran with at boot is untouched.
+ * @return ESP_OK, ESP_ERR_NOT_FOUND (nothing was stored under @p name; a
+ *         registered one is still reset), ESP_ERR_INVALID_ARG (a name that
+ *         cannot be a section's: only [a-z0-9_], 32 at most), or the
+ *         filesystem's error.
+ */
+esp_err_t settings_manager_stored_remove(const char *name);
 
 /**
  * @brief Human-readable description of the last validation/IO failure.

@@ -76,6 +76,7 @@ typedef enum
     ADDON_STATE_CRASHED,        /* stopped by the engine; starts again    */
     ADDON_STATE_DISABLED,       /* crashed too often: until the next boot */
     ADDON_STATE_SKIPPED,        /* not started: recovery mode holds them  */
+    ADDON_STATE_REMOVED,        /* uninstalled (2026-12-18): its slot is free after a restart */
 } addon_state_t;
 
 typedef enum

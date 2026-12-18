@@ -42,18 +42,22 @@
  * only what the manifest asks for is paid.
  */
 #include "addon_manager_private.h"
+#include "addon_uninstall.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 
 #include "settings_manager.h"
 
 #include "addon_tramp.h"
 
 #define ADDON_SETTINGS_VERSION 1
+
+static const char *TAG = "addon_manager";
 
 static settings_field_t s_fields[ADDON_MAX][ADDON_SETTINGS_PER_ADDON]
     EXT_RAM_BSS_ATTR;
@@ -104,6 +108,35 @@ static char *first_text(const addon_slot_t *s)
     return NULL;
 }
 
+/* one W line a repaired item, naming the add-on and the key */
+static void repair_note(void *ctx, const char *key, const char *why)
+{
+    ESP_LOGW(TAG, "%s: saved setting %s %s", (const char *)ctx, key, why);
+}
+
+/* 2026-12-18: what is stored for an add-on is checked against its manifest
+   as it starts (settings_manager calls this before it validates): a key
+   the manifest no longer declares is dropped, a value of the wrong type or
+   out of range goes back to its default, and only that value (without it
+   the schema would send the whole section back to its defaults, and keep
+   an undeclared key). A reinstalled add-on with its settings kept gets
+   the same check against its new manifest. */
+int addon_settings_stored(const char *name, struct cJSON *stored)
+{
+    for (size_t i = 0; i < addon_slot_count(); i++)
+    {
+        const addon_slot_t *s = addon_slot((uint8_t)i);
+
+        if (strcmp(addon_settings_name((uint8_t)i), name) == 0)
+        {
+            return addon_settings_repair(&s->man.hooks, stored, repair_note,
+                                         (void *)s->man.id);
+        }
+    }
+
+    return 0;
+}
+
 esp_err_t addon_settings_register(addon_slot_t *s)
 {
     const addon_hooks_t *h = &s->man.hooks;
@@ -152,6 +185,7 @@ esp_err_t addon_settings_register(addon_slot_t *s)
         .fields = s_fields[i],
         .field_count = h->n_settings,
         .on_apply = addon_tramp_apply(i),
+        .on_stored = addon_settings_stored,
     };
 
     esp_err_t err = settings_manager_register(&desc);

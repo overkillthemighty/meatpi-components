@@ -241,6 +241,7 @@ const char *addon_state_name(addon_state_t st)
         [ADDON_STATE_CRASHED]  = "crashed",
         [ADDON_STATE_DISABLED] = "disabled",
         [ADDON_STATE_SKIPPED]  = "skipped",
+        [ADDON_STATE_REMOVED]  = "removed",
     };
 
     return ((size_t)st < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[st] : "?";
