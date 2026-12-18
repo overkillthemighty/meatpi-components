@@ -211,6 +211,11 @@ esp_err_t restart_tracker_init(void)
        that parks now must already have its report on flash. */
     rt_report_boot(note, &rec, &s_brake);
 
+    if (note != NULL)
+    {
+        rt_recovery_note_crash();
+    }
+
     if (s_brake.verdict == RESTART_TRACKER_BOOT_PARK)
     {
         ESP_LOGW(TAG, "crash-loop brake: %u runs in a row crashed before "

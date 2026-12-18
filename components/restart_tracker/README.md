@@ -347,7 +347,7 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
 
 ## Tests
 
-- **Host (`host_test/`, 46 tests):** 15 for the brake
+- **Host (`host_test/`, 53 tests):** 15 for the brake
   (`test_brake_core.c`): which reset reasons are crashes; three quick
   crashes park; a settled run and any other reset end the streak; a park
   that retries keeps it and parks at once on the next crash; a retry that
@@ -367,7 +367,10 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
   is filed incomplete; no pending note clears the slot; a foreign store or a
   fresh history clears the kept notes and still files the pending one;
   lookup never returns another boot's note, ring wrap included; the summary
-  line of each kind; text made printable. And 8 for the pure core: garbage-memory detection,
+  line of each kind; text made printable. 4 for recovery mode
+  (`test_recovery_core.c`): a streak holds; the report holds until it is
+  acknowledged; a new crash holds again; the identity ignores bytes past
+  the strings. And 11 for the pure core: garbage-memory detection,
   boot recording/counters, planned-intent consumed exactly once, unexpected
   classification (panic / the three watchdogs / brownout yes; sw / poweron /
   external / deepsleep / usb / jtag no; planned never) on the IDF 5+ reason

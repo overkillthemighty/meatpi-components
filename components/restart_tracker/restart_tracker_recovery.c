@@ -84,6 +84,38 @@ static esp_err_t ack_write_job(void *arg)
     return err;
 }
 
+static esp_err_t ack_erase_job(void *arg)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(RT_NVS_NAMESPACE, NVS_READWRITE, &h);
+
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    err = nvs_erase_key(h, RT_ACK_KEY);
+
+    if (err == ESP_OK)
+    {
+        err = nvs_commit(h);
+    }
+
+    nvs_close(h);
+    return err;
+}
+
+void rt_recovery_note_crash(void)
+{
+    /* no ack stored: nothing written */
+    esp_err_t err = flash_jobs_run(ack_erase_job, NULL);
+
+    if (err == ESP_OK)
+    {
+        ESP_LOGW(TAG, "recovery: a new crash, the crash report holds again");
+    }
+}
+
 const char *restart_tracker_recovery_check(const char *task)
 {
     if (s_checked)

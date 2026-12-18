@@ -343,6 +343,10 @@ rt_recovery_why_t rt_recovery_decide(uint8_t streak,
                                      const restart_tracker_report_t *report,
                                      const char *task, uint32_t ack);
 
+/** A crash ended the run before: drop the acknowledgement, so the stored
+ *  report holds again even when it is kept unchanged (the same crash). */
+void rt_recovery_note_crash(void);
+
 #ifdef __cplusplus
 }
 #endif
