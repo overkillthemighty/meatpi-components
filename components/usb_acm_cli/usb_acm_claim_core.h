@@ -61,6 +61,11 @@ void usb_acm_gap_taken(usb_acm_gap_t *g, size_t len, size_t taken);
 /** The drops to report with this call (then 0). */
 uint32_t usb_acm_gap_dropped(usb_acm_gap_t *g);
 
+/** A claim for @p want_vid : @p want_pid (both 0: any device, or none)
+ *  may take the port while the device @p vid : @p pid is @p present. */
+bool usb_acm_ids_ok(bool present, uint16_t vid, uint16_t pid,
+                    uint16_t want_vid, uint16_t want_pid);
+
 /** How long the RX task waits for bytes: a quarter of idle_ms, 10 to
  *  200 ms (200 without gap marking). */
 uint32_t usb_acm_gap_poll_ms(const usb_acm_gap_t *g);

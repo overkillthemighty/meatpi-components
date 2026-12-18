@@ -77,6 +77,7 @@ void test_sbuf_segments(void);
 void test_sbuf_full(void);
 void test_sbuf_fuzz(void);
 void test_sbuf_txrate(void);
+void test_sbuf_threads(void);
 
 void setUp(void)
 {
@@ -136,5 +137,6 @@ void app_main(void)
     RUN_TEST(test_sbuf_full);
     RUN_TEST(test_sbuf_fuzz);
     RUN_TEST(test_sbuf_txrate);
+    RUN_TEST(test_sbuf_threads);
     UNITY_END();
 }

@@ -167,7 +167,18 @@ static int b_crc(bvm *vm)
             be_raise(vm, "type_error", "crc: init is an int");
         }
 
-        init = (uint32_t)be_toint(vm, 3);
+        bint v = be_toint(vm, 3);
+        bint top = (kind == ADDON_CRC_CRC32) ? (bint)0xFFFFFFFFLL
+                                             : (bint)0xFFFF;
+
+        if (v < 0 || v > top)
+        {
+            be_raise(vm, "value_error", (kind == ADDON_CRC_CRC32)
+                     ? "crc: init is 0 to 0xFFFFFFFF"
+                     : "crc: init is 0 to 0xFFFF");
+        }
+
+        init = (uint32_t)v;
     }
 
     be_pushint(vm, (bint)addon_crc(kind, d, len, init));

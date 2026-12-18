@@ -138,11 +138,18 @@ bool usb_acm_claim_rx(const uint8_t *data, int r, int64_t now_ms);
 /** How long the RX task waits for bytes (the claim's gap marking). */
 uint32_t usb_acm_claim_poll_ms(void);
 
-/** A device bound (@p vid, @p pid) or gone: the owner hears of it. */
-void usb_acm_claim_attached(uint16_t vid, uint16_t pid);
+/** A device about to be bound: its IDs, set under the claim's lock
+ *  before the device is published. */
+void usb_acm_claim_ids(uint16_t vid, uint16_t pid);
+
+/** A device bound (after it is published) or gone: the owner hears. */
+void usb_acm_claim_attached(void);
 void usb_acm_claim_detached(void);
 
 /* usb_acm_cli.c, for the claim */
+
+/** The reader parked unless a switch or a claim wants it (a release). */
+void usb_acm_cli_reader_settle(void);
 
 /** The DMA buffers and the RX task, started when wanted. */
 esp_err_t usb_acm_cli_reader_ensure(void);

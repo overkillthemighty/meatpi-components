@@ -72,7 +72,10 @@ static bool size_arg(bvm *vm, int i, size_t def, size_t *out)
         return true;
     }
 
-    if (!be_isint(vm, i) || be_toint(vm, i) < 0)
+    /* a bint is 64 bits, a size_t 32 on the device: no cast before the
+       range is known */
+    if (!be_isint(vm, i) || be_toint(vm, i) < 0 ||
+        (uint64_t)be_toint(vm, i) > (uint64_t)SIZE_MAX)
     {
         return false;
     }

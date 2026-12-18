@@ -187,14 +187,20 @@ typedef struct
 
 /**
  * Take the port for @p owner (1 to 23 characters), with gap marking after
- * @p idle_ms of quiet (0: none; 60 s at most). Exclusive.
+ * @p idle_ms of quiet (0: none; 60 s at most). Exclusive. With @p vid :
+ * @p pid not 0:0 the port is taken only while that device is bound,
+ * judged under the claim's lock against the IDs set before the device is
+ * published (no window in which another device's IDs pass).
  * @return ESP_OK; ESP_ERR_INVALID_STATE when another owner holds it
- *         (usb_acm_cli_claimed_by() names it) or the component has not
- *         started; ESP_ERR_NOT_SUPPORTED while the console switch is on;
+ *         (usb_acm_cli_claimed_by() names it), the component has not
+ *         started, or no device is bound for a vid:pid claim;
+ *         ESP_ERR_NOT_FOUND: the bound device is another one;
+ *         ESP_ERR_NOT_SUPPORTED while the console switch is on;
  *         ESP_ERR_INVALID_ARG; ESP_ERR_NO_MEM (the reader's DMA buffers).
  */
 esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
-                            void *ctx, uint32_t idle_ms);
+                            void *ctx, uint32_t idle_ms, uint16_t vid,
+                            uint16_t pid);
 
 /** Give the port back. Once it returns, @p ops is never called again.
  *  ESP_ERR_INVALID_STATE when @p owner does not hold it. */

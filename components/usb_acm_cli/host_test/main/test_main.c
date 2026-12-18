@@ -488,6 +488,7 @@ static void test_gps_sources_walk(void)
 void test_claim_gap_marks(void);
 void test_claim_drops_and_poll(void);
 void test_claim_chunk_fuzz(void);
+void test_claim_ids(void);
 
 void app_main(void)
 {
@@ -515,6 +516,7 @@ void app_main(void)
     RUN_TEST(test_claim_gap_marks);
     RUN_TEST(test_claim_drops_and_poll);
     RUN_TEST(test_claim_chunk_fuzz);
+    RUN_TEST(test_claim_ids);
 
     UNITY_END();
 }

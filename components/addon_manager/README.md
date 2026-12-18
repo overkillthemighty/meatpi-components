@@ -187,7 +187,7 @@ declared events only: the manifest's `events`.
 | `random_u32()` → int | 32 bits of the hardware RNG (`esp_random()`: a CSPRNG while the radio is on, which it always is on a WiCAN). Berry's `math.rand` is libc `rand()`: predictable, never for codes or nonces |
 | `random_bytes(n)` → bytes | `n` from 0 to 256 bytes of the same; else `value_error` |
 | `clock()` → `{epoch, valid}` | the wall clock in seconds, and whether it was set from a trusted source this boot (`rtc_manager_time_valid()`); Berry's `time.time()` cannot say that |
-| `crc(kind, data [, init])` → int | `ccitt16` (poly 0x1021, init 0xFFFF), `modbus16` (Modbus RTU), `crc32` (IEEE); `data` bytes or a text, 4 KB at most (else `value_error`). `init` carries a CRC on: `crc(k, b, crc(k, a))` is the CRC of `a` then `b` |
+| `crc(kind, data [, init])` → int | `ccitt16` (poly 0x1021, init 0xFFFF), `modbus16` (Modbus RTU), `crc32` (IEEE); `data` bytes or a text, 4 KB at most (else `value_error`). `init` carries a CRC on: `crc(k, b, crc(k, a))` is the CRC of `a` then `b`; it is 0 to 0xFFFF (0xFFFFFFFF for crc32), else `value_error` |
 | `sha256(data)` → bytes | 32 bytes, through PSA (as `ota_manager` does); 4 KB a call |
 | `hmac_sha256(key, data)` → bytes | RFC 2104 over the same hash (no PSA key store, so nothing is allocated); the key wiped from the stack after |
 | `ct_equal(a, b)` → bool | the same bytes, in a time that depends on the lengths only (different lengths: false) |
@@ -271,7 +271,9 @@ in `GET /api/addons`), logged as a W line (10 a run), and the add-on
 goes on. A device's frames are input the add-on does not choose: with
 the usual rule, three bad frames in 10 minutes would turn it off until
 the next boot. Running past its time limit or its PSRAM stops it as
-anywhere.
+anywhere: a callback that runs past its deadline is stopped even where
+an engine call caught it (`close()` running `on_close`), the exit thrown
+on to the add-on's own call.
 
 **Waits on I/O.** A binding that waits on the filesystem (`load()`) or
 the serial port moves the callback's deadline on by its wait and is not
@@ -413,7 +415,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (47 tests, under AddressSanitizer and
+`host_test/` (48 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -439,7 +441,8 @@ and a full segment ring with the losses held back and told later, and a
 fuzz: 30,000 random puts and reads over 6 seeds, random chunk sizes,
 gaps, markers and read sizes, in which every byte kept comes out once and
 in order, every gap lands on its byte and nowhere else, and every loss is
-told once), the write rate, the names (ids, file names,
+told once, and the same on two threads at once: 3 MB in random chunks,
+every byte kept or told lost, no delivery torn), the write rate, the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
 classes, a burst judged before the window ends, the reported duty), the

@@ -323,9 +323,10 @@ void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
      * reader-side before every request instead */
     usb_acm_nmea_init(&s_nmea);   /* a new device: console until it says NMEA */
     s_nmea_mode = false;
+    usb_acm_claim_ids(vid, pid);  /* before it is published: see claim */
     port_publish(slot);
     usb_acm_cli_events_changed();
-    usb_acm_claim_attached(vid, pid);
+    usb_acm_claim_attached();
 
     /* the reader starts with the device while either switch is on or a
      * claim exists */
@@ -470,6 +471,11 @@ esp_err_t usb_acm_cli_reader_ensure(void)
     }
 
     return ESP_OK;
+}
+
+void usb_acm_cli_reader_settle(void)
+{
+    s_rx_run = s_rx_run && (reader_wanted() || usb_acm_claimed()); /* park */
 }
 
 /* the claim's line(): the bound chip's line coding, then DTR and RTS in one

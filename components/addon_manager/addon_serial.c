@@ -223,13 +223,20 @@ const char *addon_serial_open(addon_slot_t *s, int32_t vid, int32_t pid,
     /* before the claim: a detach from its first moment on is kept */
     __atomic_store_n(&s_detached, false, __ATOMIC_RELEASE);
 
-    esp_err_t err = usb_acm_cli_claim(name, &OPS, p, ln->idle_ms);
+    /* the device judged above, judged again by the claim under its lock:
+       one bound meanwhile is refused unless it is any the add-on may open */
+    bool any = vid < 0 && pm->serial_any;
+    uint16_t want_vid = any ? 0 : (vid >= 0) ? (uint16_t)vid : dev.vid;
+    uint16_t want_pid = any ? 0 : (vid >= 0) ? (uint16_t)pid : dev.pid;
+    esp_err_t err = usb_acm_cli_claim(name, &OPS, p, ln->idle_ms, want_vid,
+                                      want_pid);
 
     if (err != ESP_OK)
     {
         heap_caps_free(p);
         busy = owned(s);
         return (err == ESP_ERR_NOT_SUPPORTED) ? "console_on"
+               : (err == ESP_ERR_NOT_FOUND) ? "filter"
                : (busy != NULL) ? busy
                : (err == ESP_ERR_NO_MEM) ? "no_memory" : "no_device";
     }
@@ -403,7 +410,15 @@ void addon_serial_soft(bvm *vm, addon_slot_t *s, int r, const char *key)
     {
         s->oom = true;
     }
-    else if (r != BE_OK && !s->over_time && !s->oom)
+
+    /* the inner call caught the deadline's (or the memory's) exit: throw
+       it on, or the code around this call would run on without a limit */
+    if (s->over_time || s->oom)
+    {
+        be_exit(vm, 0);
+    }
+
+    if (r != BE_OK)
     {
         /* texts only: a conversion would run add-on code */
         int top = be_top(vm);

@@ -156,3 +156,16 @@ void test_claim_chunk_fuzz(void)
         TEST_ASSERT_EQUAL_UINT64(total, taken + dropped);
     }
 }
+
+/* a vid:pid claim takes only that device, bound; 0:0 takes any, or none */
+void test_claim_ids(void)
+{
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0xea60, 0, 0));
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(false, 0, 0, 0, 0));
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0xea60, 0x10c4, 0xea60));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x10c4, 0xea61, 0x10c4, 0xea60));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x10c5, 0xea60, 0x10c4, 0xea60));
+    /* the IDs of a device gone (still set) never pass */
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(false, 0x10c4, 0xea60, 0x10c4, 0xea60));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x303a, 0x1001, 0x10c4, 0));
+}

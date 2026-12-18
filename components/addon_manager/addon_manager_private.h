@@ -508,8 +508,10 @@ void addon_serial_stopped(addon_slot_t *s);
 void addon_serial_handler(struct bvm *vm, const char *key, int arg);
 
 /** The result @p r of a serial callback's be_pcall: an exception is
- *  counted and logged and the add-on goes on; a memory error or its time
- *  limit stop it (the flags tell protected_run). */
+ *  counted and logged and the add-on goes on. A memory error or its time
+ *  limit is thrown on with be_exit() (an inner be_pcall catches it), so
+ *  nothing around the call runs on; the flags tell protected_run. Every
+ *  nested be_pcall of the engine goes through here. */
 void addon_serial_soft(struct bvm *vm, addon_slot_t *s, int r,
                        const char *key);
 

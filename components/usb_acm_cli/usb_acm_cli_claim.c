@@ -97,7 +97,8 @@ static bool holds(const char *owner)
 }
 
 esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
-                            void *ctx, uint32_t idle_ms)
+                            void *ctx, uint32_t idle_ms, uint16_t vid,
+                            uint16_t pid)
 {
     if (!owner_ok(owner) || ops == NULL || ops->rx == NULL ||
         idle_ms > USB_ACM_IDLE_MAX_MS)
@@ -131,12 +132,23 @@ esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* the IDs are set under this lock before the device is published, and
+       a device gone is unpublished before its detach takes the lock */
+    if (!usb_acm_ids_ok(usb_acm_cli_connected(), s_vid, s_pid, vid, pid))
+    {
+        xSemaphoreGive(s_lock);
+        return usb_acm_cli_connected() ? ESP_ERR_NOT_FOUND
+                                       : ESP_ERR_INVALID_STATE;
+    }
+
     snprintf(s_owner, sizeof(s_owner), "%s", owner);
     s_ops = *ops;
     s_ctx = ctx;
     usb_acm_gap_start(&s_gap, idle_ms, now_ms());
     s_claimed = true;
     xSemaphoreGive(s_lock);
+    (void)usb_acm_cli_reader_ensure();  /* again: a release's settle may
+                                           have parked it meanwhile */
 
     ESP_LOGI(TAG, "the port is %s's (gap marking %s)", owner,
              idle_ms ? "on" : "off");
@@ -163,6 +175,7 @@ esp_err_t usb_acm_cli_release(const char *owner)
     s_ctx = NULL;
     s_owner[0] = '\0';
     xSemaphoreGive(s_lock);
+    usb_acm_cli_reader_settle();        /* off again if no switch wants it */
 
     ESP_LOGI(TAG, "the port was given back by %s", owner);
     return ESP_OK;
@@ -324,12 +337,25 @@ uint32_t usb_acm_claim_poll_ms(void)
     return s_claimed ? usb_acm_gap_poll_ms(&s_gap) : 200u;
 }
 
-void usb_acm_claim_attached(uint16_t vid, uint16_t pid)
+void usb_acm_claim_ids(uint16_t vid, uint16_t pid)
 {
+    if (s_lock != NULL)
+    {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+
     s_vid = vid;
     s_pid = pid;
     s_attaches++;
 
+    if (s_lock != NULL)
+    {
+        xSemaphoreGive(s_lock);
+    }
+}
+
+void usb_acm_claim_attached(void)
+{
     if (s_lock == NULL)
     {
         return;

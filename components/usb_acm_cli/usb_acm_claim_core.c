@@ -80,3 +80,14 @@ uint32_t usb_acm_gap_poll_ms(const usb_acm_gap_t *g)
 
     return (ms < 10u) ? 10u : (ms > 200u) ? 200u : ms;
 }
+
+bool usb_acm_ids_ok(bool present, uint16_t vid, uint16_t pid,
+                    uint16_t want_vid, uint16_t want_pid)
+{
+    if (want_vid == 0 && want_pid == 0)
+    {
+        return true;
+    }
+
+    return present && vid == want_vid && pid == want_pid;
+}

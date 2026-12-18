@@ -26,8 +26,11 @@
  *        markers, a full buffer and a full segment ring, and a fuzz of
  *        chunk boundaries and read sizes in which every byte comes out
  *        once and in order, every loss is told, and every gap lands on
- *        the right byte. The write rate.
+ *        the right byte. The write rate. A writer and a reader on two
+ *        threads at once: nothing torn, every byte kept or told lost.
  */
+#include <pthread.h>
+#include <sched.h>
 #include <string.h>
 
 #include "unity.h"
@@ -289,4 +292,125 @@ void test_sbuf_txrate(void)
     TEST_ASSERT_FALSE(addon_txrate_take(&r, 50000, 1));   /* time back  */
     addon_txrate_give(&r, 999999);
     TEST_ASSERT_EQUAL_UINT32(ADDON_TX_PER_S, r.tokens);
+}
+
+/* ---- two threads -------------------------------------------------------- */
+
+#define MT_BYTES 3000000u
+
+static volatile bool s_mt_done;
+static uint64_t s_mt_lost_in;
+static uint32_t s_mt_carry;
+static uint64_t s_mt_sent;
+
+static uint8_t mt_at(uint32_t i)
+{
+    return (uint8_t)(i % 251u);
+}
+
+static void *mt_writer(void *arg)
+{
+    static uint8_t chunk[64];
+    uint32_t pos = 0;
+    uint32_t r = 0x9E3779B9u;
+
+    (void)arg;
+
+    while (pos < MT_BYTES)
+    {
+        r ^= r << 13;
+        r ^= r >> 17;
+        r ^= r << 5;
+
+        size_t len = 1 + r % 64;
+
+        for (size_t i = 0; i < len; i++)
+        {
+            chunk[i] = mt_at(pos + (uint32_t)i);
+        }
+
+        size_t n = addon_sbuf_put(&sb, chunk, len, (r & 0x700) == 0,
+                                  s_mt_carry, pos);
+
+        s_mt_lost_in += s_mt_carry;
+        s_mt_carry = (uint32_t)(len - n);
+        pos += (uint32_t)len;
+
+        if ((r & 0xF) == 0)
+        {
+            sched_yield();
+        }
+    }
+
+    s_mt_sent = pos;
+    __atomic_store_n(&s_mt_done, true, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+void test_sbuf_threads(void)
+{
+    static uint8_t buf[ADDON_SERIAL_CHUNK];
+    pthread_t w;
+    uint64_t got = 0;
+    uint64_t lost_out = 0;
+    int last = -1;                      /* the last byte read           */
+    bool gap;
+    uint32_t dropped;
+    int64_t t;
+    int n;
+
+    addon_sbuf_reset(&sb);
+    s_mt_done = false;
+    s_mt_lost_in = 0;
+    s_mt_carry = 0;
+    TEST_ASSERT_EQUAL(0, pthread_create(&w, NULL, mt_writer, NULL));
+
+    for (;;)
+    {
+        bool done = __atomic_load_n(&s_mt_done, __ATOMIC_ACQUIRE);
+
+        while ((n = addon_sbuf_get(&sb, buf, sizeof(buf), &gap, &dropped,
+                                   &t)) >= 0)
+        {
+            lost_out += dropped;
+
+            for (int i = 0; i < n; i++)
+            {
+                /* within a delivery: one byte after the other; across a
+                   jump, a loss told with it */
+                if (last >= 0 && buf[i] != (uint8_t)((last + 1) % 251))
+                {
+                    TEST_ASSERT_TRUE(i == 0 && dropped > 0);
+                }
+
+                last = buf[i];
+            }
+
+            got += (uint64_t)n;
+        }
+
+        if (done)
+        {
+            break;
+        }
+
+        sched_yield();
+    }
+
+    TEST_ASSERT_EQUAL(0, pthread_join(w, NULL));
+
+    /* the last losses ride on a marker */
+    (void)addon_sbuf_put(&sb, NULL, 0, true, s_mt_carry, 0);
+    s_mt_lost_in += s_mt_carry;
+
+    while ((n = addon_sbuf_get(&sb, buf, sizeof(buf), &gap, &dropped,
+                               &t)) >= 0)
+    {
+        lost_out += dropped;
+        got += (uint64_t)n;
+    }
+
+    TEST_ASSERT_EQUAL_UINT64(s_mt_lost_in, lost_out);
+    TEST_ASSERT_EQUAL_UINT64(s_mt_sent, got + lost_out);
+    TEST_ASSERT_TRUE(got > 0);
 }
