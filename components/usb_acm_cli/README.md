@@ -141,7 +141,7 @@ through a raw tap before 2026-12-17, now removed). `usb_acm_cli.h`:
 | Function | What |
 |---|---|
 | `usb_acm_cli_claim(owner, ops, ctx, idle_ms, vid, pid)` | take the port: `owner` 1 to 23 characters, `ops` its callbacks, `idle_ms` the quiet that marks a gap (0: none; 60000 at most), `vid`:`pid` the device it must be (0:0 any). The IDs are judged under the claim's lock, against the IDs set before a device is published, so a device bound meanwhile cannot pass as the one checked before: `ESP_ERR_NOT_FOUND` for another device. `ESP_ERR_INVALID_STATE` when another owner holds it (or before start), `ESP_ERR_NOT_SUPPORTED` while the `console` switch is on (the port is the ESPNetLink's console then) |
-| `usb_acm_cli_release(owner)` | give it back. A barrier: once it returns, the owner's callbacks are never called again. The reader parks again unless a switch wants it |
+| `usb_acm_cli_release(owner)` | give it back. A barrier: once it returns, the owner's callbacks are never called again and none of its writes is still going out (it waits for one in flight). The reader parks again unless a switch wants it |
 | `usb_acm_cli_line(owner, baud, bits, parity, stop, dtr, rts)` | CDC SET_LINE_CODING (on a CP210x: SET_LINE_CTL and the baud request), then DTR and RTS **in one request** (no half state for an ESP32's auto-reset circuit); `parity` `n o e m s`, `stop` 1, 2 or 15 (1.5) |
 | `usb_acm_cli_write(owner, data, len, timeout_ms, &written)` | the owner's bytes, `timeout_ms` in all; `written` says how far it got |
 | `usb_acm_cli_claimed_by(out, len)` | the owner's name, false when free |

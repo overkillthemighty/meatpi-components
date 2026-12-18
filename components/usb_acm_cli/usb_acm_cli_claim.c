@@ -39,6 +39,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include "usbh_core.h"
 #include "usbh_cdc_acm.h"
@@ -60,6 +61,7 @@ static usb_acm_owner_t s_ops;
 static void *s_ctx;
 static usb_acm_gap_t s_gap;
 static volatile bool s_claimed;                 /* also read without it */
+static uint32_t s_writing;                      /* owner writes in flight */
 
 static volatile uint16_t s_vid;
 static volatile uint16_t s_pid;
@@ -68,6 +70,18 @@ static volatile uint32_t s_attaches;
 static int64_t now_ms(void)
 {
     return esp_timer_get_time() / 1000;
+}
+
+/* under s_lock, given back while it waits: until no owner write is in
+   flight, so a release is a barrier for writes too (review 2026-12-17) */
+static void writes_drain(void)
+{
+    while (s_writing > 0)
+    {
+        xSemaphoreGive(s_lock);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
 }
 
 void usb_acm_claim_init(void)
@@ -125,20 +139,18 @@ esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    if (s_claimed)
-    {
-        xSemaphoreGive(s_lock);
-        return ESP_ERR_INVALID_STATE;
-    }
+    writes_drain();                     /* a release still draining */
 
     /* the IDs are set under this lock before the device is published, and
        a device gone is unpublished before its detach takes the lock */
-    if (!usb_acm_ids_ok(usb_acm_cli_connected(), s_vid, s_pid, vid, pid))
+    if (s_claimed ||
+        !usb_acm_ids_ok(usb_acm_cli_connected(), s_vid, s_pid, vid, pid))
     {
+        err = (s_claimed || !usb_acm_cli_connected()) ? ESP_ERR_INVALID_STATE
+                                                      : ESP_ERR_NOT_FOUND;
         xSemaphoreGive(s_lock);
-        return usb_acm_cli_connected() ? ESP_ERR_NOT_FOUND
-                                       : ESP_ERR_INVALID_STATE;
+        usb_acm_cli_reader_settle();    /* refused: off again if unwanted */
+        return err;
     }
 
     snprintf(s_owner, sizeof(s_owner), "%s", owner);
@@ -174,6 +186,7 @@ esp_err_t usb_acm_cli_release(const char *owner)
     memset(&s_ops, 0, sizeof(s_ops));
     s_ctx = NULL;
     s_owner[0] = '\0';
+    writes_drain();                     /* its writes in flight end first */
     xSemaphoreGive(s_lock);
     usb_acm_cli_reader_settle();        /* off again if no switch wants it */
 
@@ -266,12 +279,26 @@ esp_err_t usb_acm_cli_write(const char *owner, const uint8_t *data,
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!held_by(owner))
+    if (s_lock == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* counted in flight: a release waits for it (writes_drain) */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    if (!holds(owner))
+    {
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_writing++;
+    xSemaphoreGive(s_lock);
     err = usb_acm_cli_write_raw(data, len, timeout_ms, &sent);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_writing--;
+    xSemaphoreGive(s_lock);
 
     if (written != NULL)
     {

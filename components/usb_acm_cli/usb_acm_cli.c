@@ -308,6 +308,15 @@ static void rx_task(void *arg)
 void usb_acm_cli_port_attach(usb_acm_port_kind_t kind, void *dev,
                              uint16_t vid, uint16_t pid, uint8_t intf)
 {
+    /* a device still bound (a second interface, a hub): it is gone for a
+     * claim's owner first, so a VID:PID filter never passes the new one as
+     * the old, and its IDs are never set while the old is published */
+    if (port_load() != NULL)
+    {
+        port_publish(NULL);
+        usb_acm_claim_detached();
+    }
+
     /* alternate slots on every attach, detach or not in between (see the
      * state comment): fill it, then publish it */
     acm_port_t *slot = &s_slots[s_slot_next];
@@ -476,7 +485,11 @@ esp_err_t usb_acm_cli_reader_ensure(void)
 
 void usb_acm_cli_reader_settle(void)
 {
+    /* under the mux, as ensure: a claim sets its flag before its ensure, so
+       this sees the claim or the ensure comes after it (review 2026-12-17) */
+    portENTER_CRITICAL(&s_reader_mux);
     s_rx_run = s_rx_run && (reader_wanted() || usb_acm_claimed()); /* park */
+    portEXIT_CRITICAL(&s_reader_mux);
 }
 
 /* the claim's line(): the bound chip's line coding, then DTR and RTS in one

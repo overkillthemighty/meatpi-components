@@ -187,7 +187,8 @@ esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
                             void *ctx, uint32_t idle_ms, uint16_t vid,
                             uint16_t pid);
 
-/** Give the port back. Once it returns, @p ops is never called again.
+/** Give the port back. Once it returns, @p ops is never called again and
+ *  no write of the owner is still going out (it waits for one in flight).
  *  ESP_ERR_INVALID_STATE when @p owner does not hold it. */
 esp_err_t usb_acm_cli_release(const char *owner);
 
