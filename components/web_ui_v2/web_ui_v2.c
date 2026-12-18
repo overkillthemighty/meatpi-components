@@ -103,6 +103,7 @@ static const http_asset_t ASSETS[] =
       .content_encoding = "gzip" },
     { .uri = "/ui/share.js", .content_type = "application/javascript",
       .data_start = share_gz_start, .data_end = share_gz_end,
+      .content_encoding = "gzip" },
     { .uri = "/ui/led.js", .content_type = "application/javascript",
       .data_start = led_gz_start, .data_end = led_gz_end,
       .content_encoding = "gzip" },
