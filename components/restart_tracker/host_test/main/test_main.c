@@ -29,6 +29,7 @@ void test_crash_fresh_history_clears_kept_and_files_pending(void);
 void test_crash_lookup_never_returns_another_boot(void);
 void test_crash_bad_kind_or_slot_is_refused(void);
 void test_crash_summary_exception(void);
+void test_crash_summary_cache_error_detail(void);
 void test_crash_summary_abort_watchdog_and_head_only(void);
 void test_crash_text_is_made_printable(void);
 void test_crash_kind_names(void);
@@ -92,6 +93,7 @@ void app_main(void)
     RUN_TEST(test_crash_lookup_never_returns_another_boot);
     RUN_TEST(test_crash_bad_kind_or_slot_is_refused);
     RUN_TEST(test_crash_summary_exception);
+    RUN_TEST(test_crash_summary_cache_error_detail);
     RUN_TEST(test_crash_summary_abort_watchdog_and_head_only);
     RUN_TEST(test_crash_text_is_made_printable);
     RUN_TEST(test_crash_kind_names);

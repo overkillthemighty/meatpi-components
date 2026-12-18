@@ -278,10 +278,21 @@ int restart_tracker_crash_summary(const restart_tracker_crash_t *crash,
     }
     else if (crash->kind == RESTART_TRACKER_CRASH_EXCEPTION)
     {
-        snprintf(what, sizeof(what),
-                 "exception %s at 0x%08" PRIx32 " (address 0x%08" PRIx32 ")",
-                 crash->reason[0] != '\0' ? crash->reason : "?", crash->pc,
-                 crash->excvaddr);
+        /* a cache error's detail in the text (2026-12-18): its kind and
+           status bits stand in for the frame's address, meaningless there */
+        if (crash->text[0] != '\0')
+        {
+            snprintf(what, sizeof(what), "exception %s at 0x%08" PRIx32
+                     " (%s)", crash->reason[0] != '\0' ? crash->reason : "?",
+                     crash->pc, crash->text);
+        }
+        else
+        {
+            snprintf(what, sizeof(what), "exception %s at 0x%08" PRIx32
+                     " (address 0x%08" PRIx32 ")",
+                     crash->reason[0] != '\0' ? crash->reason : "?",
+                     crash->pc, crash->excvaddr);
+        }
     }
     else
     {

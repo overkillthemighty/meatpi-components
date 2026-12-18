@@ -57,6 +57,7 @@
 #include "esp_debug_helpers.h"
 #include "esp_memory_utils.h"
 #include "esp_private/panic_internal.h"
+#include "esp_private/panic_reason.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -65,6 +66,11 @@
 #include "soc/soc_caps.h"
 #include "xtensa/corebits.h"
 #include "xtensa_context.h"
+
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "esp_private/cache_err_int.h"
+#include "hal/cache_ll.h"
+#endif
 
 /* RTC slow memory: plain RAM beside the cache, kept over the CPU reset a
    panic ends in, never loaded or cleared at boot, part of no heap. Random
@@ -197,6 +203,68 @@ static bool copy_text(char *dst, size_t cap, const char *src)
     return readable(src + i) && src[i] != '\0';
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* ---- a cache error's detail (2026-12-18) -----------------------------------------
+ * IDF names the error on the console only ("Cache error" in the reason, the
+ * kind on the next line) and the exception frame's address means nothing
+ * for it. The note keeps the kind, its address and the raw status bits:
+ * per core the access errors (bit 0 ibus access while the cache was off,
+ * 1 ibus write, 2 ibus reject, 3 dbus access while the cache was off,
+ * 4 dbus write rejected) and the shared illegal ones. No snprintf here. */
+
+static void put_ch(char *dst, size_t cap, size_t *at, char c)
+{
+    if (*at + 1U < cap)
+    {
+        dst[(*at)++] = c;
+        dst[*at] = '\0';
+    }
+}
+
+static void put_str(char *dst, size_t cap, size_t *at, const char *s)
+{
+    for (size_t i = 0; s != NULL && readable(s + i) && s[i] != '\0' &&
+                       s[i] != '\r' && s[i] != '\n'; i++)
+    {
+        put_ch(dst, cap, at, s[i]);
+    }
+}
+
+static void put_hex(char *dst, size_t cap, size_t *at, uint32_t v, int digits)
+{
+    static const char HEX[] = "0123456789abcdef";
+
+    put_str(dst, cap, at, "0x");
+
+    for (int i = digits - 1; i >= 0; i--)
+    {
+        put_ch(dst, cap, at, HEX[(v >> (4 * i)) & 0xFU]);
+    }
+}
+
+static void cache_detail(char *dst, size_t cap)
+{
+    esp_cache_err_info_t err = { 0 };
+    size_t at = 0;
+
+    dst[0] = '\0';
+    esp_cache_err_get_panic_info(&err);
+    put_str(dst, cap, &at, (err.err_str != NULL) ? err.err_str
+                                                 : "no kind given");
+    put_str(dst, cap, &at, "; addr ");
+    put_hex(dst, cap, &at, err.vaddr, 8);
+    put_str(dst, cap, &at, " acs0 ");
+    put_hex(dst, cap, &at, cache_ll_l1_get_access_error_intr_status(
+                               0, CACHE_LL_L1_ACCESS_EVENT_MASK), 2);
+    put_str(dst, cap, &at, " acs1 ");
+    put_hex(dst, cap, &at, cache_ll_l1_get_access_error_intr_status(
+                               1, CACHE_LL_L1_ACCESS_EVENT_MASK), 2);
+    put_str(dst, cap, &at, " ilg ");
+    put_hex(dst, cap, &at, cache_ll_l1_get_illegal_error_intr_status(
+                               0, CACHE_LL_L1_ILG_EVENT_MASK), 2);
+}
+#endif
+
 static void copy_task_name(char *dst, uint32_t core)
 {
     TaskHandle_t task = xTaskGetCurrentTaskHandleForCore((BaseType_t)core);
@@ -299,6 +367,13 @@ static void stage_b(void)
     {
         (void)copy_text(note->reason, sizeof(note->reason),
                         (const char *)(uintptr_t)note->reason_ptr);
+#if CONFIG_IDF_TARGET_ESP32S3
+        if ((note->head_flags & RT_CRASH_HF_PSEUDO) != 0U &&
+            note->cause == PANIC_RSN_CACHEERR)
+        {
+            cache_detail(note->text, sizeof(note->text));
+        }
+#endif
     }
 
     note->tail_flags = flags;
