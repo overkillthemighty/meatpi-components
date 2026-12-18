@@ -101,7 +101,18 @@ if(CONFIG_WICAN_WEBUI_V2)
                 "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
         COMMENT "Minifying + gzipping web_ui_v2 diag.js chunk for embedding"
         VERBATIM)
-    # eighth chunk (2026-12-15): the Status LED page
+    # eighth chunk (2026-12-15): the Share dialog of Automate > Parameters
+    set(src_share_js "${CMAKE_CURRENT_LIST_DIR}/web/share.js")
+    set(gz_share_js  "${CMAKE_CURRENT_BINARY_DIR}/share.js.gz")
+    add_custom_command(
+        OUTPUT "${gz_share_js}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${src_share_js}" "${gz_share_js}"
+        DEPENDS "${src_share_js}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
+        COMMENT "Minifying + gzipping web_ui_v2 share.js chunk for embedding"
+        VERBATIM)
+    # ninth chunk (2026-12-15): the Status LED page
     set(src_led_js "${CMAKE_CURRENT_LIST_DIR}/web/led.js")
     set(gz_led_js  "${CMAKE_CURRENT_BINARY_DIR}/led.js.gz")
     add_custom_command(
@@ -112,8 +123,12 @@ if(CONFIG_WICAN_WEBUI_V2)
                 "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
         COMMENT "Minifying + gzipping web_ui_v2 led.js chunk for embedding"
         VERBATIM)
-    add_custom_target(web_ui_v2_gz DEPENDS "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}" "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_led_js}")
-    set(embeds "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}" "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_led_js}")
+    add_custom_target(web_ui_v2_gz DEPENDS
+        "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
+        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}")
+    set(embeds
+        "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
+        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}")
 endif()
 
 idf_component_register(

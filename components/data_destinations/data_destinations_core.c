@@ -165,6 +165,10 @@ esp_err_t dd_parse_dest(const cJSON *item, dd_dest_t *out, char *err,
     out->enabled = item_bool(item, "enabled", true);
     out->retain = item_bool(item, "retain", true);
     out->full_first = item_bool(item, "full_first", true);
+    /* "when to send" (2026-12-14): both off = a row sends every period */
+    out->only_car_online = item_bool(item, "only_car_online", false);
+    out->only_on_change = item_bool(item, "only_on_change", false);
+    out->keep_open = item_bool(item, "keep_open", false); /* 2026-12-16 */
 
     const cJSON *p = cJSON_GetObjectItemCaseSensitive(item, "period_s");
 

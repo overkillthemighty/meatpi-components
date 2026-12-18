@@ -17,6 +17,11 @@
 
 #define I2C_CLK_SPEED 400000
 
+/* MeatPi (PROVENANCE.md): every transfer has a time limit. Upstream passes -1
+   (wait for ever): with SDA or SCL held low the I2C controller raises no
+   event, the caller never returned and the firmware's boot stopped here. */
+#define ICM42670_XFER_TIMEOUT_MS 100
+
 #define ALPHA                       0.97f        /*!< Weight of gyroscope */
 #define RAD_TO_DEG                  57.27272727f /*!< Radians to degrees */
 
@@ -152,7 +157,9 @@ esp_err_t icm42670_acce_set_pwr(icm42670_handle_t sensor, icm42670_acce_pwr_t st
 
     ret = icm42670_read(sensor, ICM42670_PWR_MGMT0, &data, 1);
     if (ret == ESP_OK) {
-        data |= (state & 0x03);
+        /* MeatPi (PROVENANCE.md): the field is cleared first. Upstream only
+           sets bits, so "low power" after "low noise" wrote nothing */
+        data = (data & ~0x03) | (state & 0x03);
 
         ret = icm42670_write(sensor, ICM42670_PWR_MGMT0, &data, sizeof(data));
     }
@@ -167,7 +174,8 @@ esp_err_t icm42670_gyro_set_pwr(icm42670_handle_t sensor, icm42670_gyro_pwr_t st
 
     ret = icm42670_read(sensor, ICM42670_PWR_MGMT0, &data, 1);
     if (ret == ESP_OK) {
-        data |= ((state & 0x03) << 2);
+        /* MeatPi (PROVENANCE.md): as above, so "off" switches the gyro off */
+        data = (data & ~(0x03 << 2)) | ((state & 0x03) << 2);
 
         ret = icm42670_write(sensor, ICM42670_PWR_MGMT0, &data, sizeof(data));
     }
@@ -365,7 +373,8 @@ static esp_err_t icm42670_write(icm42670_handle_t sensor, const uint8_t reg_star
     assert(data_len < 5);
     uint8_t write_buff[5] = {reg_start_addr};
     memcpy(&write_buff[1], data_buf, data_len);
-    return i2c_master_transmit(sens->i2c_handle, write_buff, data_len + 1, -1);
+    return i2c_master_transmit(sens->i2c_handle, write_buff, data_len + 1,
+                               ICM42670_XFER_TIMEOUT_MS);
 }
 
 static esp_err_t icm42670_read(icm42670_handle_t sensor, const uint8_t reg_start_addr, uint8_t *data_buf,
@@ -376,7 +385,8 @@ static esp_err_t icm42670_read(icm42670_handle_t sensor, const uint8_t reg_start
     assert(sens);
 
     /* Write register number and read data */
-    return i2c_master_transmit_receive(sens->i2c_handle, reg_buff, sizeof(reg_buff), data_buf, data_len, -1);
+    return i2c_master_transmit_receive(sens->i2c_handle, reg_buff, sizeof(reg_buff),
+                                       data_buf, data_len, ICM42670_XFER_TIMEOUT_MS);
 }
 
 esp_err_t icm42670_complimentory_filter(icm42670_handle_t sensor, const icm42670_value_t *const acce_value,
@@ -423,6 +433,12 @@ esp_err_t icm42670_complimentory_filter(icm42670_handle_t sensor, const icm42670
 esp_err_t icm42670_read_register(icm42670_handle_t sensor, uint8_t reg, uint8_t *val)
 {
     return icm42670_read(sensor, reg, val, 1);
+}
+
+/* MeatPi (PROVENANCE.md): registers that follow each other in one transfer */
+esp_err_t icm42670_read_registers(icm42670_handle_t sensor, uint8_t reg, uint8_t *buf, uint8_t len)
+{
+    return icm42670_read(sensor, reg, buf, len);
 }
 
 esp_err_t icm42670_write_register(icm42670_handle_t sensor, uint8_t reg, uint8_t val)

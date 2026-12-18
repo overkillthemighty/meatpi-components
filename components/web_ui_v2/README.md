@@ -458,6 +458,20 @@ green afterwards). What changed, and what to keep doing:
   Motion card hides the threshold while it is off and the SMD knobs while
   SMD is off; the help text no longer claims a knock wakes the device.
   Probe: `probe_power_flag.mjs`.
+- Live motion data (2026-12-16, mock-up option A, Ali): one switch on the
+  Motion card, off as shipped. With it on the card shows the row "Live
+  values" (acceleration and rotation, X, Y and Z in columns, about once a
+  second from `GET /api/imu`; the bubble says which way the axes point), the
+  row "Level and direction" (text at the left, a small button at the right
+  edge, no status pill) and, under Show advanced, the samples a second and
+  the two ranges. The button opens a dialog of three steps (find level, find
+  forward, check) that asks `GET /api/imu` while it is open and sends
+  `POST /api/imu/level`; it stages no setting. The stream itself is for
+  apps: the page shows no graph. Probe: `probe_imu.mjs`.
+- A settings row with a help text on a phone (2026-12-16): `.frow` is one
+  column under 860 px, but the help text asked for column 2, which made one,
+  and the label was squeezed beside the switch. It asks for column 1 there.
+  The panels of Destinations keep their two columns on every width.
 - Last wake-up on Status (meatpi 2026-09-07): the System card names this
   boot's cause in plain words from `/api/restart/history`: "Battery
   voltage recovered, woke from sleep", "Periodic check-in, woke from
@@ -896,13 +910,26 @@ a chip down with wire notes, a chip left on V2.3.22, and a self-test pass).
 - **Automate > Data destinations.** One status chip per row in a fixed
   column with a fixed vocabulary (`Not applied yet`, `Destinations
   paused`, `Paused`, `Waiting for <names>`, `Failing · retry in N s`,
-  `Waiting for network` / `the broker`, `Sending · N`, `Waiting for the
-  first send`), the row's facts as a muted line under its topic or URL
-  (`.dest-sub`), Options as a named button, the options as a panel
-  (`.dest-panel`: Active on first, the type's rows, the Delivery counters
-  last), the Links row with a banner while a link is down, a restart notice
-  while a saved table is not running yet, Test disabled on a row that is
-  not applied. Probe: `probe_destinations.mjs`.
+  `Waiting for network` / `the broker`, `Waiting for the car`, `Sending ·
+  N`, `Waiting for the first send`), the row's facts as a muted line under
+  its topic or URL (`.dest-sub`), Options as a named button, the options as
+  a panel (`.dest-panel`: Active on first, the type's rows, the two "when
+  to send" switches, the Delivery counters last), the Links row with a
+  banner while a link is down, a restart notice while a saved table is not
+  running yet, Test disabled on a row that is not applied. Probe:
+  `probe_destinations.mjs`.
+- **When to send (2026-12-14, Ali: option A of the mock-up, two
+  switches).** Every type's options carry `Only while the car answers`
+  (`only_car_online`) and `Only when a value changed` (`only_on_change`)
+  above Delivery, both off on a new row, each with its help line; a row
+  with a rule on names it in its facts line (`while the car answers`, `on
+  change`; the facts line ends in an ellipsis where the column is too
+  narrow for it and carries the whole text as its hover text since then:
+  it was cut off without one); with the car rule on and `car_online` false in the status the
+  chip reads `Waiting for the car` (its bubble says that nothing answered
+  for 30 s and that sending starts again with the next answer), after the
+  waits for the broker and the network; the Delivery block gains `Skipped,
+  car silent` and `Skipped, no change`.
 - **Active on.** `networkPicker()` (beside `certSetPicker`) is a dropdown
   that reads like a select and opens a list with check boxes: All networks
   first, the station networks under Settings > WiFi (`wifiNetworkNames()`:
@@ -1171,6 +1198,67 @@ row, which is why the second try worked.
   that dies with the connection is still read as the restart itself.
 
 Probe: `probe_diag.mjs` (46 checks).
+### Share: a vehicle profile as a file for the public list (2026-12-15)
+
+A user's request: the profile edited on the device as "a file ready to
+download for a pull request". Ali chose the mock-up's option B: check, then
+download (no account, no robot, nothing sent anywhere, nothing changed on
+the branch `main`). The button sits beside Choose profile on Automate >
+Parameters > Vehicle Specific and loads the on-demand chunk `web/share.js`
+(`PAGES.__share.open()`, 9.3 KB gzipped).
+
+The public list (`vehicle_profiles/**` and `.vehicle_profiles/params.json`
+on `main`) keeps a profile in another form than the device does: a PID's
+parameters are `{NAME: "expression"}`, and the unit, class, min and max come
+from the NAME's entry in `params.json`, for every car. Two things therefore
+go wrong without a word when a table is copied over by hand, and they are
+what the dialog settles before Download opens:
+
+- **A name the list does not know.** One of the list's names (with a
+  suggestion by the words and the unit, never chosen by itself), or a new
+  name with a description, a unit and a class. Three or more names that
+  differ in their number alone (Cell1 to Cell96) are one item, and the
+  list's numbered names that have room for them are offered
+  (HV_C_V_001 to 096).
+- **A unit that is not the list's** (mV here, V there): convert the
+  expression in the file, or say that the value is in the list's unit
+  already. `convert()` knows the plain scales and the two temperatures; for
+  anything else, or where the result would pass the firmware's 95
+  characters, it says that it cannot.
+
+What else is in the file, and what is not:
+
+- The browser saves `<make-model>.json`, and `params.json` as a whole with
+  the new entries in their places when a name is new. That second file is
+  the list's own text plus those lines, so the pull request shows only them.
+- Custom PIDs are offered and not ticked (ticked when the Vehicle Specific
+  tab is empty). A custom PID loses its tab, so the tab's init commands go
+  out ahead of its own (not on another bus, as on the device) and its RX ID
+  as the `ATCRA` it stands for.
+- Left out and named in the dialog: rows and parameters that are switched
+  off, J1939 groups, CAN filters on another bus (the list's schema has no
+  place for a filter's bus) and multiplexed signals. Standard PIDs never go
+  out.
+- A few published profiles have a name in two PIDs; the page's import calls
+  the second one `X_2` (`profileToPids()`). It goes out as `X` again, where
+  the list does have that name twice, and the dialog says so.
+- For a car that is in the list: what the file adds, changes and leaves out
+  against the published profile. The device keeps 63 characters of a
+  vehicle's name and four published names are longer, so a name that was cut
+  is filled in whole from the list.
+
+The two lists are read by the browser, not by the device. Without them the
+dialog says that names and units are not checked, and the file can be saved
+as it is.
+
+A profile of the list that is made with `extends` (seven today) comes out
+whole, not as the difference to its parent: the device has only the built
+form.
+
+Probe: `tools/webui_preview/probe_profile_share.mjs` (65 checks); with
+`--list` it runs against a checkout of `main`, where every published profile
+has to come out as it went in.
+
 ## Fault codes and the info bubble (2026-11-12)
 
 The device's fault codes (`GET /api/faults`: `boot_errors`, `internal_ram_low`,
@@ -1475,6 +1563,16 @@ the form can load at all.
   `POST /api/auth/logout`, then a reload, which shows the form
 - a firmware without `/api/auth/state` is asked nothing: no form, no
   button, the browser's prompt as before
+- **on a phone** (2026-12-18): this form, "Set the admin password" and "Set
+  up this WiCAN" are read at the phone's own width. The page keeps its fixed
+  1024 px viewport for everything else, and these three came up as small as
+  the rest of it, for somebody who holds the phone for the first time with
+  this device. `formViewport()` sets the viewport to the device's width
+  while one of them is on the screen (each of them ends in a reload, which
+  brings the page's own viewport back), and the rules under
+  `@media(max-width:600px)` give them 16 px fields of 44 px height (a
+  smaller font makes iOS zoom in). A form higher than the screen starts at
+  its top and scrolls (`place-items:safe center`)
 
 **The password row.** All Settings > Web server has a row "Admin password"
 between "Require a password" and "App tokens" (`adminPasswordFoot()`):
@@ -1512,8 +1610,8 @@ not the attribute).
 
 **A firmware that makes the password mandatory: the first password.** `GET
 /api/auth/state` says `mandatory` on a firmware built with the first-use
-rules (`http_server_manager/README.md` "A mandatory password"; off in a
-plain build). The page then differs in three places:
+rules (`http_server_manager/README.md` "A mandatory password"; every
+release has them since 6.0.0-beta.19). The page then differs in three places:
 
 - **no password stored yet** (`authFirst()`: `mandatory` and not
   `password_set`): `boot()` shows the form "Set the admin password"
@@ -1577,13 +1675,25 @@ counts requests to the setup routes. Three reads without an answer end the
 form. No other route is asked: the device answers 403 to all of them.
 
 Probe: `tools/webui_preview/probe_factory_setup.mjs` (`FACTORY SETUP PROBE
-PASS`, 35 checks, on a desktop and on a phone: the form and its checks, the
+PASS`, 44 checks, on a desktop and on a phone: the form and its checks, the
 device's refusal, the bubble above the form, the press step, change and
 send again, stored, a device that has an admin password, a page loaded
 while the device waits for the button, a store that failed, a device that
-is gone in either step, one missed read, and that a device in normal use
-and one that waits for its first password show none of it; the mock's
+is gone in either step, one missed read, that a device in normal use
+and one that waits for its first password show none of it, the three forms
+at a phone's width, and Quick Setup after the restart (below); the mock's
 preset `setup`).
+
+**Quick Setup follows** (2026-12-18). Quick Setup opened by itself while the
+access point had the factory password. The setup form replaces that password
+first, so on a firmware with these rules it never did, and the owner of a
+new device landed on the Status page. The form now leaves a mark in the
+browser when the device took the passwords (`setupNext(true)`, the
+localStorage key `wican-setup-next`: the tab is often closed while the phone
+changes networks), and the next page without a section opens Quick Setup.
+The mark goes when Quick Setup is skipped, left or applied. It belongs to
+the address it was set at, the access point's: somebody who comes back over
+the home network is not sent there.
 
 ## HTTPS: two settings, the way over, the fingerprint (2026-12-05)
 
@@ -1942,8 +2052,9 @@ and `backup.js` (the configuration backup cards of System > Maintenance,
 2026-10-11; a chunk that is not a page: the System page loads it and
 appends its cards), `fwupdate.js` (the Updates card of System > Firmware
 update, 2026-10-18, the same pattern), `diag.js` (the OBD chip and CAN
-self-test cards of System > Maintenance, 2026-10-28, the same pattern), `led.js`
-(the Status LED page, 2026-12-15).
+self-test cards of System > Maintenance, 2026-10-28, the same pattern),
+`share.js` (the Share dialog of Automate > Parameters, 2026-12-15: loaded
+by its button) and `led.js` (the Status LED page, 2026-12-15).
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 
@@ -1992,16 +2103,19 @@ no_manifest | yanked`; probe `probe_fw_update.mjs` (`FW UPDATE PROBE PASS`).
 
 DEVICE: **Quick Setup** (2026-10-01, chunk `web/setup.js`, `TASK_quick_setup.md` in the
 app repo): the first-run wizard. Opens by itself while the access point still has the
-factory password (`route()` sends an empty hash to `#/setup`; "Skip setup for now" is a
+factory password, and after the setup form of a firmware with the first-use rules ("Quick
+Setup follows" above) (`route()` sends an empty hash to `#/setup`; "Skip setup for now" is a
 sessionStorage flag), later from the first sidebar entry or System > Maintenance; the
 sidebar hides while it runs (`#app.setup-focus`). Ten screens on a step rail in two
-halves: safety rules (three acknowledgements), use case (three tiles: Home Assistant, own
+halves: safety rules (three acknowledgements, and a note that says whether this page asks
+for a password, from `pwAsked()`), use case (three tiles: Home Assistant, own
 MQTT broker, and "Just connect WiCAN to my WiFi" since 2026-10-07 (Ali; it was a small
 radio under the tiles before): chosen, the details step is skipped and leaves the rail
 (`hide` on the step, the numbers follow), Review has no Home Assistant row, Checks and Done
 no Home Assistant card; OBD apps / ABRP / logger greyed as later work), details (the HACS
 install steps for the WiCAN integration, or the broker form), AP password (8 to 63,
-never `@meatpi#`; a device with its own password may keep it), home WiFi (scan via
+never `@meatpi#`; a device with its own password may keep it, and is then not told to write
+a new one down), home WiFi (scan via
 `/api/wifi/scan`, one row per SSID with the strongest signal, `auth_mode`, OPEN networks
 cannot be chosen, blank password keeps the stored one for the same SSID; since 2026-10-06
 Continue is **Test and continue**: `POST /api/wifi/try` joins the network with the typed

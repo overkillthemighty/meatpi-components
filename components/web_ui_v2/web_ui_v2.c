@@ -61,6 +61,9 @@ extern const uint8_t fwu_gz_end[]   asm("_binary_fwupdate_js_gz_end");
 /* the OBD chip + CAN self-test cards chunk (web/diag.js, 2026-10-28) */
 extern const uint8_t diag_gz_start[] asm("_binary_diag_js_gz_start");
 extern const uint8_t diag_gz_end[]   asm("_binary_diag_js_gz_end");
+/* the Share dialog chunk of Automate > Parameters (web/share.js, 2026-12-15) */
+extern const uint8_t share_gz_start[] asm("_binary_share_js_gz_start");
+extern const uint8_t share_gz_end[]   asm("_binary_share_js_gz_end");
 
 /* the Status LED page chunk (web/led.js, 2026-12-15) */
 extern const uint8_t led_gz_start[] asm("_binary_led_js_gz_start");
@@ -98,6 +101,8 @@ static const http_asset_t ASSETS[] =
     { .uri = "/ui/diag.js", .content_type = "application/javascript",
       .data_start = diag_gz_start, .data_end = diag_gz_end,
       .content_encoding = "gzip" },
+    { .uri = "/ui/share.js", .content_type = "application/javascript",
+      .data_start = share_gz_start, .data_end = share_gz_end,
     { .uri = "/ui/led.js", .content_type = "application/javascript",
       .data_start = led_gz_start, .data_end = led_gz_end,
       .content_encoding = "gzip" },

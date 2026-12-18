@@ -11,7 +11,7 @@ status: `TASK_can_manager.md`.
 
 | key | type | default | |
 |---|---|---|---|
-| `enabled` | bool | false | opt-in |
+| `enabled` | bool | false | opt-in; a J2534 tool gets a node while it is off, see "A tester while the interface is off" |
 | `baud` | enum | "500" | `auto`, or 33/83/95/100/125/250/500/1000 kbit/s (33 = 33.333, 83 = 83.333, 95 = 95.238) |
 | `silent` | bool | false | bus-wide listen-only (no ACK, no TX pin) |
 | `cli` | bool | true | the `can` console command |
@@ -80,6 +80,40 @@ transceiver into standby first thing (after a panic the controller would
 otherwise keep acknowledging, with nobody behind it, until the bus comes up
 again).
 
+## A tester while the interface is off (`can_manager_tester.c`, 2026-12-15)
+
+The interface is off from the factory, and a J2534 tool that connected then
+got `ERR_FAILED` (0x07) with nothing that said why; Toyota's GTS+ crashed on
+it (a user's report). The tool names the bus and its bitrate itself, so the
+node now comes up for it and goes down behind it:
+
+- `can_manager_tester_up(baud_kbps)` at a CONNECT. With the interface on, or
+  the node already up, it does nothing. Otherwise a node starts on `auto` with
+  the tester's bitrate as the first candidate (`can_ab_order()`, pure) and the
+  call waits for its verdict: milliseconds on a live bus, about 400 ms on a
+  silent one, 1.5 s at most. After that the caller goes on as with the
+  interface on: a live bus's bitrate is in the status, a silent bus takes the
+  tester's (`can_manager_adopt_baud()`). So this node listens before it talks
+  like any other, and `silent` holds for it.
+- `can_manager_tester_down()` when the tester's last CAN channel closes. The
+  frames it was handed go out first (100 ms at most): a tool that writes its
+  last message and disconnects at once lost 9 of 40 frames without that.
+- Everybody else finds the interface off, as the settings say.
+  `can_manager_subscribe_queue()` refuses, the bus-up hook (the bridges) is
+  not called, and a feature that picks the CAN interface as its path by itself
+  asks `can_manager_tester_only()`: uds_manager, a rule's `can.send`
+  (autopid), can_selftest, a script's `can_start()` and `can_tx()`. The
+  reason: a subscriber that joined here would keep its slot number when the
+  node goes, and hold somebody else's on the next one. The tester's own
+  queues join with `can_manager_subscribe_queue_tester()`, its ISO-TP
+  sessions with `can_isotp_cfg_t.for_tester`.
+- The bus guard's watch (`can_manager_watch()`) gives the controller up for
+  that time, reads the tester's node meanwhile and is back after it.
+- `GET /api/can` says `tester_only` beside `enabled` and `running`, the `can`
+  command "disabled, UP for a tester only", System logs one line at each end.
+
+Bench: `.\test.ps1 j2534canoff` in the firmware repo (`J2534 CAN OFF PASS`).
+
 ## Bit timing (2026-10-03)
 
 One shape for every bitrate: 20 time quanta, sample point 80 %, SJW 3
@@ -92,7 +126,8 @@ stand for.
 
 ## Surfaces
 
-- `GET /api/can`: status + stats (HTTP_API §6e10): `state` (`detecting` /
+- `GET /api/can`: status + stats (HTTP_API §6e10): `tester_only` (up for a
+  J2534 tool while the interface is off), `state` (`detecting` /
   `listening` / `mismatch` until the link has its verdict, then `running` /
   `bus_off` / `recovering`; `stopped` while the bus is down), `listen_only`,
   `verified`, `baud_auto`, `baud_detected`, the bus-off/recovery counters,
@@ -109,6 +144,9 @@ stand for.
 - C API: `can_manager_core_handle()` (the shared handle),
   `can_manager_send()`, `can_manager_tx_ready()`,
   `can_manager_subscribe_queue()` (drop-oldest frame fan-out, 16 slots),
+  `can_manager_tester_up()` / `_down()` / `_only()` and
+  `can_manager_subscribe_queue_tester()` (a tester while the interface is
+  off, see above),
   `can_manager_subscriber_name()` / `_get()` (who reads the bus and what
   each one's queue lost), `can_manager_capacity()` (boot health report:
   `WICAN CAPS can_subs`), `can_manager_status()`.
@@ -382,9 +420,10 @@ an entry passes frames of its own kind only.
 
 ## Tests
 
-- Host: `.\test.ps1 host can_manager` (61 tests: a list of CAN IDs as text
+- Host: `.\test.ps1 host can_manager` (62 tests: a list of CAN IDs as text
   (`test_id_list.c`, 8 tests, 2026-11-30), filters, recovery policy,
-  the listen-before-talk policy, the bit timing, and since 2026-11-18 the
+  the listen-before-talk policy (since 2026-12-15 with a stated bitrate
+  first in the walk), the bit timing, and since 2026-11-18 the
   transmit slots, `test_tx_slots.c`, 7 tests: full and free again, which
   frame the controller holds, a bus-off gives that frame's slot back and
   leaves the ones behind it, 64 bus-offs with a frame in the controller
@@ -404,6 +443,10 @@ an entry passes frames of its own kind only.
 - `tools/testbench/can/can_conservation_test.py` → `CAN CONSERVATION PASS`
   (exactly-N at three load tiers, and at the line rate with the flash
   written meanwhile).
+- `tools/testbench/usb/j2534_can_off_bench.py` → `J2534 CAN OFF PASS`
+  (`.\test.ps1 j2534canoff`): the node a tester gets with the interface
+  off, and 40 starts and stops of the node in a row with files being
+  written to flash.
 
 ## Notes
 
@@ -413,11 +456,19 @@ an entry passes frames of its own kind only.
   start the bus while the device runs (`can_stop()` / `can_start()`), so
   stop() is no longer followed by a restart of the device every time:
   - stop() wakes the receive task with an event and waits for its exit on
-    a semaphore; it no longer waits out a 100 ms receive slice, and the
-    20 ms the task's static control block needs before it is reused are
-    spent at the next start, only as far as they are still owed (on the
+    a semaphore; it no longer waits out a 100 ms receive slice (on the
     bench a script's `can_stop()`, ten 2 ms pulses and `can_start()` are
     answered over HTTP 80 ms after the request).
+  - The receive task's control block and stack are static, and the next
+    start uses them again. Since 2026-12-15 the task suspends itself at
+    its end and stop() deletes it from outside (`rx_task_remove()`, after
+    the TX pin is released). Until then it deleted itself and the next
+    start waited 20 ms: a task that deletes itself stays on the kernel's
+    list of ended tasks until an idle task has run, a flash write keeps
+    both cores from that for longer, and the start then wrote over a
+    control block the kernel still had on its list. The unit crashed
+    (`StoreProhibited` in `xTaskCreateStaticPinnedToCore`) at the second
+    of 300 starts with files being written; since then 300 of 300.
   - `can_core_deinit` forgets every queue subscriber. A consumer that
     keeps its queue across stop / start registers ONE hook,
     `can_manager_on_bus_up(fn)`, called at the end of a start that
@@ -449,7 +500,7 @@ an entry passes frames of its own kind only.
   native-CAN consumers is the user's call in v1.
 - Memory: the can_core RX task (a 4 KB stack in PSRAM, its control block
   internal) exists only while `enabled` (or while a probe / watch
-  listens). Static, internal: the receive queue, 5120 bytes (256 frames
+  listens, or a tester is connected). Static, internal: the receive queue, 5120 bytes (256 frames
   of 20 bytes, read from the map file; see the section on the flash write
   above); the rest is negligible.
 - The TWAI interrupt is cache-safe: its callbacks must not touch the handle

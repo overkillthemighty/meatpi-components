@@ -311,7 +311,7 @@ warning at the switch, and a rule that reaches the car needs a second switch.
 | status providers (2026-12-15) | `status.changed {id, ready}`: ONE event for every provider that registered with `event_manager_register_status`, published on a real edge only (the section below) | values `${status.<id>}` (`true`/`false`), one per provider; `GET /api/events/status` lists them |
 | battery_monitor | `battery.threshold {edge, volts}` (12.0 V down / 12.5 V up, 5 s hold; initial state delivered at boot) | value `${battery.voltage}` |
 | sleep_manager | `sleep.entering {volts, cause, wake_after_s}`, `sleep.state {state, volts}`; since 2026-12-10 `battery.low {volts, level}` (the low-battery warning of Power Saving, once per fall) and `battery.protect {volts}` (the battery protection acted), both also while the unit sleeps | - |
-| imu_manager | `imu.motion {state}` (active\|stationary), `imu.bump {axes}` | - |
+| imu_manager | `imu.motion {state}` (active\|stationary), `imu.bump {axes, g}` (`g` = how hard, since 2026-12-16 and only while the sensor's live data is on, otherwise left out) | - |
 | dev_status_manager | `status.bit {bit, set}` on EVERY bit change (sta_connected, ble_connected, mqtt_connected, motion, time_synced, …): context rules for free | - |
 | rtc_manager | - | values `${time.iso}` (ISO8601 UTC) + `${time.epoch}` |
 | led_manager | - | `led.indicate {r,g,b,mode}` (**undoable**: undo = clear) / `led.clear` (the ALERT slot only) |
