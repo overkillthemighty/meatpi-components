@@ -123,12 +123,25 @@ if(CONFIG_WICAN_WEBUI_V2)
                 "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
         COMMENT "Minifying + gzipping web_ui_v2 led.js chunk for embedding"
         VERBATIM)
+    # tenth chunk (2026-12-18): the Add-ons page
+    set(src_addons_js "${CMAKE_CURRENT_LIST_DIR}/web/addons.js")
+    set(gz_addons_js  "${CMAKE_CURRENT_BINARY_DIR}/addons.js.gz")
+    add_custom_command(
+        OUTPUT "${gz_addons_js}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${src_addons_js}" "${gz_addons_js}"
+        DEPENDS "${src_addons_js}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
+        COMMENT "Minifying + gzipping web_ui_v2 addons.js chunk for embedding"
+        VERBATIM)
     add_custom_target(web_ui_v2_gz DEPENDS
         "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
-        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}")
+        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}"
+        "${gz_addons_js}")
     set(embeds
         "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
-        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}")
+        "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}"
+        "${gz_addons_js}")
 endif()
 
 idf_component_register(

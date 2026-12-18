@@ -2806,6 +2806,7 @@ const NAV=[
   {r:"automate",t:"Automate",i:"zap",sub:[{id:"settings",t:"Settings"},{id:"parameters",t:"Parameters"},{id:"destinations",t:"Data destinations"},{id:"homeassistant",t:"Home Assistant"}]},
   {r:"power",t:"Power Saving",i:"battery"},
   {r:"led",t:"Status LED",i:"sun"},
+  {r:"addons",t:"Add-ons",i:"zap"},
   {r:"logger",t:"Logger",i:"harddrive"},
   {r:"dashboard",t:"Dashboard",i:"gauge"},
   {r:"monitor",t:"CAN Monitor",i:"monitor",sub:[{id:"monitor",t:"Monitor"},{id:"trace",t:"Trace"},{id:"settings",t:"Settings"}]},
@@ -7673,6 +7674,18 @@ PAGES.led=async(view)=>{
   if(!PAGES.__led)await loadScript("/ui/led.js");
   if(!PAGES.__led){const p=page(view,null,"Status LED","What the LED shows, and why");p.append(banner("crit","alert","The Status LED page could not be loaded (/ui/led.js). Reload the page, or update the firmware."));return null;}
   return PAGES.__led(view);
+};
+
+/* ---- Add-ons: an on-demand chunk (web/addons.js, 2026-12-18) ---- */
+PAGES.addons=async(view)=>{
+  if(!PAGES.__addons)await loadScript("/ui/addons.js");
+  if(!PAGES.__addons){
+    const p=page(view,null,"Add-ons","Installed add-ons");
+    p.append(banner("crit","alert","The Add-ons page could not be loaded (/ui/addons.js). "+
+      "Reload the page, or update the firmware."));
+    return null;
+  }
+  return PAGES.__addons(view);
 };
 
 /* ---- UDS tool ---- */
