@@ -58,7 +58,6 @@
 
 static const char *TAG = "restart_tracker";
 
-#define RT_NVS_NAMESPACE "rt_crash"
 #define RT_NVS_KEY       "report"
 
 /* The stored report as this boot knows it: what NVS held, or what this boot

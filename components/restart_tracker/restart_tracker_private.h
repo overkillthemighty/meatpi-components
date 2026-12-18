@@ -105,6 +105,9 @@ uint32_t rt_crc32_bytes(const uint8_t *data, size_t len);
 #define RT_CRASH_REASON_LEN  32
 #define RT_CRASH_TEXT_LEN    96
 
+/* The stored report and its acknowledgement share this NVS namespace. */
+#define RT_NVS_NAMESPACE "rt_crash"
+
 #define RT_CRASH_HF_PSEUDO     0x01U /* cause is one of IDF's PANIC_RSN_    */
 
 #define RT_CRASH_TF_IN_ISR     0x01U /* crashed inside an interrupt handler */
