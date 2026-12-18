@@ -73,6 +73,7 @@ void test_names(void)
         SECURITY_LOG_DEVELOPER_MODE, SECURITY_LOG_SETUP, SECURITY_LOG_FW_ROLLBACK,
         SECURITY_LOG_DATA_DELETED, SECURITY_LOG_CARD_FORMAT, SECURITY_LOG_DATA_READ,
         SECURITY_LOG_DATA_EXPIRED, SECURITY_LOG_BLE_PAIRING, SECURITY_LOG_ADDON_AUDIT,
+        SECURITY_LOG_RECOVERY,
     };
     const size_t n = sizeof(known) / sizeof(known[0]);
 
@@ -99,7 +100,8 @@ void test_names(void)
     TEST_ASSERT_EQUAL_STRING("data_expired", security_log_event_name(SECURITY_LOG_DATA_EXPIRED));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(31));
     TEST_ASSERT_EQUAL_STRING("ble_pairing", security_log_event_name(SECURITY_LOG_BLE_PAIRING));
-    TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(48));
+    TEST_ASSERT_EQUAL_STRING("recovery", security_log_event_name(SECURITY_LOG_RECOVERY));
+    TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(49));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(63));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(66));
     TEST_ASSERT_EQUAL_STRING("unknown", security_log_event_name(255));

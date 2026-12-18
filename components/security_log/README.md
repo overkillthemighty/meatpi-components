@@ -39,6 +39,7 @@ written on purpose.
 | `backup_restore` | change | `config_backup`, `api_http` | http | - or `settings` |
 | `ble_passkey` | change | `ble_manager`, when the passkey is a new one | device | `N pairing(s) forgotten` |
 | `ble_pairing` | change | `ble_manager`: Bluetooth pairing was opened for a new phone (2026-12-05) | http (the page, with the sender's address), button, console, device (the unit itself at a start) | how long: `5 min`, `no end`; for the unit's own opening the reason: `Bluetooth was switched on`, `a new passkey` |
+| `recovery` | change | the composition root at a start that holds the add-ons (and the rules); `restart_tracker` when a user clears it (2026-12-18) | device, http, console | `add-ons held: <why>`, `add-ons and rules held: <why>`, `cleared` |
 | `developer_mode` | change | the composition root, at every start while it is on | device | `on at this start` |
 | `setup` | change | `first_setup` | device | `window open`, `access point password`, `done` |
 | `data_deleted` | change | `api_http`: a file of the logger's folder (`/sd/logs`) deleted, or replaced by an upload (2026-12-05) | http | the file's name |

@@ -492,6 +492,7 @@ const char *security_log_event_name(uint8_t event)
         case SECURITY_LOG_DATA_DELETED:   return "data_deleted";
         case SECURITY_LOG_CARD_FORMAT:    return "card_format";
         case SECURITY_LOG_BLE_PAIRING:    return "ble_pairing";
+        case SECURITY_LOG_RECOVERY:       return "recovery";
         case SECURITY_LOG_DATA_READ:      return "data_read";
         case SECURITY_LOG_DATA_EXPIRED:   return "data_expired";
         case SECURITY_LOG_ADDON_AUDIT:    return "addon_audit";

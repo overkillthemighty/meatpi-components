@@ -118,7 +118,11 @@ typedef enum
     SECURITY_LOG_BLE_PAIRING = 47,    /**< Bluetooth pairing was opened for a new
                                            phone (detail: for how long, or why
                                            the device opened it itself)         */
-    /* 48 to 63: kept for further changes */
+    SECURITY_LOG_RECOVERY = 48,       /**< (2026-12-18) recovery mode began at
+                                           this start, or a user cleared it
+                                           (detail: what is held and why, or
+                                           `cleared`)                           */
+    /* 49 to 63: kept for further changes */
     SECURITY_LOG_DATA_READ = 64,      /**< recorded data handed out (detail: export,
                                            track, or the log file's name)       */
     SECURITY_LOG_DATA_EXPIRED = 65,   /**< the logger removed its oldest file by
