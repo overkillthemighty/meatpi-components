@@ -118,7 +118,18 @@ typedef struct
        its last "on" behind); 0 = any age. Needs a provider that knows the
        age (event_manager_register_value_age), else every value is fresh */
     uint32_t     fresh_ms;
+    /* em_rule_problem_t (2026-12-18): why the boot loaded the rule off */
+    uint8_t      problem;
 } em_rule_t;
+
+/** Why a rule was loaded off at boot (visible in GET /api/events/rules). */
+typedef enum
+{
+    EM_RULE_OK = 0,
+    EM_RULE_UNKNOWN_ACTION, /* its `do` names no registered action        */
+    EM_RULE_UNKNOWN_EVENT,  /* its `on` names no declared event           */
+    EM_RULE_HELD,           /* the rules are held (event_manager_hold_rules) */
+} em_rule_problem_t;
 
 /** Per-rule runtime state (RAM only; `changed` is per-boot by design). */
 typedef struct
@@ -282,6 +293,23 @@ bool em_rule_recheck(const em_rule_t *r, em_rule_state_t *st,
  *  as fresh). The engine sets the registry's; the host tests their own. */
 typedef esp_err_t (*em_age_reader_t)(const char *name, uint32_t *age_ms);
 void em_eval_set_age_reader(em_age_reader_t reader);
+
+/** The boot's leniency (2026-12-18): a rule whose `do` or `on` names
+ *  nothing registered is loaded off with its problem set, and the rest of
+ *  the set loads (a PUT is still refused). Lookups injected; a NULL lookup
+ *  finds everything. Returns how many rules were flagged. Pure. */
+int em_rules_flag_unknown(em_rule_t *rules, int count,
+                          bool (*action_known)(const char *action),
+                          bool (*event_known)(const char *selector));
+
+/** The rules are held: every rule loaded off, EM_RULE_HELD where it had no
+ *  problem of its own. Returns how many were enabled. Pure. */
+int em_rules_hold_all(em_rule_t *rules, int count);
+
+/** The problem in words ("" for none): `unknown action 'x'`. snprintf
+ *  semantics. */
+int em_rule_problem_text(const em_rule_t *r, const char *held, char *buf,
+                         size_t len);
 
 /** `undo` is only valid on actions that can reverse themselves; the
  *  settings validator supplies the registry lookup. Error names the rule. */

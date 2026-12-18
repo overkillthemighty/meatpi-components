@@ -28,6 +28,15 @@
  *        rule/timer tables). The engine half (event_manager.c) reads the
  *        applied config through the em_settings_* getters and owns all
  *        runtime state (rule states, timer handles).
+ *
+ *        2026-12-18: the boot is lenient where a PUT is strict. A rule whose
+ *        `do` or `on` names nothing registered (an add-on that is gone, a
+ *        component left out of the build) used to fail the whole document at
+ *        the boot apply, and settings_manager then saved the defaults over
+ *        every rule of the user. Now that rule loads off, flagged with its
+ *        problem, and the rest of the set loads. A PUT still refuses it. And
+ *        the rules can be held (event_manager_hold_rules(): recovery mode):
+ *        they load, stay readable and editable, and none is armed.
  */
 #include <stdio.h>
 #include <string.h>
@@ -81,6 +90,48 @@ static bool s_enabled = true; /* permissive pre-apply (boot-time publish) */
 static em_timer_cfg_t s_timers[EM_TIMERS_MAX];
 static int  s_n_timers;
 static bool s_configured;
+static const char *s_held; /* event_manager_hold_rules(): why */
+
+const char *event_manager_rules_held(void)
+{
+    return s_held;
+}
+
+/* the rules this boot holds: none armed, the asleep count with them */
+static void hold_now(void)
+{
+    int was_on = em_rules_hold_all(s_rules, s_n_rules);
+
+    em_asleep_count_rules(0);
+    ESP_LOGW(TAG, "rules held (%s): %d rule(s) loaded, %d of them on; none "
+             "is armed", s_held, s_n_rules, was_on);
+}
+
+esp_err_t event_manager_hold_rules(const char *reason)
+{
+    event_manager_stats_t st;
+
+    if (reason == NULL || reason[0] == '\0')
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (event_manager_stats(&st) == ESP_OK && st.running)
+    {
+        return ESP_ERR_INVALID_STATE; /* before the start only */
+    }
+
+    bool first = (s_held == NULL);
+
+    s_held = reason;
+
+    if (first && s_configured)
+    {
+        hold_now(); /* applied already; else the apply holds them */
+    }
+
+    return ESP_OK;
+}
 
 bool em_settings_enabled(void)
 {
@@ -168,6 +219,20 @@ static bool action_undoable(const char *name)
     return a != NULL && a->undoable;
 }
 
+/* the boot: an unknown action is no reason to refuse here, the apply loads
+   that rule off */
+static bool action_undoable_boot(const char *name)
+{
+    const em_action_t *a = em_find_action(name);
+
+    return a == NULL || a->undoable;
+}
+
+static bool action_known(const char *name)
+{
+    return em_find_action(name) != NULL;
+}
+
 static int action_class(const char *name)
 {
     const em_action_t *a = em_find_action(name);
@@ -190,10 +255,13 @@ static esp_err_t on_validate(const cJSON *settings, char *err,
         return rc;
     }
 
-    /* registry-existence checks only when the registries are populated:
-       at the BOOT apply, components register during their own init in
-       main's sequence, a PUT at runtime sees everything and is strict */
-    for (int i = 0; i < count; i++)
+    /* registry-existence checks only when the registries are populated
+       and only for a PUT: at the BOOT apply (the apply has not run yet) a
+       rule that names nothing registered is loaded off by the apply instead,
+       so that one stale name cannot cost the user every rule (2026-12-18) */
+    bool boot = !s_configured;
+
+    for (int i = 0; i < count && !boot; i++)
     {
         if (em_action_count() > 0 &&
             em_find_action(probe[i].action) == NULL)
@@ -215,8 +283,10 @@ static esp_err_t on_validate(const cJSON *settings, char *err,
        registry lookup injected), skipped at the boot apply like the rest */
     if (em_action_count() > 0)
     {
-        rc = em_rules_validate_undo(probe, count, action_undoable, err,
-                                    err_len);
+        rc = em_rules_validate_undo(probe, count,
+                                    boot ? action_undoable_boot
+                                         : action_undoable,
+                                    err, err_len);
 
         if (rc != ESP_OK)
         {
@@ -255,6 +325,24 @@ static esp_err_t on_apply(const cJSON *settings)
         s_n_rules = 0;
     }
 
+    /* the boot's leniency: a rule naming nothing registered loads off */
+    if (em_action_count() > 0 && em_source_count() > 0 &&
+        em_rules_flag_unknown(s_rules, s_n_rules, action_known,
+                              em_selector_known) > 0)
+    {
+        for (int i = 0; i < s_n_rules; i++)
+        {
+            char why[EM_SEL_LEN + 24];
+
+            if (s_rules[i].problem != EM_RULE_OK &&
+                em_rule_problem_text(&s_rules[i], NULL, why, sizeof(why)) > 0)
+            {
+                ESP_LOGW(TAG, "rule %s loaded off: %s (the other rules load)",
+                         s_rules[i].name, why);
+            }
+        }
+    }
+
     int asleep = 0;
 
     for (int i = 0; i < s_n_rules; i++)
@@ -263,6 +351,11 @@ static esp_err_t on_apply(const cJSON *settings)
     }
 
     em_asleep_count_rules(asleep);
+
+    if (s_held != NULL)
+    {
+        hold_now();
+    }
 
     /* timers: store config; the engine arms them in start() (per-rule
        runtime state lives there too and is zero at boot: on_apply always

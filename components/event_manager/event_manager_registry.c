@@ -530,6 +530,12 @@ cJSON *em_core_rules_json(void)
                                     ? (double)((left_us > 0 ? left_us : 0) /
                                                1000000)
                                     : -1);
+        /* why the boot loaded it off (2026-12-18): "" when nothing */
+        char why[EM_SEL_LEN + 112];
+
+        (void)em_rule_problem_text(&rules[r], event_manager_rules_held(), why,
+                                   sizeof(why));
+        cJSON_AddStringToObject(o, "problem", why);
         cJSON_AddNumberToObject(o, "fired", st->fired);
         cJSON_AddNumberToObject(o, "last_fired_age_s",
                                 st->last_fired_us

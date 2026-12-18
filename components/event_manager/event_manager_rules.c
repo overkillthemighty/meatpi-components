@@ -441,6 +441,73 @@ esp_err_t em_rules_parse(const cJSON *rules, em_rule_t *out, int max,
     return ESP_OK;
 }
 
+/* ---- what the boot loads off (2026-12-18) ---------------------------------- */
+
+int em_rules_flag_unknown(em_rule_t *rules, int count,
+                          bool (*action_known)(const char *action),
+                          bool (*event_known)(const char *selector))
+{
+    int flagged = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        em_rule_t *r = &rules[i];
+
+        if (action_known != NULL && !action_known(r->action))
+        {
+            r->problem = EM_RULE_UNKNOWN_ACTION;
+        }
+        else if (event_known != NULL && !event_known(r->on))
+        {
+            r->problem = EM_RULE_UNKNOWN_EVENT;
+        }
+        else
+        {
+            continue;
+        }
+
+        r->enabled = false;
+        flagged++;
+    }
+
+    return flagged;
+}
+
+int em_rules_hold_all(em_rule_t *rules, int count)
+{
+    int was_on = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        was_on += rules[i].enabled ? 1 : 0;
+        rules[i].enabled = false;
+
+        if (rules[i].problem == EM_RULE_OK)
+        {
+            rules[i].problem = EM_RULE_HELD;
+        }
+    }
+
+    return was_on;
+}
+
+int em_rule_problem_text(const em_rule_t *r, const char *held, char *buf,
+                         size_t len)
+{
+    switch (r->problem)
+    {
+        case EM_RULE_UNKNOWN_ACTION:
+            return snprintf(buf, len, "unknown action '%s'", r->action);
+        case EM_RULE_UNKNOWN_EVENT:
+            return snprintf(buf, len, "unknown event '%s'", r->on);
+        case EM_RULE_HELD:
+            return snprintf(buf, len, "held: %s",
+                            (held != NULL) ? held : "?");
+        default:
+            return snprintf(buf, len, "%s", "");
+    }
+}
+
 /* ---- evaluation --------------------------------------------------------------- */
 
 esp_err_t em_rules_validate_undo(const em_rule_t *rules, int count,

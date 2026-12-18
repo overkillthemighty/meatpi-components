@@ -970,6 +970,8 @@ void test_template_types(void)
 void em_asleep_tests(void);
 /* test_hold.c: a while-rule's hold_s and fresh_s (2026-12-03) */
 void run_hold_tests(void);
+/* test_boot.c: the boot's leniency, recovery mode's hold (2026-12-18) */
+void run_boot_tests(void);
 /* test_registry.c: event_manager_room() and _name_used() (2026-12-17) */
 void run_registry_tests(void);
 
@@ -1007,6 +1009,7 @@ void app_main(void)
     RUN_TEST(test_scn_action_template_reads_live_values);
     em_asleep_tests(); /* rules while the unit sleeps (test_asleep.c) */
     run_hold_tests();
+    run_boot_tests();
     run_registry_tests();
 
     UNITY_END();

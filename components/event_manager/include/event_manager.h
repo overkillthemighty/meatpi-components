@@ -180,6 +180,16 @@ esp_err_t event_manager_init(void);
 esp_err_t event_manager_start(void);
 esp_err_t event_manager_stop(void);
 
+/** Recovery mode (2026-12-18): the rules load, stay readable and editable,
+ *  and none is armed this start; each shows `problem` "held: <reason>" in
+ *  GET /api/events/rules. Before event_manager_start(), after or before the
+ *  settings' boot apply. @p reason must outlive the run (a static text).
+ *  ESP_ERR_INVALID_STATE once the engine runs. */
+esp_err_t event_manager_hold_rules(const char *reason);
+
+/** The reason the rules are held this start, or NULL. */
+const char *event_manager_rules_held(void);
+
 /* ---- while the unit sleeps (2026-12-10) ----------------------------------------- */
 
 typedef enum
