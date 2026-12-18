@@ -13,12 +13,13 @@ idf_component_register(
          "mesh_link_pki.c"
          "mesh_link_migrate.c"
          "mesh_link_node.c"
+         "mesh_link_port.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # Research (2026-12-09, not upstream): a stock Meshtastic node on the USB
-    # port as the device's mesh radio, over usb_acm_cli's raw tap; commands
+    # port as the device's mesh radio, over usb_acm_cli's serial claim; commands
     # authenticated here, acted on by event_manager rules.
-    PRIV_REQUIRES usb_acm_cli bridge_manager event_manager script_engine autopid
+    PRIV_REQUIRES usb_acm_cli event_manager script_engine autopid
                   settings_manager
                   log_manager http_server_manager esp_http_server rtc_manager
                   esp_timer esp_hw_support espressif__cjson

@@ -4,7 +4,6 @@ idf_component_register(
          "usb_acm_cli_cdc.c"
          "usb_acm_cli_events.c"
          "usb_acm_cli_cp210x.c"
-         "usb_acm_cli_tap.c"
          "usb_acm_port.c"
          "usb_acm_cli_poll.c"
          "usb_acm_gps.c"

@@ -8,7 +8,7 @@
 **Research component (2026-12-09), not MeatPi firmware and not upstream.** A
 stock-firmware Meshtastic node on the WiCAN's USB host port becomes the
 device's mesh radio. mesh_link speaks the node's protobuf stream API over
-`usb_acm_cli`'s raw tap, authenticates text DMs, and hands accepted commands
+`usb_acm_cli`'s serial claim, authenticates text DMs, and hands accepted commands
 to the rule engine as `mesh.cmd` events. Rules decide what a command does
 (`script.run`, `mqtt.publish`, ...) and answer with the `mesh.send` action.
 Nothing in it is specific to a car or a make.
@@ -38,14 +38,14 @@ The node streams other people's packet payloads raw, so a payload can carry a co
 `ml_stream_*` (pure) therefore:
 
 - **(re)syncs only at a quiet gap** of at least 500 ms (`ML_GAP_MS`). The node writes each frame in one burst: a 512 B frame takes 45 ms at 115200 baud, while its packets come seconds apart.
-- **treats a lost byte as lost alignment.** Once synced, the stream is frames back to back, so one byte outside a frame, a bad length, or a full RX queue (usb_acm_cli may then have dropped a chunk) loses alignment. Every byte is then discarded until the next gap.
+- **treats a lost byte as lost alignment.** Once synced, the stream is frames back to back, so one byte outside a frame, a bad length, or a full RX queue (the claim's rx may then have dropped bytes) loses alignment. Every byte is then discarded until the next gap.
 - **never resets the reassembler on a handshake.**
 - **confirms at the end too (re-review 2026-12-09).** Bytes can also be lost before they reach mesh_link, silently (a UART overrun during a flash-write stall), and a quiet on the WiCAN's side is not proof of a boundary on the node's side. A frame that came out of misaligned data is always followed by the rest of the real frame it sat in: the node writes `id` and `rx_time` after the payload. That tail breaks alignment before the line goes quiet. So every text DM is **held** (up to 4 per burst) and runs only if, at the next quiet gap, the stream is still synced, between frames and in the same epoch (`ml_stream_confirm`). Cost: about 0.5 s of latency per command.
 - **treats a frame that fails to decode as lost alignment.**
 
 Only a `ready` session's packets reach the gate. `my_info` is taken only during a handshake. Host tests feed a stranger's broadcast that carries the forged frame (aligned, after a drop, after a stray byte, without a gap) and assert it never comes out.
 
-While a tap owns the port, `usb_acm_cli` never feeds the NMEA reader, so a channel text holding `$GPRMC,...` cannot become the device's GPS fix.
+While mesh_link holds the port's claim, `usb_acm_cli` never feeds the NMEA reader, so a channel text holding `$GPRMC,...` cannot become the device's GPS fix.
 
 ## The gate (`mesh_link_auth.c`, pure)
 
@@ -128,8 +128,8 @@ A command that would have to be cut (over 200 bytes, over 24 words, or over 47 c
 - **The sender's key:** `GET /api/mesh` `recent[].key` shows the full public key of each recent DM, ready to paste into `key`.
 - **Key required (2026-12-10):** with `require_pki` on, an `allow` item with an empty `key` is refused when the settings are saved: `allow "<name>": key required while require_pki is on (64 hex; see GET /api/mesh recent)` (the worst case, a 15-character name, fits the settings manager's 128-character error buffer).
 - **Upgrading from settings version 1 (2026-12-10):** the section is now version 2, with a migration. The settings manager answers a stored document that fails validation with the DEFAULTS, which would wipe `enabled`, `allow` and `report`, so the stricter rules are applied by the migration instead: `heartbeat_s` above 600 becomes 600, and while `require_pki` is true (or absent, the default) every `allow` item with an empty key is **dropped** (fail closed: a sender nobody pinned is not let in). Two rules added while the section was still version 1 are applied the same way: an `allow` item with a reserved name (`last` or a node id) is dropped whatever `require_pki` says, and `report_port` 257 becomes 256. One WARN per dropped item (`allow "x" dropped at the upgrade: <why>; ...`). Everything else in the document is kept; pin the key and add the sender again. With `require_pki` off, keyless items stay.
-- **Needs** `usb_acm_cli` `gps` or `console` on: that is what runs the port's RX task. `gps` is on by default.
-- **The tap** takes one of the port's 2 subscriber slots. The other can be the `acm` bridge (a TCP route for the `meshtastic` CLI while testing), but only one API client should be talking at a time.
+- **The port (2026-12-17):** at start mesh_link takes `usb_acm_cli`'s serial claim (`mesh_link_port.c`: owner `mesh_link`, any device, VID:PID 0:0, no gap marking: the task finds frame boundaries itself, as before) and gives it back at stop. The claim runs the port's RX task whatever `gps` and `console` say, a CDC-ACM node and a CP210x one alike. While mesh_link holds it nothing else reads or writes the device: the NMEA reader is paused, the `acm` bridge refuses subscribers and sends, and an add-on's `serial.open()` answers `owned:mesh_link`. Writes are the claim's, 3 s a 64-byte chunk as the tap's were; unplug and replug are seen as before, through `usb_acm_cli_connected()`, and the claim stays across them.
+- **`console` must be off.** `usb_acm_cli` refuses a claim while its ESPNetLink console switch is on (the port is that console's then): mesh_link logs `the USB serial port is the ESPNetLink console's (usb_acm_cli console on): no node session` and does not start. Before 2026-12-17 mesh_link read the port through a raw tap that shared it with the `acm` bridge (a TCP route for the `meshtastic` CLI while testing); that route is closed while mesh_link runs. Disable mesh_link to use it.
 
 ## Rule engine
 
@@ -316,6 +316,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 | `mesh_link_nodecfg.c` | the node's Config / ModuleConfig / firmware out of the handshake frames, and the warning words (pure) |
 | `mesh_link_migrate.c` | the settings migration v1 to v2 (pure, cJSON only) |
 | `mesh_link_node.c` | the engine's state for the two above, and their log lines |
+| `mesh_link_port.c` | the USB serial port: `usb_acm_cli`'s claim, the RX queue, the write (2026-12-17) |
 | `tools/check_meshtastic_contract.py` | checks the C code's protobuf assumptions against the official `meshtastic` package |
 | `tools/wican_mesh_frame.py` | the reference codec of the frame (encode, decode) |
 | `ha/wican_mesh_telemetry.yaml` | the Home Assistant blueprint that decodes the frame |
@@ -339,7 +340,7 @@ A Berry script started by a `mesh.cmd` rule sees `evt_from`, `evt_cmd`, `evt_arg
 
 ## Tests
 
-Host suite (`host_test/`, 95 tests; unchanged 2026-12-15, the new code is glue over `event_manager_net_edge()`, tested in event_manager; built with AddressSanitizer + UBSan):
+Host suite (`host_test/`, 95 tests; unchanged 2026-12-17, `mesh_link_port.c` is glue over `usb_acm_cli`'s claim, tested there; unchanged 2026-12-15, the new code is glue over `event_manager_net_edge()`, tested in event_manager; built with AddressSanitizer + UBSan):
 
 - **the sync guard:** a stranger's broadcast carrying a forged frame gives one frame aligned, nothing without a gap, nothing after a drop right before the forged bytes, nothing after a stray byte or a bad length, a gap mid-frame restarts clean, and a silent hole that lets the forged frame out at the stream level is caught by the end-of-burst confirm;
 - **framing:** frames among log text, a stray 0x94, a too-long length resynced, an empty frame, 0x94 0x94 0xC3;

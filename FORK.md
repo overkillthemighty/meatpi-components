@@ -13,9 +13,10 @@ Upstream is [meatpiHQ/meatpi-components](https://github.com/meatpiHQ/meatpi-comp
 The branches `mesh-link` and `mesh-link-2` held an earlier, Meshtastic-only version. They are abandoned and kept only for history.
 
 Components this fork adds or changes most:
-- `mesh_link` (Meshtastic over USB);
+- `mesh_link` (Meshtastic over USB; it holds `usb_acm_cli`'s serial claim while it runs);
 - `tx_log` (a transmit log);
 - the status-provider registry in `event_manager`;
 - the Status LED table in `led_manager` and its page in `web_ui_v2`;
 - the chip park and `can.send` `listen_ms` / `wait_ms` in `autopid`;
-- CP210x support in `usb_acm_cli`.
+- CP210x support in `usb_acm_cli`, which the serial claim (the add-on engine's `serial` binding, `mesh_link`) covers too;
+- the runtime add-on engine (`addon_manager`): Berry add-ons with permissions (default deny), helpers, and USB serial access through the claim.

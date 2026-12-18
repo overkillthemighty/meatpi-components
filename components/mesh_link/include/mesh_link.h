@@ -25,8 +25,8 @@
  * @brief A stock Meshtastic node on the USB port as the device's mesh radio
  *        (research, 2026-12-09; not upstream).
  *
- * mesh_link speaks the node's protobuf stream API over usb_acm_cli's raw
- * tap, authenticates text DMs (allow-list, PKI, pinned key, time window,
+ * mesh_link speaks the node's protobuf stream API over usb_acm_cli's serial
+ * claim (owner "mesh_link"), authenticates text DMs (allow-list, PKI, pinned key, time window,
  * replay; mesh_link_auth.h) and hands accepted commands to the rule engine
  * as `mesh.cmd` events. Rules decide what a command does (`script.run`,
  * ...) and answer with the `mesh.send` action. Nothing car-specific here.

@@ -262,17 +262,6 @@ static esp_err_t ep_unsubscribe(QueueHandle_t q)
     return ESP_OK;
 }
 
-/* the subscriber slots, for the public tap (usb_acm_cli_tap.c) */
-esp_err_t usb_acm_cli_sub(void *queue, bool add)
-{
-    if (s_subs_lock == NULL || queue == NULL)
-    {
-        return ESP_ERR_INVALID_STATE;        /* before init */
-    }
-    return add ? ep_subscribe((QueueHandle_t)queue)
-               : ep_unsubscribe((QueueHandle_t)queue);
-}
-
 void usb_acm_cli_console_endpoint(void)
 {
     static const bridge_endpoint_t EP =

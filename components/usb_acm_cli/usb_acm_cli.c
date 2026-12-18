@@ -289,8 +289,9 @@ static void rx_task(void *arg)
             /* the console's stream buffer and the bridge subscribers */
             usb_acm_cli_console_feed(s_rx_dma, (size_t)r);
 
-            /* a receiver's position, GPS switch on; never with a tap (mesh data) */
-            if (usb_acm_cli_settings_gps() && !usb_acm_cli_tapped())
+            /* a receiver's position, GPS switch on (a claim's bytes, such as
+               a mesh radio's, never reach here) */
+            if (usb_acm_cli_settings_gps())
             {
                 feed_nmea(s_rx_dma, (size_t)r);
             }

@@ -134,7 +134,9 @@ server bridged `<-raw->` to the `acm` endpoint (needs `console` on).
 
 One owner at a time can take the port for a protocol of its own (a
 radio, a GPS puck's binary protocol, a modem, a Modbus adapter): the
-add-on engine's `serial` binding is the first. `usb_acm_cli.h`:
+add-on engine's `serial` binding is the first, and on this fork `mesh_link`
+holds it while it runs (owner `mesh_link`, any device; it read the port
+through a raw tap before 2026-12-17, now removed). `usb_acm_cli.h`:
 
 | Function | What |
 |---|---|

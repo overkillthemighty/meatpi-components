@@ -172,6 +172,23 @@ void ml_report_counts(ml_stats_t *st);   /* adds its counters to a snapshot */
  *  ends the pending report (a retry cannot help), counts as failed. */
 void ml_report_on_pki_refused(uint32_t request_id);
 
+/* ---- the USB serial port (mesh_link_port.c, usb_acm_cli's claim) -------- */
+
+#define ML_CHUNK 128                    /* bytes in one queued chunk        */
+
+typedef struct
+{
+    uint16_t len;
+    uint8_t  data[ML_CHUNK];
+} ml_chunk_t;
+
+void ml_port_init(void);                        /* the RX queue. Init time  */
+esp_err_t ml_port_claim(void);                  /* start: logs a refusal    */
+void ml_port_release(void);                     /* stop: a barrier          */
+esp_err_t ml_port_write(const uint8_t *data, size_t len);  /* a whole frame */
+bool ml_port_full(void);                        /* the RX queue is full     */
+bool ml_port_recv(ml_chunk_t *c, uint32_t wait_ms);  /* false: nothing came */
+
 /* ---- node configuration and PKI-only sends (mesh_link_node.c) ---------- */
 
 void ml_node_reset(void);                       /* a handshake starts       */

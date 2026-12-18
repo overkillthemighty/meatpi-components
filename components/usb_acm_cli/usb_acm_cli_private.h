@@ -52,10 +52,8 @@ void usb_acm_cli_cdc_link(void);
 /** "cdc_acm" / "cp210x" for the bound device, NULL when none. */
 const char *usb_acm_cli_port(void);
 
-/* the port's subscriber slots (add/remove a bridge_chunk_t queue, a
- * QueueHandle_t; usb_acm_cli_console.c) and raw TX through the TX lock
- * (usb_acm_cli.c), behind the public tap (usb_acm_cli_tap.c) */
-esp_err_t usb_acm_cli_sub(void *queue, bool add);
+/* raw TX through the TX lock, for the console and the `acm` endpoint
+ * (usb_acm_cli_console.c): 3 s a 64-byte chunk */
 esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len);
 
 /* ---- the console and the `acm` endpoint (usb_acm_cli_console.c) ------------ */
@@ -69,11 +67,6 @@ void usb_acm_cli_console_feed(const uint8_t *data, size_t len);
 
 /** Register the `acm` bridge endpoint (start, console on). */
 void usb_acm_cli_console_endpoint(void);
-
-/** A tap owns the port's protocol (a mesh radio): the RX task then never
- *  feeds the NMEA reader, so a stranger's channel text holding an NMEA
- *  sentence cannot become the device's GPS fix (review 2026-12-09). */
-bool usb_acm_cli_tapped(void);
 
 /* CP210x bulk transfers (usb_acm_cli_cp210x.c; -1 if built without it) */
 int usb_acm_cli_cp210x_in(void *dev, uint8_t *buf, uint32_t len,

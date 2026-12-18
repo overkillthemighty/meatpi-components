@@ -34,7 +34,7 @@
  *                       write() failed: no_device, owned:<owner>,
  *                       console_on, not_permitted, filter, no_memory,
  *                       line, timeout, rate, closed
- *   serial.info() -> map                present, vid, pid, kind ("cdc"),
+ *   serial.info() -> map                present, vid, pid, kind ("cdc" or "cp210x"),
  *                       owner (nil when free), attaches
  *   serial.on_attach(fn)                fn(info) when a device it may
  *                       open is bound (reopen here)

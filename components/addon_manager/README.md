@@ -238,9 +238,9 @@ one add-on at a time:
 
 | Binding | What |
 |---|---|
-| `serial.open([opts])` → port or nil | `opts`: `vid` and `pid` (a filter, both or neither, within the permission), `baud` 115200 (300 to 4,000,000), `bits` 8, `parity` `"n"` (`n o e m s`), `stop` 1 (1, 2, 15 for 1.5), `dtr` true, `rts` true (set in one request), `idle_ms` 0 (the quiet that marks a gap; 0: none, 60000 at most). nil and `serial.error()` says why: `no_device`, `owned:<owner>` (`owned:addon:<id>` for an add-on), `console_on` (the ESPNetLink console switch is on), `not_permitted` (the device or the filter is outside the permission), `filter`, `no_memory`, `line` |
+| `serial.open([opts])` → port or nil | `opts`: `vid` and `pid` (a filter, both or neither, within the permission), `baud` 115200 (300 to 4,000,000), `bits` 8, `parity` `"n"` (`n o e m s`), `stop` 1 (1, 2, 15 for 1.5), `dtr` true, `rts` true (set in one request), `idle_ms` 0 (the quiet that marks a gap; 0: none, 60000 at most). nil and `serial.error()` says why: `no_device`, `owned:<owner>` (`owned:addon:<id>` for an add-on; `owned:mesh_link` while this fork's Meshtastic link runs), `console_on` (the ESPNetLink console switch is on), `not_permitted` (the device or the filter is outside the permission), `filter`, `no_memory`, `line` |
 | `serial.error()` → text or nil | why this add-on's last `open()` or `write()` failed |
-| `serial.info()` → map | `present`, `vid`, `pid`, `kind` (`"cdc"`), `owner` (nil when free), `attaches` |
+| `serial.info()` → map | `present`, `vid`, `pid`, `kind` (`"cdc"`, or `"cp210x"` for this fork's CP210x bridge), `owner` (nil when free), `attaches` |
 | `serial.on_attach(fn)` | `fn(info)` when a device it may open is bound (reopen here). Told to the add-ons running then; one that starts later looks at `serial.info()` |
 | `port.on_data(fn)` → bool | `fn(data, info)`: `data` bytes, 1 KB at most a call; empty with `gap` true for a quiet line (once per quiet period). `info`: `gap` (idle_ms of quiet before these bytes, measured as they arrived in the USB RX task), `dropped` (bytes lost since the last call), `t_ms` (the first byte's arrival, ms since boot) |
 | `port.on_close(fn)` → bool | `fn(reason)`: `detached` (the device went: the port is closed, reopen from `on_attach`) or `released` (`close()`) |

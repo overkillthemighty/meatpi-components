@@ -49,11 +49,9 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#include "bridge_manager.h"
 #include "log_manager.h"
 #include "rtc_manager.h"
 #include "usb_acm_cli.h"
@@ -65,7 +63,6 @@ static const char *TAG = "mesh_link";
 
 #define ML_STACK        6144
 #define ML_PRIO         5
-#define ML_RXQ_LEN      24
 #define ML_HS_RETRY_US  (10LL * 1000 * 1000)
 #define ML_GAP_US       ((int64_t)ML_GAP_MS * 1000)
 #define ML_STEP_S       5    /* a wall-clock jump bigger than this = a step */
@@ -109,10 +106,6 @@ static ml_stats_t s_stats EXT_RAM_BSS_ATTR;
 static ml_recent_t s_recent[ML_RECENT_MAX] EXT_RAM_BSS_ATTR;
 static uint8_t s_recent_next;
 
-static QueueHandle_t s_rxq;
-static StaticQueue_t s_rxq_buf;
-static uint8_t s_rxq_store[ML_RXQ_LEN * sizeof(bridge_chunk_t)] EXT_RAM_BSS_ATTR;
-
 /* s_tx_lock guards the frame buffer and the write; s_lock the recent ring */
 static SemaphoreHandle_t s_tx_lock;
 static StaticSemaphore_t s_tx_lock_buf;
@@ -128,7 +121,7 @@ EXT_RAM_BSS_ATTR static StackType_t s_stack[ML_STACK];
 
 static esp_err_t write_frame(size_t n)
 {
-    esp_err_t err = (n > 0) ? usb_acm_cli_tap_write(s_tx_frame, n) : ESP_ERR_NO_MEM;
+    esp_err_t err = (n > 0) ? ml_port_write(s_tx_frame, n) : ESP_ERR_NO_MEM;
 
     if (err == ESP_OK)
     {
@@ -437,7 +430,7 @@ static void track_clock(int64_t now_us)
 static void task(void *arg)
 {
     (void)arg;
-    bridge_chunk_t c;
+    ml_chunk_t c;
     bool was_up = false;
 
     while (s_started)
@@ -479,15 +472,15 @@ static void task(void *arg)
         was_up = up;
         ml_events_ready(s_state == ST_READY);
 
-        /* a full queue means usb_acm_cli may have dropped a chunk (it never
+        /* a full queue means the claim's rx may have dropped bytes (it never
          * blocks): alignment can no longer be trusted */
-        if (uxQueueMessagesWaiting(s_rxq) >= ML_RXQ_LEN)
+        if (ml_port_full())
         {
             s_rxq_full++;
             ml_stream_lost(&s_stream);
             s_last_rx_us = esp_timer_get_time();
         }
-        if (xQueueReceive(s_rxq, &c, pdMS_TO_TICKS(100)) != pdTRUE)
+        if (!ml_port_recv(&c, 100))
         {
             /* a quiet line is a frame boundary: (re)sync there, only there */
             if (up && esp_timer_get_time() - s_last_rx_us >= ML_GAP_US)
@@ -610,8 +603,7 @@ esp_err_t mesh_link_init(void)
     (void)log_manager_register(&LOG_DESC);
     s_tx_lock = xSemaphoreCreateMutexStatic(&s_tx_lock_buf);
     s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
-    s_rxq = xQueueCreateStatic(ML_RXQ_LEN, sizeof(bridge_chunk_t), s_rxq_store,
-                               &s_rxq_buf);
+    ml_port_init();
     ml_auth_state_init(&s_auth);
     ml_stream_init(&s_stream);
     ml_report_init();
@@ -642,11 +634,9 @@ esp_err_t mesh_link_start(void)
         return ESP_OK;
     }
 
-    esp_err_t err = usb_acm_cli_tap(s_rxq);
+    esp_err_t err = ml_port_claim();         /* the port, ours alone */
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "no tap on the USB serial port (%s): both slots taken?",
-                 esp_err_to_name(err));
         return err;
     }
 
@@ -664,11 +654,6 @@ esp_err_t mesh_link_start(void)
         ESP_LOGI(TAG, "the USB GPS (NMEA) reader is paused while mesh_link "
                  "owns the port");
     }
-    if (!usb_acm_cli_gps_enabled() && !usb_acm_cli_console_enabled())
-    {
-        ESP_LOGW(TAG, "usb_acm_cli gps and console are both off: the port "
-                 "is not read, no node session");
-    }
     return ESP_OK;
 }
 
@@ -677,7 +662,7 @@ esp_err_t mesh_link_stop(void)
     if (s_started)
     {
         s_started = false;
-        (void)usb_acm_cli_untap(s_rxq);
+        ml_port_release();                   /* a barrier: no more bytes */
         /* the task notices within one 100 ms receive; never reuse its
          * static stack/TCB while it still runs */
         for (int i = 0; i < 20 && s_task != NULL; i++)
