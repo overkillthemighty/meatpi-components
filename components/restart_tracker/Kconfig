@@ -3,13 +3,16 @@ menu "WiCAN restart_tracker"
     config WICAN_RESTART_TRACKER_PARK_RETRY_MIN
         int "Crash park: start again by itself after this many minutes (0 = never)"
         range 0 1440
-        default 0
+        default 30
         help
             After three runs in a row that crashed before they settled, the
             crash-loop brake parks the device asleep (README.md, "The
             crash-loop brake"). With 0 it stays parked until the power is
             cycled or the button is pressed. Any other value makes a parked
-            device try one normal start after that many minutes, and park
-            again at once when that start crashes too.
+            device try one start after that many minutes, and park again at
+            once when that start crashes too. That start runs in recovery
+            mode, the add-ons and the rules held (README.md, "Recovery
+            mode"), so a unit taken down by what a user added comes back on
+            the network by itself. Default 30 since 2026-12-18 (was 0).
 
 endmenu
