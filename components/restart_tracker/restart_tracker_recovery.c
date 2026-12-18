@@ -23,8 +23,10 @@
 /**
  * @file restart_tracker_recovery.c
  * @brief Recovery mode's target half: the decision of this start from the
- *        brake and the stored report, the acknowledgement in NVS (one u32
- *        beside the report: RT_NVS_NAMESPACE, key "ack"), the clear.
+ *        brake, the stored report, the latch and the file; the
+ *        acknowledgement and the latch in NVS (beside the report:
+ *        RT_NVS_NAMESPACE, keys "ack" u32 and "hold" u8); the clear and the
+ *        hold a user asks for.
  */
 #include "restart_tracker_private.h"
 
@@ -39,32 +41,52 @@
 
 static const char *TAG = "restart_tracker";
 
-#define RT_ACK_KEY "ack"
+#define RT_ACK_KEY  "ack"
+#define RT_HOLD_KEY "hold"
 
 static restart_tracker_recovery_t s_rec EXT_RAM_BSS_ATTR;
 static bool s_checked;
+static const char *s_file;                  /* the root's file, this start */
+static restart_tracker_recovery_cb_t s_cb;
 
-static esp_err_t ack_read_job(void *arg)
+/* ---- NVS: on flash_jobs' internal stack -------------------------------------- */
+
+typedef struct
 {
-    uint32_t *ack = arg;
+    const char *key;
+    bool        is_u8;
+    uint32_t    value; /* in and out */
+    bool        erase;
+} nvs_job_t;
+
+static esp_err_t read_job(void *arg)
+{
+    nvs_job_t *j = arg;
     nvs_handle_t h;
 
-    *ack = 0;
+    j->value = 0;
 
     if (nvs_open(RT_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
     {
         return ESP_ERR_NOT_FOUND;
     }
 
-    esp_err_t err = nvs_get_u32(h, RT_ACK_KEY, ack);
+    uint8_t v8 = 0;
+    esp_err_t err = j->is_u8 ? nvs_get_u8(h, j->key, &v8)
+                             : nvs_get_u32(h, j->key, &j->value);
+
+    if (j->is_u8 && err == ESP_OK)
+    {
+        j->value = v8;
+    }
 
     nvs_close(h);
     return err;
 }
 
-static esp_err_t ack_write_job(void *arg)
+static esp_err_t write_job(void *arg)
 {
-    const uint32_t *ack = arg;
+    const nvs_job_t *j = arg;
     nvs_handle_t h;
     esp_err_t err = nvs_open(RT_NVS_NAMESPACE, NVS_READWRITE, &h);
 
@@ -73,7 +95,16 @@ static esp_err_t ack_write_job(void *arg)
         return err;
     }
 
-    err = nvs_set_u32(h, RT_ACK_KEY, *ack);
+    if (j->erase)
+    {
+        err = nvs_erase_key(h, j->key);
+        err = (err == ESP_ERR_NVS_NOT_FOUND) ? ESP_OK : err;
+    }
+    else
+    {
+        err = j->is_u8 ? nvs_set_u8(h, j->key, (uint8_t)j->value)
+                       : nvs_set_u32(h, j->key, j->value);
+    }
 
     if (err == ESP_OK)
     {
@@ -84,59 +115,84 @@ static esp_err_t ack_write_job(void *arg)
     return err;
 }
 
-static esp_err_t ack_erase_job(void *arg)
+static uint32_t nvs_read(const char *key, bool is_u8)
 {
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(RT_NVS_NAMESPACE, NVS_READWRITE, &h);
+    nvs_job_t j = { .key = key, .is_u8 = is_u8 };
 
-    if (err != ESP_OK)
-    {
-        return err;
-    }
+    return (flash_jobs_run(read_job, &j) == ESP_OK) ? j.value : 0U;
+}
 
-    err = nvs_erase_key(h, RT_ACK_KEY);
+static esp_err_t nvs_write(const char *key, bool is_u8, uint32_t value,
+                           bool erase)
+{
+    nvs_job_t j = { .key = key, .is_u8 = is_u8, .value = value,
+                    .erase = erase };
 
-    if (err == ESP_OK)
-    {
-        err = nvs_commit(h);
-    }
-
-    nvs_close(h);
-    return err;
+    return flash_jobs_run(write_job, &j);
 }
 
 void rt_recovery_note_crash(void)
 {
-    /* no ack stored: nothing written */
-    esp_err_t err = flash_jobs_run(ack_erase_job, NULL);
+    nvs_job_t j = { .key = RT_ACK_KEY, .erase = true };
+    nvs_job_t probe = { .key = RT_ACK_KEY };
 
-    if (err == ESP_OK)
+    /* no ack stored: nothing written */
+    if (flash_jobs_run(read_job, &probe) == ESP_OK &&
+        flash_jobs_run(write_job, &j) == ESP_OK)
     {
         ESP_LOGW(TAG, "recovery: a new crash, the crash report holds again");
     }
 }
 
-const char *restart_tracker_recovery_check(const char *task)
-{
-    if (s_checked)
-    {
-        return s_rec.active ? s_rec.reason : NULL;
-    }
+/* ---- the decision of this start -------------------------------------------- */
 
+void restart_tracker_set_recovery_hook(restart_tracker_recovery_cb_t cb)
+{
+    s_cb = cb;
+}
+
+void restart_tracker_recovery_force_file(const char *path)
+{
+    if (!s_checked && path != NULL && path[0] != '\0')
+    {
+        s_file = path;
+    }
+}
+
+static void rules_reason(rt_rules_why_t why, uint8_t streak)
+{
+    switch (why)
+    {
+        case RT_RULES_FILE:
+            snprintf(s_rec.reason, sizeof(s_rec.reason), "the file %s asks "
+                     "for it", s_file);
+            break;
+        case RT_RULES_MANUAL:
+            snprintf(s_rec.reason, sizeof(s_rec.reason), "a user asked for "
+                     "it");
+            break;
+        case RT_RULES_STREAK:
+            snprintf(s_rec.reason, sizeof(s_rec.reason), "%u runs in a row "
+                     "crashed before they settled", (unsigned)streak);
+            break;
+        default:
+            snprintf(s_rec.reason, sizeof(s_rec.reason), "runs in a row "
+                     "crashed before they settled, and it was not cleared");
+            break;
+    }
+}
+
+static void decide(const char *task)
+{
     /* PSRAM: one caller, once per start */
     static restart_tracker_report_t report EXT_RAM_BSS_ATTR;
     restart_tracker_brake_t brake;
-    uint32_t ack = 0;
     bool have = restart_tracker_get_report(&report) == ESP_OK;
+    uint32_t ack = nvs_read(RT_ACK_KEY, false);
+    uint8_t latch = (uint8_t)nvs_read(RT_HOLD_KEY, true);
 
     memset(&brake, 0, sizeof(brake));
     (void)restart_tracker_get_brake(&brake);
-    (void)flash_jobs_run(ack_read_job, &ack);
-
-    rt_recovery_why_t why = rt_recovery_decide(brake.streak,
-                                               have ? &report : NULL, task,
-                                               ack);
-
     memset(&s_rec, 0, sizeof(s_rec));
     s_rec.streak = brake.streak;
 
@@ -146,6 +202,38 @@ const char *restart_tracker_recovery_check(const char *task)
         memcpy(s_rec.task, report.crash.task, sizeof(s_rec.task));
         s_rec.task[sizeof(s_rec.task) - 1] = '\0';
     }
+
+    rt_rules_why_t rules = rt_recovery_rules_decide(brake.streak, latch,
+                                                    s_file != NULL);
+
+    if (rt_recovery_must_latch(brake.streak, latch))
+    {
+        if (nvs_write(RT_HOLD_KEY, true, RT_HOLD_AUTO, false) == ESP_OK)
+        {
+            latch = RT_HOLD_AUTO;
+        }
+        else
+        {
+            ESP_LOGE(TAG, "recovery: the latch was not written; the rules "
+                     "are held at this start only");
+        }
+    }
+
+    if (rules != RT_RULES_NONE)
+    {
+        s_rec.active = true;
+        s_rec.level = RESTART_TRACKER_RECOVERY_RULES;
+        s_rec.latched = (latch != RT_HOLD_NONE);
+        s_rec.by_user = (rules == RT_RULES_MANUAL);
+        s_rec.by_file = (rules == RT_RULES_FILE);
+        s_rec.by_latch = (rules == RT_RULES_LATCHED);
+        rules_reason(rules, brake.streak);
+        return;
+    }
+
+    rt_recovery_why_t why = rt_recovery_decide(brake.streak,
+                                               have ? &report : NULL, task,
+                                               ack);
 
     if (why == RT_RECOVERY_STREAK)
     {
@@ -163,16 +251,42 @@ const char *restart_tracker_recovery_check(const char *task)
                  "acknowledged", s_rec.task);
     }
 
+    s_rec.level = s_rec.active ? RESTART_TRACKER_RECOVERY_ADDONS : 0U;
+}
+
+const char *restart_tracker_recovery_check(const char *task)
+{
+    if (s_checked)
+    {
+        return s_rec.active ? s_rec.reason : NULL;
+    }
+
+    decide(task);
     s_checked = true;
 
     if (s_rec.active)
     {
+        char detail[128];
+
+        snprintf(detail, sizeof(detail), "%s held: %s",
+                 (s_rec.level >= RESTART_TRACKER_RECOVERY_RULES)
+                     ? "add-ons and rules" : "add-ons", s_rec.reason);
         ESP_LOGW(TAG, "recovery mode: %s; clear it with POST "
                  "/api/recovery/clear or `restart_tracker --recovery-clear`",
-                 s_rec.reason);
+                 detail);
+
+        if (s_cb != NULL)
+        {
+            s_cb(true, RESTART_TRACKER_SOURCE_UNKNOWN, detail);
+        }
     }
 
     return s_rec.active ? s_rec.reason : NULL;
+}
+
+uint8_t restart_tracker_recovery_level(void)
+{
+    return s_checked ? s_rec.level : 0U;
 }
 
 esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out)
@@ -191,23 +305,62 @@ esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out)
     return ESP_OK;
 }
 
-esp_err_t restart_tracker_recovery_clear(void)
+/* ---- a user's clear and hold ---------------------------------------------- */
+
+esp_err_t restart_tracker_recovery_clear(restart_tracker_source_t source)
 {
     /* PSRAM: the HTTP worker or the console, one at a time */
     static restart_tracker_report_t report EXT_RAM_BSS_ATTR;
+    esp_err_t err = ESP_OK;
 
-    if (restart_tracker_get_report(&report) != ESP_OK)
+    if (restart_tracker_get_report(&report) == ESP_OK)
     {
-        return ESP_OK; /* nothing stored: a restart ends a streak alone */
+        err = nvs_write(RT_ACK_KEY, false, rt_recovery_identity(&report),
+                        false);
     }
-
-    uint32_t ack = rt_recovery_identity(&report);
-    esp_err_t err = flash_jobs_run(ack_write_job, &ack);
 
     if (err == ESP_OK)
     {
-        ESP_LOGW(TAG, "recovery mode cleared: the stored crash report is "
-                 "acknowledged (it stays readable)");
+        err = nvs_write(RT_HOLD_KEY, true, 0, true);
+    }
+
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* the card's file: SD over its own bus, no flash cache involved */
+    if (s_file != NULL && remove(s_file) != 0)
+    {
+        ESP_LOGW(TAG, "recovery: %s could not be removed: the next start "
+                 "holds again until it is gone", s_file);
+    }
+
+    ESP_LOGW(TAG, "recovery mode cleared: the stored crash report is "
+             "acknowledged (it stays readable)");
+
+    if (s_cb != NULL)
+    {
+        s_cb(false, source, "cleared");
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t restart_tracker_recovery_hold(restart_tracker_source_t source)
+{
+    esp_err_t err = nvs_write(RT_HOLD_KEY, true, RT_HOLD_MANUAL, false);
+
+    if (err == ESP_OK)
+    {
+        ESP_LOGW(TAG, "recovery mode asked for: from the next start the "
+                 "add-ons and the rules are held until it is cleared");
+
+        if (s_cb != NULL)
+        {
+            s_cb(false, source, "asked for: add-ons and rules held from the "
+                 "next start");
+        }
     }
 
     return err;

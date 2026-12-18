@@ -34,6 +34,11 @@
  * the caller asks about and nobody has acknowledged that report yet. A
  * user acknowledges it (the clear route, the console); a new crash is a
  * new report with another identity, and holds again.
+ *
+ * Level 2 (2026-12-18), the rules held too: the streak reached
+ * RT_RECOVERY_RULES_STREAK (and latches, so that a power cycle does not
+ * forget it), a latch from before or from a user, or the composition root's
+ * file. A user's clear drops the latch.
  */
 #include "restart_tracker_private.h"
 
@@ -88,4 +93,30 @@ rt_recovery_why_t rt_recovery_decide(uint8_t streak,
 
     return (ack == rt_recovery_identity(report)) ? RT_RECOVERY_NONE
                                                  : RT_RECOVERY_REPORT;
+}
+
+rt_rules_why_t rt_recovery_rules_decide(uint8_t streak, uint8_t latch,
+                                        bool file)
+{
+    if (file)
+    {
+        return RT_RULES_FILE;
+    }
+
+    if (latch == RT_HOLD_MANUAL)
+    {
+        return RT_RULES_MANUAL;
+    }
+
+    if (streak >= RT_RECOVERY_RULES_STREAK)
+    {
+        return RT_RULES_STREAK;
+    }
+
+    return (latch != RT_HOLD_NONE) ? RT_RULES_LATCHED : RT_RULES_NONE;
+}
+
+bool rt_recovery_must_latch(uint8_t streak, uint8_t latch)
+{
+    return streak >= RT_RECOVERY_RULES_STREAK && latch == RT_HOLD_NONE;
 }

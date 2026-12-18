@@ -57,6 +57,9 @@ extern "C" {
 #define ADDON_ID_LEN       16   /* 15 characters + NUL                    */
 #define ADDON_VERSION_LEN  16
 #define ADDON_DETAIL_LEN   64
+/* the task add-on code runs on: recovery mode (restart_tracker) is asked
+   by it, and the composition root asks first (2026-12-18) */
+#define ADDON_MANAGER_TASK_NAME "addon_run"
 
 typedef enum
 {

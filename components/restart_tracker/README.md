@@ -133,6 +133,13 @@ next boot -> restart_tracker_init()      files the note under this boot's
   frame. Stage B runs after the last printed byte: a fault in it costs the
   tail of the note, never the console text (IDF's nested-panic path prints
   the second fault and resets). The first panic of a run keeps its note.
+- **A cache error** (ESP32-S3, 2026-12-18): IDF names its kind on the
+  console only, and the frame's `EXCVADDR` means nothing for it. Stage B
+  writes the kind, its address and the raw status bits into the note's text
+  (`acs0`/`acs1`: per core, bit 0 ibus access while the cache was off, 1
+  ibus write, 2 ibus reject, 3 dbus access while the cache was off, 4 dbus
+  write rejected; `ilg`: the shared illegal-access bits), and the summary
+  shows them in place of the address.
 - **The note** (300 bytes, `rt_crash_note_t`): kind (exception, abort,
   interrupt watchdog ...), core, `EXCCAUSE`, PC, `EXCVADDR`; then the task's
   name, uptime, the image's ELF SHA (16 hex characters), IDF's name of the
@@ -200,8 +207,10 @@ starts from zero, the safe direction. No flash.
 button is held about 3 s (one try; keep holding and that boot goes to safe
 mode, where the crash report is); or the park's own timer, when the build
 has one. `CONFIG_WICAN_RESTART_TRACKER_PARK_RETRY_MIN` (Kconfig, default
-0 = never): with N a parked device tries one normal start every N minutes.
-Off as shipped: a parked device stays parked until someone attends to it.
+30 since 2026-12-18, was 0 = never): with N a parked device tries one start
+every N minutes. That start keeps the streak, so it runs in recovery mode
+with the add-ons and the rules held (below), and parks again at once when
+it crashes too.
 
 **What it does not brake**: a loop slower than the settle time (the
 sleep delay, 5 min as shipped, is under it, so a crash at every sleep entry
@@ -216,6 +225,40 @@ awake, 44 mA in the firmware's sleep mode, 47 mA parked; a park that sets no
 pin at all 134 mA. The 3 mA over sleep mode are not the LED, the OBD UART
 line or the chip's reset (three probe builds): they are what a park does not
 touch and sleep mode shuts down in order (SD card, radios).
+
+## Recovery mode
+
+What a user added is held back at a start that follows crashes, so that a
+unit taken down by its own add-ons or rules still comes up on the network,
+in two levels before the brake parks (`restart_tracker_recovery.c`, the
+decision pure in `restart_tracker_recovery_core.c`):
+
+| Level | Held | When |
+|---|---|---|
+| 1 | the add-ons: registered (the rules that name them still load), not started | the run before crashed before it settled (streak 1); or the stored crash report names `addon_run` and no user has acknowledged it (NVS: through a power cycle, safe mode and a firmware upload) |
+| 2 | the add-ons, and the rules: loaded, readable and editable, none armed | streak 2 (latched in NVS, key `hold`, until a user clears it); a user asked for it (`restart_tracker --recovery-hold`); the file `/sd/wican_recovery` is on the card this start (the composition root) |
+
+A third quick crash parks (the brake). The park's retry (above) keeps the
+streak, so it starts at level 2. The decision is made once per start: the
+composition root asks right after the card starts and before ext_manager's
+packs and the rules (`restart_tracker_recovery_check()`); the add-on engine
+asks again and gets the same answer; at level 2 the root holds the rules
+(`event_manager_hold_rules()`).
+
+A user clears both levels with `POST /api/recovery/clear` or `restart_tracker
+--recovery-clear`: the stored report is acknowledged (it stays readable),
+the latch is dropped, the card's file removed, and the unit restarts. A new
+crash drops the acknowledgement, so the same crash holds again. The level is
+in `GET /api/recovery` and in `GET /api/status` (`recovery`), and in the
+console's `--report`.
+
+**Without the web**: the console (`--recovery-hold`, `--recovery-clear`), or
+the card: a file named `wican_recovery` in the card's top folder (any
+content, even empty) makes the next start hold the add-ons and the rules.
+
+**The security log** has a `recovery` record when a start holds (detail:
+what is held and why) and when a user clears or asks for it (the
+composition root's callback, `restart_tracker_set_recovery_hook()`).
 
 ## The stored crash report
 
@@ -278,7 +321,7 @@ the reset call.
   `restart_tracker_init()`; when it is not, the report is neither read nor
   stored and the boot says so in one W line.
 - Kconfig: `CONFIG_WICAN_RESTART_TRACKER_PARK_RETRY_MIN` (0..1440, default
-  0): the crash park's own retry, see "The crash-loop brake".
+  30): the crash park's own retry, see "The crash-loop brake".
 - `esp_app_format` (the image id in a crash note), and two symbols private
   to IDF's `esp_system`: `esp_panic_handler`, `panic_restart` (see above).
   The crash file is Xtensa code; on a target that is not Xtensa or has no
@@ -347,7 +390,7 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
 
 ## Tests
 
-- **Host (`host_test/`, 53 tests):** 15 for the brake
+- **Host (`host_test/`, 56 tests):** 15 for the brake
   (`test_brake_core.c`): which reset reasons are crashes; three quick
   crashes park; a settled run and any other reset end the streak; a park
   that retries keeps it and parks at once on the next crash; a retry that
@@ -360,17 +403,19 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
   layout and validity; what makes two crashes the same one; the wear
   guard's decisions; a ten-day crash loop and 10 000 different crashes cost
   4 writes each; the text, byte for byte, its snprintf semantics, the
-  longest report inside 1024 bytes. 15 for the crash note's pure half
+  longest report inside 1024 bytes. 16 for the crash note's pure half
   (`test_crash_core.c`): random memory is no note; each checksum catches a
   flipped bit; the pending note lands in its record's slot under the
   record's number and the pending slot is empty afterwards; a head-only note
   is filed incomplete; no pending note clears the slot; a foreign store or a
   fresh history clears the kept notes and still files the pending one;
   lookup never returns another boot's note, ring wrap included; the summary
-  line of each kind; text made printable. 4 for recovery mode
-  (`test_recovery_core.c`): a streak holds; the report holds until it is
-  acknowledged; a new crash holds again; the identity ignores bytes past
-  the strings. And 11 for the pure core: garbage-memory detection,
+  line of each kind, a cache error's detail in place of its address; text
+  made printable. 6 for recovery mode (`test_recovery_core.c`): a streak
+  holds; the report holds until it is acknowledged; a new crash holds
+  again; the identity ignores bytes past the strings; the rules' level
+  from the streak and the latch (a power cycle keeps the latch, the park's
+  retry stays at level 2); by hand and by the file. And 11 for the pure core: garbage-memory detection,
   boot recording/counters, planned-intent consumed exactly once, unexpected
   classification (panic / the three watchdogs / brownout yes; sw / poweron /
   external / deepsleep / usb / jtag no; planned never) on the IDF 5+ reason
@@ -424,7 +469,10 @@ three ways the tracker tells apart: `--panic` or `--panic=abort` (`abort()`),
 `--report` prints the stored crash report (the text of `GET
 /api/restart/report`), the brake in one line (`Brake: verdict=normal
 streak=0/3 parks=0 settled=yes report_budget=4`) and NVS's occupancy;
-`--clear-report` forgets the report. Two knobs for benches that crash the
+`--clear-report` forgets the report. `--recovery-clear` clears recovery
+mode, both levels, and restarts; `--recovery-hold` holds the add-ons and the
+rules from the next start until cleared, and restarts. `--report` also
+prints `Recovery: level=N (reason)`. Two knobs for benches that crash the
 device on purpose: `--settle` marks this run healthy now, so the crash that
 follows is a first crash and not one of a streak (three quick `--panic` in a
 row DO park the device: power-cycle it to get it back); `--park-retry <s>`

@@ -379,38 +379,81 @@ esp_err_t restart_tracker_set_test_retry(uint16_t seconds);
 const char *restart_tracker_boot_mode_to_str(uint8_t mode);
 
 /* ---- recovery mode ------------------------------------------------------------
- * What a user added (the add-ons) is held back at a start that follows a
- * crash: the run before crashed before it settled (the brake's streak, RTC
- * memory), or the stored crash report names the task the caller runs that
- * code on and no user has acknowledged that report yet (NVS: it holds
- * through a power cycle, safe mode and a firmware upload). The caller asks
- * once, before it starts anything; a user clears it (the clear route, the
- * console), which acknowledges the stored report, and restarts. README.md,
- * "Recovery mode". */
+ * What a user added is held back at a start that follows crashes, in two
+ * levels (README.md, "Recovery mode"):
+ *
+ *   1  the add-ons are registered but not started: the run before crashed
+ *      before it settled (the brake's streak, RTC memory), or the stored
+ *      crash report names the task the caller runs add-on code on and no
+ *      user has acknowledged that report yet (NVS: it holds through a power
+ *      cycle, safe mode and a firmware upload);
+ *   2  the rules are loaded but not armed either: two runs in a row crashed
+ *      before they settled (latched in NVS until a user clears it), a user
+ *      asked for it (restart_tracker_recovery_hold()), or the composition
+ *      root found its file this start (restart_tracker_recovery_force_file()).
+ *
+ * A third quick crash parks (the brake). The decision is made once per
+ * start, before anything a user added starts; a user clears both levels
+ * (the clear route, the console), which acknowledges the stored report,
+ * drops the latch and removes the file, and restarts. */
+
+#define RESTART_TRACKER_RECOVERY_ADDONS 1U /**< the add-ons are held          */
+#define RESTART_TRACKER_RECOVERY_RULES  2U /**< ... and the rules too         */
 
 typedef struct
 {
-    bool     active;       /**< this start holds                          */
-    bool     by_report;    /**< the stored report decided it              */
+    bool     active;       /**< this start holds (level 1 or 2)           */
+    bool     by_report;    /**< the stored report decided level 1         */
+    uint8_t  level;        /**< 0, RESTART_TRACKER_RECOVERY_ADDONS, _RULES */
     uint8_t  streak;       /**< the brake's quick crashes in a row        */
+    bool     latched;      /**< level 2 holds until a user clears it      */
+    bool     by_user;      /**< level 2: a user asked (the console)       */
+    bool     by_file;      /**< level 2: the file was found this start    */
+    bool     by_latch;     /**< level 2: an earlier streak, not cleared   */
     int64_t  report_unix;  /**< when the report was stored; 0: unknown    */
     char     task[17];     /**< the task the report names                 */
     char     reason[96];   /**< in words; "" when not active              */
 } restart_tracker_recovery_t;
 
+/** What a start or a user did to recovery mode, for the security log (the
+ *  composition root's): @p held true when this start holds (detail: what
+ *  and why), false when a user cleared it or asked for it (detail says). */
+typedef void (*restart_tracker_recovery_cb_t)(bool held,
+                                              restart_tracker_source_t source,
+                                              const char *detail);
+
+/** Before the decision. One callback; NULL removes it. */
+void restart_tracker_set_recovery_hook(restart_tracker_recovery_cb_t cb);
+
+/** The composition root found the file that asks for recovery mode (e.g.
+ *  /sd/wican_recovery): level 2 this start. Before the decision; @p path
+ *  must outlive the run. The clear removes it. */
+void restart_tracker_recovery_force_file(const char *path);
+
 /** Decide for this start, once (later calls answer the first decision):
  *  @p task is the task the caller's user code runs on ("addon_run").
- *  Returns the reason in words, or NULL when nothing is held. Reads NVS
- *  (through flash_jobs). After restart_tracker_init(). */
+ *  Returns the reason in words when the add-ons are held (level 1 or 2),
+ *  or NULL. Reads NVS, and writes it when level 2 latches (through
+ *  flash_jobs). After restart_tracker_init(). */
 const char *restart_tracker_recovery_check(const char *task);
+
+/** The level decided for this start: 0 before the decision or when nothing
+ *  is held. */
+uint8_t restart_tracker_recovery_level(void);
 
 /** The decision of this start. ESP_ERR_INVALID_STATE before the check. */
 esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out);
 
-/** A user clears recovery mode: the stored report is acknowledged (it stays
- *  stored, for reading). Takes effect at the next start; the caller
+/** A user clears recovery mode, both levels: the stored report is
+ *  acknowledged (it stays stored, for reading), the latch is dropped and
+ *  the file removed. Takes effect at the next start; the caller restarts.
+ *  Flash: through flash_jobs. */
+esp_err_t restart_tracker_recovery_clear(restart_tracker_source_t source);
+
+/** A user asks for recovery mode, level 2, from the next start until it is
+ *  cleared (the off switch without the web: the console). The caller
  *  restarts. Flash: through flash_jobs. */
-esp_err_t restart_tracker_recovery_clear(void);
+esp_err_t restart_tracker_recovery_hold(restart_tracker_source_t source);
 
 /* ---- the stored crash report ------------------------------------------------
  * The crash notes live in RTC memory and go with the power. The boot that

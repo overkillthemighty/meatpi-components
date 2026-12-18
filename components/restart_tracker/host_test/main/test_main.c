@@ -66,6 +66,8 @@ void test_recovery_a_streak_holds(void);
 void test_recovery_the_report_holds_until_acknowledged(void);
 void test_recovery_a_new_crash_holds_again(void);
 void test_recovery_identity_ignores_bytes_past_the_strings(void);
+void test_recovery_rules_level_from_the_streak_and_the_latch(void);
+void test_recovery_rules_by_hand_and_by_file(void);
 
 void app_main(void)
 {
@@ -124,5 +126,7 @@ void app_main(void)
     RUN_TEST(test_recovery_the_report_holds_until_acknowledged);
     RUN_TEST(test_recovery_a_new_crash_holds_again);
     RUN_TEST(test_recovery_identity_ignores_bytes_past_the_strings);
+    RUN_TEST(test_recovery_rules_level_from_the_streak_and_the_latch);
+    RUN_TEST(test_recovery_rules_by_hand_and_by_file);
     UNITY_END();
 }

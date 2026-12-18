@@ -203,7 +203,18 @@ opposite event would never reach the undo. Per-rule counters (`fired`,
 `do`+`with` = one action, `${key}` templates resolve event values,
 builtins (`ts`/`source`/`name`) and pull values (`${autopid.data}`,
 `${autopid.<param>}`); `cooldown_ms` rate-limits. `changed` is
-per-boot. Validation is strict at PUT time (registries populated);
+per-boot. Validation is strict at PUT time (registries populated). At
+the start's apply it is lenient (2026-12-18): a rule whose `do` or `on`
+names nothing registered (an add-on that is gone, a component left out of
+the build) is loaded off with its problem, and the other rules load; until
+then the whole document failed and settings_manager saved the defaults over
+every rule. The stored document stays as it was; `GET /api/events/rules`
+shows `problem` per rule (`unknown action 'x'`, `unknown event 'y'`, `""`
+when none). Recovery mode level 2 (restart_tracker) holds the rules:
+`event_manager_hold_rules(reason)` before `event_manager_start()`; they
+load and stay readable and editable (a PUT applies, still held), none is
+armed, each reads `held: <reason>`, and `event_manager_rules_held()` gives
+the reason. Timers still tick: with no rule armed they move nothing;
 timers publish `timer.tick {timer}` on esp_timer (64-bit µs: no
 32-bit tick types anywhere here). `"asleep": true` and `"wake_car": true`
 (2026-12-10): the next section. Both are optional and false when left out,
@@ -503,7 +514,11 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   value prefix by its id, the empty name; since 2026-12-18
   `event_manager_value_read()`: a prefix's value, its age unknown until
   an age reader is registered and then given, missing and unknown names,
-  the bad arguments, a provider that fills its room: 60 tests.
+  the bad arguments, a provider that fills its room; since 2026-12-18
+  (`test_boot.c`) the start's leniency: unknown names load off with their
+  problem and the rest keep theirs, NULL lookups find everything, a new
+  parse starts over, the hold keeps a rule's own problem and holds the
+  rest, the problem text truncates safely: 65 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

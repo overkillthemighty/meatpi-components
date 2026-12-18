@@ -343,6 +343,31 @@ rt_recovery_why_t rt_recovery_decide(uint8_t streak,
                                      const restart_tracker_report_t *report,
                                      const char *task, uint32_t ack);
 
+/* Level 2 (the rules too): its latch, one u8 in NVS beside the ack. */
+#define RT_HOLD_NONE   0U
+#define RT_HOLD_AUTO   1U /* RT_RECOVERY_RULES_STREAK quick crashes in a row */
+#define RT_HOLD_MANUAL 2U /* a user asked (restart_tracker_recovery_hold)     */
+
+#define RT_RECOVERY_RULES_STREAK 2U /* quick crashes in a row: rules held too */
+
+typedef enum
+{
+    RT_RULES_NONE = 0,
+    RT_RULES_FILE,    /* the composition root found the file this start   */
+    RT_RULES_MANUAL,  /* the latch: a user asked                          */
+    RT_RULES_STREAK,  /* the brake's streak reached the level just now    */
+    RT_RULES_LATCHED, /* the latch: an earlier streak, not cleared yet    */
+} rt_rules_why_t;
+
+/** Whether this start holds the rules too (level 2), and why. @p latch is
+ *  the stored RT_HOLD_*; an unknown value counts as AUTO (a held unit
+ *  stays held). Pure. */
+rt_rules_why_t rt_recovery_rules_decide(uint8_t streak, uint8_t latch,
+                                        bool file);
+
+/** Whether this start must store the AUTO latch. Pure. */
+bool rt_recovery_must_latch(uint8_t streak, uint8_t latch);
+
 /** A crash ended the run before: drop the acknowledgement, so the stored
  *  report holds again even when it is kept unchanged (the same crash). */
 void rt_recovery_note_crash(void);

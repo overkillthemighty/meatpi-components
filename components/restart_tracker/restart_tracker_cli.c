@@ -60,6 +60,7 @@ static struct
     struct arg_lit *report;
     struct arg_lit *clear_report;
     struct arg_lit *recovery_clear;
+    struct arg_lit *recovery_hold;
     struct arg_lit *settle;
     struct arg_int *park_retry;
     struct arg_int *count;
@@ -176,6 +177,15 @@ static void print_brake(void)
                    (unsigned)RESTART_TRACKER_BRAKE_STREAK,
                    (unsigned)brake.parks, brake.settled ? "yes" : "no",
                    (unsigned)brake.report_budget);
+
+    restart_tracker_recovery_t rec;
+
+    if (restart_tracker_get_recovery(&rec) == ESP_OK)
+    {
+        cmdline_printf("Recovery: level=%u%s%s%s\n", (unsigned)rec.level,
+                       rec.active ? " (" : "", rec.reason,
+                       rec.active ? ")" : "");
+    }
 }
 
 /** `--report`: the crash report NVS holds, as the text a user sends on. */
@@ -388,7 +398,8 @@ static int cmd_restart_tracker(int argc, char **argv)
 
     if (s_args.recovery_clear->count > 0)
     {
-        esp_err_t err = restart_tracker_recovery_clear();
+        esp_err_t err =
+            restart_tracker_recovery_clear(RESTART_TRACKER_SOURCE_CONSOLE);
 
         if (err != ESP_OK)
         {
@@ -397,6 +408,26 @@ static int cmd_restart_tracker(int argc, char **argv)
         }
 
         cmdline_printf("Recovery mode cleared: restarting\nOK\n");
+        vTaskDelay(pdMS_TO_TICKS(300)); /* let the line out */
+        restart_tracker_restart(RESTART_TRACKER_PLANNED_REASON_USER_REQUEST,
+                                RESTART_TRACKER_SOURCE_CONSOLE, 0);
+    }
+
+    if (s_args.recovery_hold->count > 0)
+    {
+        /* the off switch without the web: add-ons and rules held from the
+           next start until cleared (2026-12-18) */
+        esp_err_t err =
+            restart_tracker_recovery_hold(RESTART_TRACKER_SOURCE_CONSOLE);
+
+        if (err != ESP_OK)
+        {
+            cmdline_printf("Error: %s\n", esp_err_to_name(err));
+            return 1;
+        }
+
+        cmdline_printf("Recovery mode from the next start (add-ons and "
+                       "rules held): restarting\nOK\n");
         vTaskDelay(pdMS_TO_TICKS(300)); /* let the line out */
         restart_tracker_restart(RESTART_TRACKER_PLANNED_REASON_USER_REQUEST,
                                 RESTART_TRACKER_SOURCE_CONSOLE, 0);
@@ -464,7 +495,8 @@ esp_err_t restart_tracker_register_cli(void)
         .help = "Inspect retained restart tracker state",
         .hint = "Options: -l/--latest, -a/--history, -p/--pending, "
                 "-n/--count <n>, --panic[=abort|fault|wdt], --report, "
-                "--clear-report, --recovery-clear, --settle, "
+                "--clear-report, --recovery-clear, --recovery-hold, "
+                "--settle, "
                 "--park-retry <s>",
         .func = cmd_restart_tracker,
         .argtable = &s_args,
@@ -482,8 +514,12 @@ esp_err_t restart_tracker_register_cli(void)
     s_args.clear_report = arg_lit0(NULL, "clear-report",
                                    "Forget the stored crash report");
     s_args.recovery_clear = arg_lit0(NULL, "recovery-clear",
-                                     "Clear recovery mode (the stored crash "
-                                     "report is acknowledged) and restart");
+                                     "Clear recovery mode, both levels (the "
+                                     "stored crash report is acknowledged) "
+                                     "and restart");
+    s_args.recovery_hold = arg_lit0(NULL, "recovery-hold",
+                                    "Hold the add-ons and the rules from the "
+                                    "next start until cleared, and restart");
     s_args.settle = arg_lit0(NULL, "settle",
                              "Mark this run healthy now (bench)");
     s_args.park_retry = arg_int0(NULL, "park-retry", "<s>",

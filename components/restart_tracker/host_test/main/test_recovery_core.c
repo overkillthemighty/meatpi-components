@@ -117,3 +117,35 @@ void test_recovery_identity_ignores_bytes_past_the_strings(void)
     TEST_ASSERT_NOT_EQUAL(a, rt_recovery_identity(&s_report));
     TEST_ASSERT_NOT_EQUAL(0, rt_recovery_identity(&s_report));
 }
+
+void test_recovery_rules_level_from_the_streak_and_the_latch(void)
+{
+    /* one quick crash: the add-ons only (rt_recovery_decide) */
+    TEST_ASSERT_EQUAL(RT_RULES_NONE, rt_recovery_rules_decide(0, RT_HOLD_NONE, false));
+    TEST_ASSERT_EQUAL(RT_RULES_NONE, rt_recovery_rules_decide(1, RT_HOLD_NONE, false));
+    TEST_ASSERT_FALSE(rt_recovery_must_latch(1, RT_HOLD_NONE));
+
+    /* two: the rules too, and the latch is stored */
+    TEST_ASSERT_EQUAL(RT_RULES_STREAK, rt_recovery_rules_decide(2, RT_HOLD_NONE, false));
+    TEST_ASSERT_TRUE(rt_recovery_must_latch(2, RT_HOLD_NONE));
+    TEST_ASSERT_FALSE(rt_recovery_must_latch(2, RT_HOLD_AUTO));
+    TEST_ASSERT_FALSE(rt_recovery_must_latch(3, RT_HOLD_MANUAL));
+
+    /* the park's retry keeps the streak at 3: still level 2 */
+    TEST_ASSERT_EQUAL(RT_RULES_STREAK, rt_recovery_rules_decide(3, RT_HOLD_AUTO, false));
+
+    /* a power cycle forgets the streak, not the latch */
+    TEST_ASSERT_EQUAL(RT_RULES_LATCHED, rt_recovery_rules_decide(0, RT_HOLD_AUTO, false));
+    /* a value this build does not know holds as well */
+    TEST_ASSERT_EQUAL(RT_RULES_LATCHED, rt_recovery_rules_decide(0, 0x7F, false));
+}
+
+void test_recovery_rules_by_hand_and_by_file(void)
+{
+    TEST_ASSERT_EQUAL(RT_RULES_MANUAL, rt_recovery_rules_decide(0, RT_HOLD_MANUAL, false));
+    TEST_ASSERT_EQUAL(RT_RULES_MANUAL, rt_recovery_rules_decide(2, RT_HOLD_MANUAL, false));
+    /* the file names itself first: it is what a user removes */
+    TEST_ASSERT_EQUAL(RT_RULES_FILE, rt_recovery_rules_decide(0, RT_HOLD_NONE, true));
+    TEST_ASSERT_EQUAL(RT_RULES_FILE, rt_recovery_rules_decide(2, RT_HOLD_MANUAL, true));
+    TEST_ASSERT_FALSE(rt_recovery_must_latch(0, RT_HOLD_NONE));
+}

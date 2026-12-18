@@ -54,13 +54,28 @@ void api_recovery_add_status(cJSON *resp)
         memset(&rec, 0, sizeof(rec)); /* not decided (no add-on engine) */
     }
 
+    const char *source = "";
+
+    if (rec.active)
+    {
+        source = rec.by_file ? "file"
+                 : rec.by_user ? "user"
+                 : rec.by_report ? "crash_report"
+                 : rec.by_latch ? "latched"
+                 : "crash_streak";
+    }
+
     cJSON_AddBoolToObject(o, "active", rec.active);
+    /* 0 nothing held, 1 the add-ons, 2 the add-ons and the rules */
+    cJSON_AddNumberToObject(o, "level", rec.level);
+    cJSON_AddBoolToObject(o, "addons_held", rec.level >= 1U);
+    cJSON_AddBoolToObject(o, "rules_held", rec.level >= 2U);
     cJSON_AddStringToObject(o, "reason", rec.reason);
     /* the brake's quick crashes in a row before this start */
     cJSON_AddNumberToObject(o, "failed_boots", rec.streak);
-    cJSON_AddStringToObject(o, "source", !rec.active ? ""
-                                         : rec.by_report ? "crash_report"
-                                                         : "crash_streak");
+    cJSON_AddStringToObject(o, "source", source);
+    /* level 2 holds until a user clears it */
+    cJSON_AddBoolToObject(o, "latched", rec.latched);
     cJSON_AddStringToObject(o, "task", rec.task);
     /* when the crash report was stored (unix s; 0 unknown) */
     cJSON_AddNumberToObject(o, "since", (double)rec.report_unix);
@@ -98,13 +113,14 @@ static esp_err_t recovery_clear_handler(httpd_req_t *req)
         return api_send_error(req, "409 Conflict", msg);
     }
 
-    esp_err_t err = restart_tracker_recovery_clear();
+    esp_err_t err = restart_tracker_recovery_clear(
+        RESTART_TRACKER_SOURCE_WEB_UI);
 
     if (err != ESP_OK)
     {
         ESP_LOGW(TAG, "recovery clear failed: %s", esp_err_to_name(err));
         return api_send_error(req, "500 Internal Server Error",
-                              "the acknowledgement was not written");
+                              "the clear was not written");
     }
 
     ESP_LOGW(TAG, "recovery mode cleared via /api/recovery/clear: "

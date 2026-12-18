@@ -51,7 +51,7 @@
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_TASK_PRIO   3
 #define ADDON_TASK_CORE   1
-#define ADDON_TASK_NAME   "addon_run"   /* recovery mode asks by it   */
+#define ADDON_TASK_NAME   ADDON_MANAGER_TASK_NAME /* recovery mode asks */
 #define ADDON_INBOX_LEN   32
 #define ADDON_STOP_WAIT_MS 3000       /* a main file runs 2 s at most */
 #define ADDON_TIMERS_PER_PASS 16        /* then the inbox is looked at   */
