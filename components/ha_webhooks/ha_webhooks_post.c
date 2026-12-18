@@ -506,6 +506,9 @@ static void poster_task(void *arg)
 
         if (body == NULL)
         {
+            /* the build moved the diff caches on: a lost body, like a push
+               nobody took, makes the next one a full one */
+            hw_push_over(false);
             continue;
         }
 
