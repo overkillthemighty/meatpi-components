@@ -500,6 +500,9 @@ int em_rule_problem_text(const em_rule_t *r, const char *held, char *buf,
             return snprintf(buf, len, "unknown action '%s'", r->action);
         case EM_RULE_UNKNOWN_EVENT:
             return snprintf(buf, len, "unknown event '%s'", r->on);
+        case EM_RULE_REFUSED:
+            return snprintf(buf, len, "'%s' no longer takes its undo, asleep "
+                            "or wake_car", r->action);
         case EM_RULE_HELD:
             return snprintf(buf, len, "held: %s",
                             (held != NULL) ? held : "?");

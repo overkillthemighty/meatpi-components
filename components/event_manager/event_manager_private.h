@@ -129,6 +129,8 @@ typedef enum
     EM_RULE_UNKNOWN_ACTION, /* its `do` names no registered action        */
     EM_RULE_UNKNOWN_EVENT,  /* its `on` names no declared event           */
     EM_RULE_HELD,           /* the rules are held (event_manager_hold_rules) */
+    EM_RULE_REFUSED,        /* its undo/asleep/wake_car no longer fit its
+                               action (the boot log has the sentence)     */
 } em_rule_problem_t;
 
 /** Per-rule runtime state (RAM only; `changed` is per-boot by design). */

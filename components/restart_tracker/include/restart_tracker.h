@@ -415,19 +415,27 @@ typedef struct
     char     reason[96];   /**< in words; "" when not active              */
 } restart_tracker_recovery_t;
 
-/** What a start or a user did to recovery mode, for the security log (the
- *  composition root's): @p held true when this start holds (detail: what
- *  and why), false when a user cleared it or asked for it (detail says). */
-typedef void (*restart_tracker_recovery_cb_t)(bool held,
-                                              restart_tracker_source_t source,
-                                              const char *detail);
+/** What a start or a user did to recovery mode. */
+typedef enum
+{
+    RESTART_TRACKER_RECOVERY_HELD = 0, /**< this start holds (detail: what, why) */
+    RESTART_TRACKER_RECOVERY_CLEARED,  /**< a user cleared it                */
+    RESTART_TRACKER_RECOVERY_ASKED,    /**< a user asked for it (next start) */
+} restart_tracker_recovery_event_t;
+
+/** For the composition root: the security log, and the card's file it
+ *  removes at a clear (whether or not the file decided this start). */
+typedef void (*restart_tracker_recovery_cb_t)(
+    restart_tracker_recovery_event_t event, restart_tracker_source_t source,
+    const char *detail);
 
 /** Before the decision. One callback; NULL removes it. */
 void restart_tracker_set_recovery_hook(restart_tracker_recovery_cb_t cb);
 
 /** The composition root found the file that asks for recovery mode (e.g.
  *  /sd/wican_recovery): level 2 this start. Before the decision; @p path
- *  must outlive the run. The clear removes it. */
+ *  must outlive the run. The composition root removes it at a clear (the
+ *  hook). */
 void restart_tracker_recovery_force_file(const char *path);
 
 /** Decide for this start, once (later calls answer the first decision):
@@ -445,8 +453,8 @@ uint8_t restart_tracker_recovery_level(void);
 esp_err_t restart_tracker_get_recovery(restart_tracker_recovery_t *out);
 
 /** A user clears recovery mode, both levels: the stored report is
- *  acknowledged (it stays stored, for reading), the latch is dropped and
- *  the file removed. Takes effect at the next start; the caller restarts.
+ *  acknowledged (it stays stored, for reading), the latch is dropped (the
+ *  hook tells the root, which removes the file). Takes effect at the next start; the caller restarts.
  *  Flash: through flash_jobs. */
 esp_err_t restart_tracker_recovery_clear(restart_tracker_source_t source);
 

@@ -219,15 +219,6 @@ static bool action_undoable(const char *name)
     return a != NULL && a->undoable;
 }
 
-/* the boot: an unknown action is no reason to refuse here, the apply loads
-   that rule off */
-static bool action_undoable_boot(const char *name)
-{
-    const em_action_t *a = em_find_action(name);
-
-    return a == NULL || a->undoable;
-}
-
 static bool action_known(const char *name)
 {
     return em_find_action(name) != NULL;
@@ -281,12 +272,12 @@ static esp_err_t on_validate(const cJSON *settings, char *err,
 
     /* `undo` only on actions that can reverse themselves (pure check, the
        registry lookup injected), skipped at the boot apply like the rest */
-    if (em_action_count() > 0)
+    /* at the boot the apply judges these per rule as well (a rule whose
+       action changed under it loads off, the rest load) */
+    if (em_action_count() > 0 && !boot)
     {
-        rc = em_rules_validate_undo(probe, count,
-                                    boot ? action_undoable_boot
-                                         : action_undoable,
-                                    err, err_len);
+        rc = em_rules_validate_undo(probe, count, action_undoable, err,
+                                    err_len);
 
         if (rc != ESP_OK)
         {
@@ -323,6 +314,27 @@ static esp_err_t on_apply(const cJSON *settings)
     {
         ESP_LOGE(TAG, "rules rejected at apply: %s", err);
         s_n_rules = 0;
+    }
+
+    /* the boot's leniency (the PUT's validator was strict): a rule whose
+       `undo`, `asleep` or `wake_car` no longer fits its action loads off */
+    if (!s_configured && em_action_count() > 0)
+    {
+        for (int i = 0; i < s_n_rules; i++)
+        {
+            char why[96];
+
+            if (em_rules_validate_undo(&s_rules[i], 1, action_undoable, why,
+                                       sizeof(why)) != ESP_OK ||
+                em_rules_validate_asleep(&s_rules[i], 1, action_class, why,
+                                         sizeof(why)) != ESP_OK)
+            {
+                s_rules[i].enabled = false;
+                s_rules[i].problem = EM_RULE_REFUSED;
+                ESP_LOGW(TAG, "rule loaded off: %s (the other rules load)",
+                         why);
+            }
+        }
     }
 
     /* the boot's leniency: a rule naming nothing registered loads off */

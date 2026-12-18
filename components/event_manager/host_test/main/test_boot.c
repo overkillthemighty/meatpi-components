@@ -138,6 +138,17 @@ static void test_boot_problem_text_truncates(void)
     TEST_ASSERT_EQUAL_HEX8(0x55, tiny[6]);
 }
 
+static void test_boot_refused_text_names_the_action(void)
+{
+    char why[160];
+
+    parse(THREE);
+    s_r[0].problem = EM_RULE_REFUSED;
+    em_rule_problem_text(&s_r[0], NULL, why, sizeof(why));
+    TEST_ASSERT_EQUAL_STRING("'log.note' no longer takes its undo, asleep or "
+                             "wake_car", why);
+}
+
 void run_boot_tests(void)
 {
     RUN_TEST(test_boot_flags_unknown_names_and_keeps_the_rest);
@@ -145,4 +156,5 @@ void run_boot_tests(void)
     RUN_TEST(test_boot_a_fresh_parse_has_no_problem);
     RUN_TEST(test_boot_hold_all_keeps_own_problems);
     RUN_TEST(test_boot_problem_text_truncates);
+    RUN_TEST(test_boot_refused_text_names_the_action);
 }

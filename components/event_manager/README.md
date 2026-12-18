@@ -209,8 +209,9 @@ names nothing registered (an add-on that is gone, a component left out of
 the build) is loaded off with its problem, and the other rules load; until
 then the whole document failed and settings_manager saved the defaults over
 every rule. The stored document stays as it was; `GET /api/events/rules`
-shows `problem` per rule (`unknown action 'x'`, `unknown event 'y'`, `""`
-when none). Recovery mode level 2 (restart_tracker) holds the rules:
+shows `problem` per rule (`unknown action 'x'`, `unknown event 'y'`,
+`'x' no longer takes its undo, asleep or wake_car` when the action changed
+under the rule, `""` when none). Recovery mode level 2 (restart_tracker) holds the rules:
 `event_manager_hold_rules(reason)` before `event_manager_start()`; they
 load and stay readable and editable (a PUT applies, still held), none is
 armed, each reads `held: <reason>`, and `event_manager_rules_held()` gives
@@ -518,7 +519,7 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   (`test_boot.c`) the start's leniency: unknown names load off with their
   problem and the rest keep theirs, NULL lookups find everything, a new
   parse starts over, the hold keeps a rule's own problem and holds the
-  rest, the problem text truncates safely: 65 tests.
+  rest, the problem text truncates safely, the refused text: 66 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

@@ -277,7 +277,8 @@ const char *restart_tracker_recovery_check(const char *task)
 
         if (s_cb != NULL)
         {
-            s_cb(true, RESTART_TRACKER_SOURCE_UNKNOWN, detail);
+            s_cb(RESTART_TRACKER_RECOVERY_HELD, RESTART_TRACKER_SOURCE_UNKNOWN,
+                 detail);
         }
     }
 
@@ -329,19 +330,12 @@ esp_err_t restart_tracker_recovery_clear(restart_tracker_source_t source)
         return err;
     }
 
-    /* the card's file: SD over its own bus, no flash cache involved */
-    if (s_file != NULL && remove(s_file) != 0)
-    {
-        ESP_LOGW(TAG, "recovery: %s could not be removed: the next start "
-                 "holds again until it is gone", s_file);
-    }
-
     ESP_LOGW(TAG, "recovery mode cleared: the stored crash report is "
              "acknowledged (it stays readable)");
 
     if (s_cb != NULL)
     {
-        s_cb(false, source, "cleared");
+        s_cb(RESTART_TRACKER_RECOVERY_CLEARED, source, "cleared");
     }
 
     return ESP_OK;
@@ -358,8 +352,8 @@ esp_err_t restart_tracker_recovery_hold(restart_tracker_source_t source)
 
         if (s_cb != NULL)
         {
-            s_cb(false, source, "asked for: add-ons and rules held from the "
-                 "next start");
+            s_cb(RESTART_TRACKER_RECOVERY_ASKED, source, "asked for: add-ons "
+                 "and rules held from the next start");
         }
     }
 

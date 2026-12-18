@@ -109,6 +109,7 @@ static StaticTask_t s_tcb; /* internal: FreeRTOS object */
  * (its work buffer is heap); the headroom is logged after every format. */
 static StackType_t s_stack[6144] EXT_RAM_BSS_ATTR;
 static volatile bool s_running;
+static volatile bool s_settled; /* the start's first verdict is in */
 
 static void lock(void)
 {
@@ -438,6 +439,8 @@ static void detect_task(void *arg)
         card_arrived(); /* card already seated at boot */
     }
 
+    s_settled = true; /* external_storage_wait_settled() */
+
     while (s_running)
     {
         vTaskDelay(pdMS_TO_TICKS(ES_POLL_MS));
@@ -511,6 +514,17 @@ esp_err_t external_storage_start(void)
                                sizeof(s_stack) / sizeof(s_stack[0]), NULL,
                                5, s_stack, &s_tcb);
     return (s_task != NULL) ? ESP_OK : ESP_FAIL;
+}
+
+bool external_storage_wait_settled(uint32_t timeout_ms)
+{
+    for (uint32_t waited = 0; !s_settled && s_task != NULL &&
+                              waited < timeout_ms; waited += 20U)
+    {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    return s_settled;
 }
 
 esp_err_t external_storage_stop(void)

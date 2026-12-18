@@ -110,6 +110,12 @@ esp_err_t external_storage_init(void);
 /** Start the detect task; probes and mounts immediately if a card is present. */
 esp_err_t external_storage_start(void);
 
+/** Wait, at most @p timeout_ms, for the start's first verdict on the card
+ *  (absent, or mounted / unreadable / failed after the probe): the start
+ *  returns before the probe runs. True once it is in. For a caller that
+ *  must read the card early in the boot (recovery mode's file, 2026-12-18). */
+bool external_storage_wait_settled(uint32_t timeout_ms);
+
 /** Unmount (if mounted) and stop the detect task. */
 esp_err_t external_storage_stop(void);
 

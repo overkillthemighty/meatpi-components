@@ -353,7 +353,7 @@ void test_crash_summary_cache_error_detail(void)
     memset(n.reason, 0, sizeof(n.reason));
     memcpy(n.reason, "Cache error", 11);
     memset(n.text, 0, sizeof(n.text));
-    memcpy(n.text, "no kind given; addr 0x00000000 acs0 0x00 acs1 0x08 ilg 0x00",
+    memcpy(n.text, "acs0 0x00 acs1 0x08 ilg 0x00 addr 0x00000000: no kind given",
            59);
     n.tail_crc = rt_crash_tail_crc(&n);
     rt_crash_export(&n, &c);
@@ -361,8 +361,8 @@ void test_crash_summary_cache_error_detail(void)
     restart_tracker_crash_summary(&c, line, sizeof(line));
     /* the detail stands in for the frame's address */
     TEST_ASSERT_EQUAL_STRING(
-        "exception Cache error at 0x42209640 (no kind given; addr 0x00000000 "
-        "acs0 0x00 acs1 0x08 ilg 0x00), core 1, task \"apid_scan\", up 18 s, "
+        "exception Cache error at 0x42209640 (acs0 0x00 acs1 0x08 ilg 0x00 "
+        "addr 0x00000000: no kind given), core 1, task \"apid_scan\", up 18 s, "
         "image 76a961dd5f08aabb", line);
 }
 

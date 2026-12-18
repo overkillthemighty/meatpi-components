@@ -249,11 +249,8 @@ static void cache_detail(char *dst, size_t cap)
 
     dst[0] = '\0';
     esp_cache_err_get_panic_info(&err);
-    put_str(dst, cap, &at, (err.err_str != NULL) ? err.err_str
-                                                 : "no kind given");
-    put_str(dst, cap, &at, "; addr ");
-    put_hex(dst, cap, &at, err.vaddr, 8);
-    put_str(dst, cap, &at, " acs0 ");
+    /* the bits first: a long kind is what a full text cuts */
+    put_str(dst, cap, &at, "acs0 ");
     put_hex(dst, cap, &at, cache_ll_l1_get_access_error_intr_status(
                                0, CACHE_LL_L1_ACCESS_EVENT_MASK), 2);
     put_str(dst, cap, &at, " acs1 ");
@@ -262,6 +259,11 @@ static void cache_detail(char *dst, size_t cap)
     put_str(dst, cap, &at, " ilg ");
     put_hex(dst, cap, &at, cache_ll_l1_get_illegal_error_intr_status(
                                0, CACHE_LL_L1_ILG_EVENT_MASK), 2);
+    put_str(dst, cap, &at, " addr ");
+    put_hex(dst, cap, &at, err.vaddr, 8);
+    put_str(dst, cap, &at, ": ");
+    put_str(dst, cap, &at, (err.err_str != NULL) ? err.err_str
+                                                 : "no kind given");
 }
 #endif
 
