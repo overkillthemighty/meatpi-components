@@ -23,18 +23,18 @@ PAGES.__addons=async(view)=>{
     body:"Keep its settings if you may install it again later. Delete them to remove every trace.",
     actions:[{label:"Cancel"},
       {label:"Uninstall, keep settings",
-       fn:()=>act("/addons/"+enc(a.id)+"?settings=keep",a.id+" uninstalled")},
+       fn:()=>act("/api/addons/"+enc(a.id)+"?settings=keep",a.id+" uninstalled")},
       {label:"Uninstall, delete settings",kind:"danger",
-       fn:()=>act("/addons/"+enc(a.id)+"?settings=delete",
+       fn:()=>act("/api/addons/"+enc(a.id)+"?settings=delete",
          a.id+" uninstalled, settings deleted")}]});
   const askLeft=async(l)=>{
     const ok=await confirmModal("The saved settings of "+l.id+" ("+size(l.bytes)+
       ") will be deleted for good.","Delete saved settings?");
-    if(ok)await act("/addons/"+enc(l.id)+"/settings","Settings of "+l.id+" deleted");
+    if(ok)await act("/api/addons/"+enc(l.id)+"/settings","Settings of "+l.id+" deleted");
   };
   async function paint(){
     let d;
-    try{d=await api("/addons");}
+    try{d=await api("/api/addons");}
     catch(e){box.replaceChildren(banner("crit","alert",
       "The add-on list could not be read: "+e.message));return;}
     const list=d.addons||[];
