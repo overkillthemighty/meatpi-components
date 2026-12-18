@@ -53,9 +53,22 @@ void usb_acm_cli_cdc_link(void);
 const char *usb_acm_cli_port(void);
 
 /* the port's subscriber slots (add/remove a bridge_chunk_t queue, a
- * QueueHandle_t) and raw TX, behind the public tap (usb_acm_cli_tap.c) */
+ * QueueHandle_t; usb_acm_cli_console.c) and raw TX through the TX lock
+ * (usb_acm_cli.c), behind the public tap (usb_acm_cli_tap.c) */
 esp_err_t usb_acm_cli_sub(void *queue, bool add);
 esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len);
+
+/* ---- the console and the `acm` endpoint (usb_acm_cli_console.c) ------------ */
+
+/** The stream buffer and the locks. Init time. */
+void usb_acm_cli_console_init(void);
+
+/** A chunk from the device (the RX task): into the console's stream buffer
+ *  and to the bridge subscribers. */
+void usb_acm_cli_console_feed(const uint8_t *data, size_t len);
+
+/** Register the `acm` bridge endpoint (start, console on). */
+void usb_acm_cli_console_endpoint(void);
 
 /** A tap owns the port's protocol (a mesh radio): the RX task then never
  *  feeds the NMEA reader, so a stranger's channel text holding an NMEA

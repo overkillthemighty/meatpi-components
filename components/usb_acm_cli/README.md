@@ -131,7 +131,9 @@ server bridged `<-raw->` to the `acm` endpoint (needs `console` on).
 
 ## Files
 
-`usb_acm_cli.c` (the host glue, the port, the RX task, the console),
+`usb_acm_cli.c` (the host glue, the port, the RX task),
+`usb_acm_cli_console.c` (the console's request/response and the `acm` bridge
+endpoint, moved out of `usb_acm_cli.c` 2026-12-17),
 `usb_acm_cli_cdc.c` (the CDC-ACM class callbacks, moved out of `usb_acm_cli.c` 2026-12-15), `usb_acm_cli_events.c` (the `usb_gps` and `gps_fix` status providers), `usb_acm_cli_cp210x.c` (the CP210x back-end), `usb_acm_port.c` (the pure
 per-chip rules), `usb_acm_cli_poll.c`
 (the fix cache and the dongle poll task), `usb_acm_cli_settings.c` (the field

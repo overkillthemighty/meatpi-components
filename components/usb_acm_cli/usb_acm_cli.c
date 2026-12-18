@@ -40,7 +40,8 @@
  * on; nothing is ever sent to a device while the console is off.
  *
  * Settings live in usb_acm_cli_settings.c (standard section 4.1); the fix
- * cache and the dongle's poll task in usb_acm_cli_poll.c.
+ * cache and the dongle's poll task in usb_acm_cli_poll.c; the console's
+ * request/response and the `acm` bridge endpoint in usb_acm_cli_console.c.
  *
  * The port (2026-12-09): the bound device is a {chip, instance} pair, so a
  * USB-UART bridge (CP210x, usb_acm_cli_cp210x.c) serves everything above
@@ -56,13 +57,11 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 
 #include "usbh_core.h"
 #include "usbh_cdc_acm.h"
 
-#include "bridge_manager.h"
 #include "log_manager.h"
 
 #include "usb_acm_cli_private.h"
@@ -71,20 +70,8 @@
 static const char *TAG = "usb_acm_cli";
 
 #define ACM_DMA_CHUNK   64      /* CDC-ACM bulk MPS on FS is 64 */
-#define ACM_RX_SB_SIZE  2048
 #define ACM_RX_STACK    4096
 #define ACM_RX_PRIO     5
-#define ACM_MAX_SUBS    2
-
-/* Request/response termination: the ESPNetLink console ends every
- * response with its prompt, that is the END marker. Quiet time is
- * only a FALLBACK for prompt-less output, and it must be LAZY: the
- * modem legs go silent mid-response (`lte -j` pauses >700 ms between
- * "iccid": and the value while it runs the AT query), not just
- * between echo and payload. The original 150 ms quiet-settle raced
- * even `ver`'s echo→body gap: the web-UI "no reply" bug. */
-#define ACM_PROMPT            "esp>"
-#define ACM_QUIET_FALLBACK_MS 2000
 
 /* ---- state ---------------------------------------------------------------- */
 
@@ -119,15 +106,8 @@ static void port_publish(acm_port_t *port)
     __atomic_store_n(&s_port, port, __ATOMIC_RELEASE);
 }
 
-static StreamBufferHandle_t s_rx_sb;
-static StaticStreamBuffer_t s_rx_sb_buf;
-static uint8_t s_rx_sb_store[ACM_RX_SB_SIZE + 1] EXT_RAM_BSS_ATTR; /* StreamBuffer storage; the
-                                              control block stays internal (2 KB saved) */
-
 static SemaphoreHandle_t s_tx_lock;
 static StaticSemaphore_t s_tx_lock_buf;
-static SemaphoreHandle_t s_cmd_lock;
-static StaticSemaphore_t s_cmd_lock_buf;
 
 /* DMA-capable internal buffers (bulk transfers can't use PSRAM) */
 static uint8_t *s_rx_dma;
@@ -137,11 +117,6 @@ static TaskHandle_t s_rx_task;
 static StaticTask_t s_rx_tcb;
 EXT_RAM_BSS_ATTR static StackType_t s_rx_stack[ACM_RX_STACK];
 static volatile bool s_rx_run;
-
-/* bridge subscribers (raw passthrough) */
-static QueueHandle_t s_subs[ACM_MAX_SUBS];
-static SemaphoreHandle_t s_subs_lock;
-static StaticSemaphore_t s_subs_lock_buf;
 
 /* a plain GNSS receiver on the console (2026-10-07): it streams NMEA by
  * itself, so the RX task parses the sentences and nothing is ever sent to
@@ -225,39 +200,6 @@ static esp_err_t acm_write(const uint8_t *data, size_t len)
 
 /* ---- RX task -------------------------------------------------------------- */
 
-static void fan_to_subs(const uint8_t *data, size_t len)
-{
-    xSemaphoreTake(s_subs_lock, portMAX_DELAY);
-
-    for (int i = 0; i < ACM_MAX_SUBS; i++)
-    {
-        if (s_subs[i] == NULL)
-        {
-            continue;
-        }
-
-        size_t off = 0;
-
-        while (off < len)
-        {
-            bridge_chunk_t c;
-            size_t take = len - off;
-
-            if (take > sizeof(c.data))
-            {
-                take = sizeof(c.data);
-            }
-
-            c.len = (uint16_t)take;
-            memcpy(c.data, data + off, take);
-            off += take;
-            (void)xQueueSend(s_subs[i], &c, 0); /* drop on full */
-        }
-    }
-
-    xSemaphoreGive(s_subs_lock);
-}
-
 /* a GNSS receiver's sentences straight into the fix cache (an RMC with a
  * fix refreshes it, one without clears it); the first well-formed sentence
  * turns the console into a receiver for as long as it stays attached */
@@ -303,10 +245,8 @@ static void rx_task(void *arg)
 
         if (r > 0)
         {
-            /* request/response path: bounded stream buffer */
-            (void)xStreamBufferSend(s_rx_sb, s_rx_dma, (size_t)r, 0);
-            /* passthrough path: fan to bridge subscribers */
-            fan_to_subs(s_rx_dma, (size_t)r);
+            /* the console's stream buffer and the bridge subscribers */
+            usb_acm_cli_console_feed(s_rx_dma, (size_t)r);
 
             /* a receiver's position, GPS switch on; never with a tap (mesh data) */
             if (usb_acm_cli_settings_gps() && !usb_acm_cli_tapped())
@@ -423,162 +363,6 @@ uint32_t usb_acm_cli_nmea_sentences(void)
     return s_nmea.sentences;
 }
 
-esp_err_t usb_acm_cli_command(const char *line, char *resp, size_t resp_cap,
-                              size_t *resp_len, uint32_t timeout_ms)
-{
-    if (line == NULL || resp == NULL || resp_len == NULL || resp_cap == 0)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    if (!usb_acm_cli_settings_console())
-    {
-        return ESP_ERR_NOT_SUPPORTED; /* the console is off: nothing is sent */
-    }
-
-    if (port_load() == NULL)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (xSemaphoreTake(s_cmd_lock, pdMS_TO_TICKS(200)) != pdTRUE)
-    {
-        return ESP_ERR_INVALID_STATE; /* busy */
-    }
-
-    /* Flush stale RX by DRAINING, never xStreamBufferReset: the RX task
-     * is a concurrent WRITER, and reset is not safe against an in-flight
-     * send (stream buffers support exactly one reader + one writer, and
-     * this command path is the one reader). resp doubles as scratch. */
-    while (xStreamBufferReceive(s_rx_sb, resp, resp_cap - 1, 0) > 0)
-    {
-        /* discard */
-    }
-
-    size_t n = strlen(line);
-    esp_err_t err = acm_write((const uint8_t *)line, n);
-
-    if (err == ESP_OK && (n == 0 || line[n - 1] != '\r'))
-    {
-        err = acm_write((const uint8_t *)"\r", 1);
-    }
-
-    if (err != ESP_OK)
-    {
-        xSemaphoreGive(s_cmd_lock);
-        return err;
-    }
-
-    size_t got = 0;
-    uint32_t waited = 0;
-    uint32_t quiet = 0;
-
-    while (waited < timeout_ms && got + 1 < resp_cap)
-    {
-        size_t r = xStreamBufferReceive(s_rx_sb, resp + got,
-                                        resp_cap - 1 - got,
-                                        pdMS_TO_TICKS(50));
-        waited += 50;
-
-        if (r > 0)
-        {
-            got += r;
-            quiet = 0;
-
-            /* trailing whitespace then the prompt = response complete */
-            size_t end = got;
-
-            while (end > 0 && (resp[end - 1] == '\r' ||
-                               resp[end - 1] == '\n' ||
-                               resp[end - 1] == ' '))
-            {
-                end--;
-            }
-
-            const size_t pn = sizeof(ACM_PROMPT) - 1;
-
-            if (end >= pn &&
-                memcmp(resp + end - pn, ACM_PROMPT, pn) == 0)
-            {
-                break;
-            }
-        }
-        else
-        {
-            quiet += 50;
-
-            if (got > 0 && quiet >= ACM_QUIET_FALLBACK_MS)
-            {
-                break; /* prompt-less output settled */
-            }
-        }
-    }
-
-    resp[got] = '\0';
-    *resp_len = got;
-    xSemaphoreGive(s_cmd_lock);
-    return ESP_OK;
-}
-
-/* ---- bridge endpoint (raw passthrough) ------------------------------------- */
-
-static esp_err_t ep_send(const uint8_t *data, size_t len)
-{
-    if (port_load() == NULL)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    return acm_write(data, len);
-}
-
-static esp_err_t ep_subscribe(QueueHandle_t q)
-{
-    esp_err_t err = ESP_ERR_NO_MEM;
-
-    xSemaphoreTake(s_subs_lock, portMAX_DELAY);
-
-    for (int i = 0; i < ACM_MAX_SUBS; i++)
-    {
-        if (s_subs[i] == NULL)
-        {
-            s_subs[i] = q;
-            err = ESP_OK;
-            break;
-        }
-    }
-
-    xSemaphoreGive(s_subs_lock);
-    return err;
-}
-
-static esp_err_t ep_unsubscribe(QueueHandle_t q)
-{
-    xSemaphoreTake(s_subs_lock, portMAX_DELAY);
-
-    for (int i = 0; i < ACM_MAX_SUBS; i++)
-    {
-        if (s_subs[i] == q)
-        {
-            s_subs[i] = NULL;
-        }
-    }
-
-    xSemaphoreGive(s_subs_lock);
-    return ESP_OK;
-}
-
-/* the subscriber slots and the TX lock, for the public tap (usb_acm_cli_tap.c) */
-esp_err_t usb_acm_cli_sub(void *queue, bool add)
-{
-    if (s_subs_lock == NULL || queue == NULL)
-    {
-        return ESP_ERR_INVALID_STATE;        /* before init */
-    }
-    return add ? ep_subscribe((QueueHandle_t)queue)
-               : ep_unsubscribe((QueueHandle_t)queue);
-}
-
 esp_err_t usb_acm_cli_tx(const uint8_t *data, size_t len)
 {
     return (s_tx_lock != NULL) ? acm_write(data, len) : ESP_ERR_INVALID_STATE;
@@ -593,11 +377,8 @@ esp_err_t usb_acm_cli_init(void)
     log_manager_register(&LOG_DESC);
 
     usb_acm_cli_cdc_link(); /* keeps the CDC-ACM callbacks in the link */
-    s_rx_sb = xStreamBufferCreateStatic(ACM_RX_SB_SIZE, 1, s_rx_sb_store,
-                                        &s_rx_sb_buf);
     s_tx_lock = xSemaphoreCreateMutexStatic(&s_tx_lock_buf);
-    s_cmd_lock = xSemaphoreCreateMutexStatic(&s_cmd_lock_buf);
-    s_subs_lock = xSemaphoreCreateMutexStatic(&s_subs_lock_buf);
+    usb_acm_cli_console_init();
     (void)usb_acm_cli_poll_init();
     usb_acm_cli_events_register();
 
@@ -644,14 +425,7 @@ esp_err_t usb_acm_cli_start(void)
 
     if (usb_acm_cli_settings_console())
     {
-        /* raw passthrough endpoint (like obd) */
-        static const bridge_endpoint_t EP =
-        {
-            .name = "acm", .send = ep_send,
-            .subscribe = ep_subscribe, .unsubscribe = ep_unsubscribe,
-        };
-
-        (void)bridge_manager_register_endpoint(&EP);
+        usb_acm_cli_console_endpoint(); /* raw passthrough (like obd) */
         (void)usb_acm_cli_poll_start();
     }
 

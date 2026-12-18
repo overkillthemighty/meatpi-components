@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "usb_acm_cli.c"
+         "usb_acm_cli_console.c"
          "usb_acm_cli_cdc.c"
          "usb_acm_cli_events.c"
          "usb_acm_cli_cp210x.c"
