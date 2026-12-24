@@ -479,6 +479,7 @@ static void poster_task(void *arg)
 
         if (!hw_config_get(&c) || !may_push(&c, flush))
         {
+            hw_reduced_idle(); /* pushes are not going out */
             hw_conn_close_but(-1); /* no push to come: nothing to hold it for */
             pace.kept = false;
             continue;
@@ -487,15 +488,14 @@ static void poster_task(void *arg)
         hw_conn_tidy();
 
         /* reduced pushes (2026-12-24): fewer values, a slower interval */
-        bool reduced = hw_reduced_lap(&c);
+        bool lap = hw_reduced_lap(&c);
 
-        pace.interval_s = hw_reduced_interval(reduced, c.interval_s,
+        /* the sleep entry's push is a whole one: the sleep state, whole */
+        bool reduced = hw_reduced_applies(lap, flush);
+
+        pace.interval_s = hw_reduced_interval(lap, c.interval_s,
                                               c.reduced_interval_s);
-
-        if (pace.interval_s > HTTP_CLIENT_KEEP_PERIOD_MAX_S)
-        {
-            c.keep_open = false; /* too long to hold one open */
-        }
+        c.eff_interval_s = pace.interval_s; /* hw_conn_slot() */
 
         int64_t now_ms = esp_timer_get_time() / 1000;
 

@@ -28,11 +28,13 @@
  *        ESPNetLink in usb_rndis / usb_ncm mode, or any USB Ethernet):
  *        usb_host_manager raises DEV_STATUS_BIT_ETH_CONNECTED while that
  *        link has an address. The USB link is the uplink when that bit is
- *        set and the station is not connected, or the station is connected
- *        but the default route is a USB interface (prefer_usb_route:
- *        esp_netif_get_default_netif(), keys u0..u9 of usb_eth_host). No
- *        dependency on espnetlink_link or usb_host_manager.
+ *        set and the default route is a USB interface (keys u0..u9 of
+ *        usb_eth_host: the only route, or prefer_usb_route over a connected
+ *        station). No dependency on espnetlink_link or usb_host_manager.
  */
+#include <stdatomic.h>
+#include <string.h>
+
 #include "esp_log.h"
 #include "esp_netif.h"
 
@@ -43,6 +45,42 @@
 
 static const char *TAG = "ha_webhooks";
 
+/* The key of the default netif, copied INSIDE the tcpip thread
+   (esp_netif_tcpip_exec, IDF 6.1): the USB netif can be destroyed at any
+   moment (the dongle is unplugged), and esp_netif frees it from the tcpip
+   thread, so a pointer from esp_netif_get_default_netif() read on the
+   poster task may be dangling by the time esp_netif_get_ifkey() uses it.
+   Inside the callback nothing else can run in that thread: the pointer
+   is good and the key is copied out, the way esp_netif documents the
+   tcpip_exec calls for bulk lookups. */
+static esp_err_t default_key_cb(void *ctx)
+{
+    esp_netif_t *def = esp_netif_get_default_netif();
+    const char *key = (def != NULL) ? esp_netif_get_ifkey(def) : NULL;
+    char *out = ctx;
+
+    out[0] = '\0';
+
+    if (key != NULL)
+    {
+        strlcpy(out, key, 8);
+    }
+
+    return ESP_OK;
+}
+
+static atomic_bool s_active; /* the poster's last decision */
+
+bool hw_reduced_active(void)
+{
+    return atomic_load(&s_active);
+}
+
+void hw_reduced_idle(void)
+{
+    atomic_store(&s_active, false);
+}
+
 bool hw_reduced_eval(const hw_config_t *c)
 {
     if (!hw_list_any(c->reduced_networks))
@@ -50,11 +88,15 @@ bool hw_reduced_eval(const hw_config_t *c)
         return false;
     }
 
-    esp_netif_t *def = esp_netif_get_default_netif();
-    bool usb = hw_usb_uplink(
-        dev_status_manager_is_set(DEV_STATUS_BIT_ETH_CONNECTED),
-        dev_status_manager_is_set(DEV_STATUS_BIT_STA_CONNECTED),
-        def != NULL ? esp_netif_get_ifkey(def) : NULL);
+    char key[8] = "";
+    bool eth = dev_status_manager_is_set(DEV_STATUS_BIT_ETH_CONNECTED);
+
+    if (eth)
+    {
+        (void)esp_netif_tcpip_exec(default_key_cb, key);
+    }
+
+    bool usb = hw_usb_uplink(eth, key);
 
     return hw_reduced_decide(c->reduced_networks,
                              wifi_manager_sta_on_network(c->reduced_networks),
@@ -68,8 +110,11 @@ bool hw_reduced_lap(const hw_config_t *c)
     bool now = hw_reduced_eval(c);
     hw_red_move_t move = hw_reduced_step(&s_was, now);
 
+    atomic_store(&s_active, now);
+
     if (move == HW_RED_ENTERED)
     {
+        hw_payload_config_due(); /* the integration needs the tables */
         ESP_LOGI(TAG, "on a reduced network: pushes carry %s, every %us",
                  hw_list_any(c->reduced_keys) ? "the chosen values"
                                               : "the status only",

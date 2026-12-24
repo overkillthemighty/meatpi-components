@@ -119,7 +119,7 @@ static cJSON *response_obj(void)
     cJSON_AddStringToObject(o, "reduced_keys", c.reduced_keys);
     cJSON_AddNumberToObject(o, "reduced_interval_s",
                             (double)c.reduced_interval_s);
-    cJSON_AddBoolToObject(o, "reduced", hw_reduced_eval(&c));
+    cJSON_AddBoolToObject(o, "reduced", hw_reduced_active());
     cJSON_AddStringToObject(o, "status",
                             s.status[0] ? s.status : "disabled");
     cJSON_AddStringToObject(o, "last_post", s.last_post);

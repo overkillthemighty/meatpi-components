@@ -47,7 +47,11 @@ static http_client_keep_t s_keep[HW_URLS] EXT_RAM_BSS_ATTR;
 
 http_client_keep_t *hw_conn_slot(const hw_config_t *c, int i)
 {
-    return (c->keep_open && c->interval_s <= HTTP_CLIENT_KEEP_PERIOD_MAX_S)
+    /* the interval in force (a reduced one, 2026-12-24), else the setting */
+    uint32_t every = c->eff_interval_s != 0 ? c->eff_interval_s
+                                            : c->interval_s;
+
+    return (c->keep_open && every <= HTTP_CLIENT_KEEP_PERIOD_MAX_S)
                ? &s_keep[i] : NULL;
 }
 

@@ -65,7 +65,7 @@ static int cmd_webhook(int argc, char **argv)
                        ? "" : "  (not on one now: pushes wait)");
     cmdline_printf("reduced:   %s%s\n",
                    c.reduced_networks[0] ? c.reduced_networks : "(never)",
-                   hw_reduced_eval(&c) ? "  (reduced now)" : "");
+                   hw_reduced_active() ? "  (reduced now)" : "");
 
     if (c.reduced_networks[0])
     {

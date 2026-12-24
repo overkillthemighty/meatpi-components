@@ -33,6 +33,12 @@ void test_reduced_interval(void);
 void test_reduced_leaving_forces_exactly_one_resync(void);
 void test_reduced_push_never_carries_snapshot(void);
 void test_reduced_usb_uplink(void);
+void test_filter_keeps_identity_and_battery(void);
+void test_filter_drops_an_empty_autopid_data(void);
+void test_filter_gps_gating(void);
+void test_filter_config_only_when_due(void);
+void test_filter_markers_in_the_body(void);
+void test_filter_resync_stays_pending_and_flush_is_whole(void);
 
 void setUp(void)
 {
@@ -682,5 +688,11 @@ void app_main(void)
     RUN_TEST(test_reduced_leaving_forces_exactly_one_resync);
     RUN_TEST(test_reduced_push_never_carries_snapshot);
     RUN_TEST(test_reduced_usb_uplink);
+    RUN_TEST(test_filter_keeps_identity_and_battery);
+    RUN_TEST(test_filter_drops_an_empty_autopid_data);
+    RUN_TEST(test_filter_gps_gating);
+    RUN_TEST(test_filter_config_only_when_due);
+    RUN_TEST(test_filter_markers_in_the_body);
+    RUN_TEST(test_filter_resync_stays_pending_and_flush_is_whole);
     UNITY_END();
 }

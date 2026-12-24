@@ -175,17 +175,16 @@ void test_reduced_push_never_carries_snapshot(void)
 void test_reduced_usb_uplink(void)
 {
     /* no USB link: never */
-    TEST_ASSERT_FALSE(hw_usb_uplink(false, false, NULL));
-    TEST_ASSERT_FALSE(hw_usb_uplink(false, true, "u4"));
-    /* USB alone */
-    TEST_ASSERT_TRUE(hw_usb_uplink(true, false, NULL));
-    TEST_ASSERT_TRUE(hw_usb_uplink(true, false, "WIFI_STA_DEF"));
-    /* the station is connected: the default route decides */
-    TEST_ASSERT_FALSE(hw_usb_uplink(true, true, NULL));
-    TEST_ASSERT_FALSE(hw_usb_uplink(true, true, "WIFI_STA_DEF"));
-    TEST_ASSERT_FALSE(hw_usb_uplink(true, true, ""));
-    TEST_ASSERT_TRUE(hw_usb_uplink(true, true, "u0"));
-    TEST_ASSERT_TRUE(hw_usb_uplink(true, true, "u4"));
-    TEST_ASSERT_FALSE(hw_usb_uplink(true, true, "u42"));
-    TEST_ASSERT_FALSE(hw_usb_uplink(true, true, "ux"));
+    TEST_ASSERT_FALSE(hw_usb_uplink(false, NULL));
+    TEST_ASSERT_FALSE(hw_usb_uplink(false, "u4"));
+    /* the link is up and holds the default route (alone, or over a
+       connected station with prefer_usb_route) */
+    TEST_ASSERT_TRUE(hw_usb_uplink(true, "u0"));
+    TEST_ASSERT_TRUE(hw_usb_uplink(true, "u4"));
+    /* up but the route is elsewhere, or unknown */
+    TEST_ASSERT_FALSE(hw_usb_uplink(true, NULL));
+    TEST_ASSERT_FALSE(hw_usb_uplink(true, ""));
+    TEST_ASSERT_FALSE(hw_usb_uplink(true, "WIFI_STA_DEF"));
+    TEST_ASSERT_FALSE(hw_usb_uplink(true, "u42"));
+    TEST_ASSERT_FALSE(hw_usb_uplink(true, "ux"));
 }

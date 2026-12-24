@@ -80,10 +80,10 @@ Current config + runtime stats.
   or an interval over 60 s, the counters do not move.
 - **`reduced_networks`**, **`reduced_keys`**, **`reduced_interval_s`**,
   **`reduced`** (2026-12-24): the three settings of those names, and whether
-  pushes are reduced now (true while the station is on a network of
+  pushes are reduced now: the poster's last decision (false while
+  pushes are not going out; true while the station is on a network of
   `reduced_networks`, or `usb` is listed and the uplink is a USB network
-  adapter, also when the station is connected but the default route is
-  the USB interface). A reduced push has `"partial": true`,
+  adapter holding the default route). A reduced push has `"partial": true`,
   `"snapshot": false`, `"next_s"` (the reduced interval in seconds, which
   Home Assistant adds to its "device gone" limit; never on a full push) and
   only the values of `reduced_keys` (see "Settings").
@@ -526,19 +526,25 @@ bump). `reduced_networks` (up to 199 characters): station network names
 separated by commas, compared like `networks` (whole, case sensitive,
 blanks around the commas ignored), on which pushes are reduced; `""` (the
 default) = never. The entry `usb` stands for a USB network adapter uplink
-(the ESPNetLink in USB mode, or any USB Ethernet) while the station is not
-connected. `reduced_keys` (up to 299 characters): the value names a reduced
+(the ESPNetLink in USB mode, or any USB Ethernet) while it holds the
+default route (alone, or over a connected station with `prefer_usb_route`). `reduced_keys` (up to 299 characters): the value names a reduced
 push carries, separated by commas, matching `autopid_data` names and status
 keys; `gps` adds the `gps` section; `""` = only the status keys every push
 carries (`device_id`, `fw_version`, `hw_version`, `fw_update_available`,
-`webhook_rev`, `sleep_state`, `short_wake`). `reduced_interval_s`
+`webhook_rev`, `sleep_state`, `short_wake`, `sleep_cause`, `sleep_in_s`,
+`keep_awake_s`, `wake_after_s`, `battery_low*`, `battery_protect*`). `reduced_interval_s`
 (15..3600, default 120) replaces `interval_s` meanwhile; a value outside the
 range is refused by the settings route with a 400 that names the field and
 the bound (`reduced_interval_s: below minimum 15`, `reduced_interval_s:
 above maximum 3600`). `networks`
 applies first. A reduced push carries `"partial": true`,
-`"snapshot": false` and `"next_s": <reduced interval in seconds>`, the listed keys always (not only the changed ones),
-no `config`, and a section with no listed key is left out. Leaving a
+`"snapshot": false` and `"next_s": <reduced interval in seconds>`, the
+listed keys always (not only the changed ones), and a section with no listed
+key is left out. The `config` section is in the first reduced push after
+entering reduced mode or after a registration or resync request, cut to the
+listed parameters. The sleep entry's push is never reduced. With `networks`
+set, a `reduced_networks` entry it does not name (and `usb`) never takes
+effect. Leaving a
 reduced network makes the next push a full resync (`snapshot: true` when
 the build is whole). A registration push keeps the stored values.
 

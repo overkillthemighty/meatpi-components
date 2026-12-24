@@ -102,6 +102,9 @@ typedef struct
     char     reduced_keys[HW_KEYS_LEN]; /* the values a reduced push
                                         carries (`gps` = the location)    */
     uint32_t reduced_interval_s;     /* 15..3600: the interval meanwhile  */
+    uint32_t eff_interval_s;         /* the poster's own copy only: the
+                                        interval in force now, 0 = the
+                                        setting (hw_conn_slot)            */
     char     rev[HW_REV_LEN];        /* the revision Home Assistant gave
                                         the webhook settings (2026-11-14);
                                         "" = none                         */
@@ -381,10 +384,45 @@ void hw_push_markers(bool reduced, bool whole, uint32_t reduced_s,
                      bool *snapshot, bool *partial, uint32_t *next_s);
 
 /** Whether a USB network adapter is the uplink (2026-12-24): its link is up
- *  (@p eth_up) and either the station is not connected or the default route
- *  (@p default_ifkey, NULL when unknown) is a USB interface (`u0`..`u9`,
- *  usb_eth_host's keys), which is what prefer_usb_route does. */
-bool hw_usb_uplink(bool eth_up, bool sta_up, const char *default_ifkey);
+ *  (@p eth_up) and the default route (@p default_ifkey, NULL when unknown)
+ *  is a USB interface (`u0`..`u9`, usb_eth_host's keys). */
+bool hw_usb_uplink(bool eth_up, const char *default_ifkey);
+
+/** A lap's push is reduced when the lap decided so and it is not the sleep
+ *  entry's push (@p flush): that one says the sleep state whole. */
+bool hw_reduced_applies(bool reduced, bool flush);
+
+/** A pending resync is taken by a full build only: a reduced one leaves it
+ *  for the next full push. */
+bool hw_resync_taken(bool pending, bool reduced);
+
+/* ---- what a reduced push keeps (ha_webhooks_filter.c, pure) --------------- */
+
+#define HW_IDENTITY_N 7
+extern const char *const HW_IDENTITY_KEYS[HW_IDENTITY_N];
+
+/** A status key every reduced push keeps: identity, sleep, battery alerts. */
+bool hw_always_key(const char *name);
+
+/** Of section @p name of @p root only the keys @p keys lists (and, @p
+ *  always, the always keys); a section left empty goes unless @p always. */
+void hw_keep_listed(cJSON *root, const char *name, const char *keys,
+                    bool always);
+
+/** A copy of the config tables cut to the parameters @p keys lists; NULL
+ *  when none is. */
+cJSON *hw_config_filtered(const cJSON *cfg, const char *keys);
+
+/** `snapshot` (replaced in @p root) and, for a reduced push, `partial` and
+ *  `next_s`, from hw_push_markers(). */
+void hw_apply_markers(cJSON *root, bool reduced, bool whole,
+                      uint32_t reduced_s);
+
+/** Cut a built @p root to a reduced push: status, autopid_data, @p gps
+ *  (consumed; kept when `gps` is listed), @p cfg (NULL = not due, else its
+ *  filtered copy is added) and the markers. */
+void hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
+                       cJSON *gps, uint32_t reduced_s);
 
 /** Whether the station is on a reduced network now, or the uplink is a USB
  *  adapter that `reduced_networks` names (ha_webhooks_reduced_net.c). */
@@ -393,6 +431,14 @@ bool hw_reduced_eval(const hw_config_t *c);
 /** The poster's lap: hw_reduced_eval(), one I line per transition, and a
  *  full resync when reduced mode is left. */
 bool hw_reduced_lap(const hw_config_t *c);
+
+/** The poster's last decision (false while pushes are not going out): what
+ *  `GET /api/webhook` and the command report. Any task. */
+bool hw_reduced_active(void);
+void hw_reduced_idle(void);
+
+/** The next reduced push carries the config section (entered, resync). */
+void hw_payload_config_due(void);
 
 /** `snapshot` may be true: @p full and no section of @p sections FAILED
  *  (ha_webhooks_snapshot.c, pure). */

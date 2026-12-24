@@ -2648,7 +2648,7 @@ function networkPicker(value,onchange,info,opt){
 async function networksRowPicker(rows,component,values,info,key,opt){
   key=key||"networks";
   const row=rows.find(r=>r.dataset&&r.dataset.key===key);if(!row)return rows;
-  const pk=networkPicker(values[key]||"",v=>{values[key]=v;store.stage(component,values);},info||await wifiNetworkNames(),opt);
+  const pk=networkPicker(values[key]||"",v=>{values[key]=v;store.stage(component,values);if(opt&&opt.after)opt.after();},info||await wifiNetworkNames(),opt);
   row.querySelector(".ctl").replaceChildren(pk);
   row.load=v=>pk.load(v);
   return rows;
@@ -4014,13 +4014,20 @@ PAGES.automate=async(view,sub)=>{
   try{
     const haVals=await api("/api/settings/ha_webhooks");
     /* reduced pushes (2026-12-24): the same dropdown, nothing ticked = never reduced, plus the USB adapter entry */
-    const redOpt={none:"Never (send everything)",extra:[{value:"usb",label:"USB network adapter (ESPNetLink over USB)",tag:"any USB uplink"}]};
+    /* the networks setting is the gate (2026-12-24): a reduced entry it does not name never takes effect, and
+       the USB adapter has no WiFi network to name; say so next to the setting, refuse nothing */
+    const redHint=h("div",{class:"help",style:"margin-top:6px;color:var(--warn)"});
+    const hintPaint=()=>{const nets=splitNets(haVals.networks),red=splitNets(haVals.reduced_networks);
+      const lost=nets.length?red.filter(x=>x==="usb"||!nets.includes(x)):[];
+      redHint.textContent=lost.length?"Active on is limited to "+nets.join(", ")+", so "+lost.map(x=>x==="usb"?"the USB network adapter":x).join(", ")+(lost.length===1?" is":" are")+" never used: nothing is sent there at all. Add it to Active on, or set Active on to All networks.":"";};
+    const redOpt={after:hintPaint,none:"Never (send everything)",extra:[{value:"usb",label:"USB network adapter (ESPNetLink over USB)",tag:"any USB uplink"}]};
     const haRows=await networksRowPicker(await networksRowPicker(await certSetPicker(
       await settingsForm("ha_webhooks",null,{values:haVals,
         /* rev + rev_sum (2026-11-14): the revision Home Assistant gave the webhook settings, written by its
            registration or its reply to a push, never by a person: no row, the values ride along in the save */
         hide:["rev","rev_sum"],
-        advancedExcept:["enabled","interval_s","data_mode","gzip","networks","reduced_networks","reduced_keys","reduced_interval_s"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames),"ha_webhooks",haVals,wifiNames,"reduced_networks",redOpt);
+        advancedExcept:["enabled","interval_s","data_mode","gzip","networks","reduced_networks","reduced_keys","reduced_interval_s"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames,"networks",{after:hintPaint}),"ha_webhooks",haVals,wifiNames,"reduced_networks",redOpt);
+    {const rr=haRows.find(r=>r.dataset&&r.dataset.key==="reduced_networks");if(rr){rr.querySelector(".ctl").append(redHint);}hintPaint();}
     const statsEl=h("div",{class:"rowflex",style:"flex-wrap:wrap;gap:8px;margin-top:10px"});
     const paint=async()=>{const wh=await tryGet("/api/webhook");if(!wh)return;
       const bad=wh.status&&wh.status!=="ok"&&wh.status!=="disabled";

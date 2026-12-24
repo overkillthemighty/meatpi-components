@@ -6,6 +6,7 @@ idf_component_register(
          "ha_webhooks_status.c"
          "ha_webhooks_snapshot.c"
          "ha_webhooks_reduced.c"
+         "ha_webhooks_filter.c"
          "ha_webhooks_reduced_net.c"
          "ha_webhooks_post.c"
          "ha_webhooks_conn.c"

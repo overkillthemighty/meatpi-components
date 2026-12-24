@@ -161,21 +161,21 @@ void hw_push_markers(bool reduced, bool whole, uint32_t reduced_s,
     *next_s = reduced ? reduced_s : 0;
 }
 
-bool hw_usb_uplink(bool eth_up, bool sta_up, const char *default_ifkey)
+bool hw_usb_uplink(bool eth_up, const char *default_ifkey)
 {
-    if (!eth_up)
-    {
-        return false;
-    }
-
-    if (!sta_up)
-    {
-        return true;
-    }
-
-    /* the station is connected too: USB is the uplink only when it holds
-       the default route (prefer_usb_route) */
-    return default_ifkey != NULL && default_ifkey[0] == 'u' &&
+    /* the link is up and it holds the default route (the only one, or
+       prefer_usb_route over a connected station) */
+    return eth_up && default_ifkey != NULL && default_ifkey[0] == 'u' &&
            default_ifkey[1] >= '0' && default_ifkey[1] <= '9' &&
            default_ifkey[2] == '\0';
+}
+
+bool hw_reduced_applies(bool reduced, bool flush)
+{
+    return reduced && !flush;
+}
+
+bool hw_resync_taken(bool pending, bool reduced)
+{
+    return pending && !reduced;
 }

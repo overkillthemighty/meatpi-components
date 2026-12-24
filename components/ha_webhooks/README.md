@@ -202,7 +202,10 @@ identical on every product built from the V6 core.
   value names a reduced push carries: autopid_data names and status keys;
   `gps` = the location section; `""` = only what the status section always
   carries: `device_id`, `fw_version`, `hw_version`, `fw_update_available`,
-  `webhook_rev`, `sleep_state`, `short_wake`) and `reduced_interval_s`
+  `webhook_rev`, `sleep_state`, `short_wake`, the sleep words (`sleep_cause`,
+  `sleep_in_s`, `keep_awake_s`, `wake_after_s`) and the battery alerts
+  (`battery_low*`, `battery_protect*`: a battery alert waits for a push that
+  says it, `ha_webhooks_pushed()`)) and `reduced_interval_s`
   (15..3600, default 120, used instead of `interval_s` meanwhile). Before
   each push the poster asks `wifi_manager_sta_on_network(reduced_networks)`;
   `networks` still applies first (a push that waits, waits). A reduced push
@@ -210,24 +213,32 @@ identical on every product built from the V6 core.
   interval in seconds>` (Home Assistant widens its "device gone" limit by
   it while pushes are partial; a full push never has it), the listed keys only
   and always (not only the changed ones), a section with no listed key left
-  out, the `config` section never; it moves no diff cache. Leaving a reduced
+  out; it moves no diff cache and leaves a pending resync for the next full
+  push. The config tables go in the first reduced push after entering
+  reduced mode, after a registration or a resync request, cut to the
+  parameters that are listed, so the integration can make its entities.
+  The sleep entry's push is never reduced: it says the whole sleep state. Leaving a reduced
   network makes the next push a full resync (`snapshot: true` when the build
   is whole), so Home Assistant drops its stale marks at once. One I line per
   transition (`on a reduced network: ...` / `left the reduced network: full
   pushes again`). `usb` is read from `dev_status_manager` and the default route:
   usb_host_manager raises `DEV_STATUS_BIT_ETH_CONNECTED` while the USB
   uplink has an address; the USB link is the uplink when that bit is set and
-  the station is not connected, or when the station is connected but the
-  default route (`esp_netif_get_default_netif()`, key `u0`..`u9`) is the USB
-  interface, which is what `prefer_usb_route` does. No dependency on
+  the default route is a USB interface (key `u0`..`u9`, read inside the
+  tcpip thread with `esp_netif_tcpip_exec`, since the USB netif can be
+  destroyed when the dongle is unplugged): the only route, or
+  `prefer_usb_route` over a connected station. No dependency on
   espnetlink_link or usb_host_manager. `GET /api/webhook` and
-  the `webhook` command show the three settings and `reduced` (true while
-  pushes are reduced); the UI's card has the settings beside `networks`
+  the `webhook` command show the three settings and `reduced` (the poster's last
+  decision: true while pushes are going out reduced); the UI's card has the settings beside `networks`
   and its stats line reads `Reduced (partial pushes)`. The pure decisions
   are in `ha_webhooks_reduced.c`, the radio and USB reading in
   `ha_webhooks_reduced_net.c`. A value outside 15..3600 is refused by the
   settings route with the Settings Manager's 400 sentence naming the field
-  and the bound (`reduced_interval_s: below minimum 15`).
+  and the bound (`reduced_interval_s: below minimum 15`). `networks` is the
+  gate: with it set, a `reduced_networks` entry it does not name, and `usb`
+  (no station network then), never takes effect; the UI says so next to the
+  setting, nothing refuses it.
 - **Settings in the reply to a push (2026-11-14).** Home Assistant can
   only register its webhook settings (the addresses, the post interval) by
   calling the device, and a car that is asleep at that moment, or on LTE
@@ -327,14 +338,18 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 31 tests; the eight of 2026-12-24
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 37 tests; the fourteen of 2026-12-24
   in `test_reduced.c` (the list match: empty, blanks around names, whole
   names, case; whether pushes are reduced, with `usb`, with an empty list;
   `gps`, a listed and an unknown key; the interval at 15 and 3600 and
   outside; leaving reduced mode forces exactly one resync, entering none;
   a reduced push is `partial` with `next_s` and never `snapshot`, a full
-  one has no `next_s`; the USB uplink alone, with the station connected, and
-  by default route); the two of 2026-12-24
+  one has no `next_s`; the USB uplink needs the link up and a USB default route); the six
+  of `test_filter.c` (identity, sleep and battery keys kept; an empty
+  autopid_data dropped; `gps` gated by its entry; the config tables only
+  when due and cut to the listed parameters; the markers in the body; a
+  resync left pending by a reduced build and the sleep entry's push never
+  reduced); the two of 2026-12-24
   in `test_snapshot.c` (what a getter's answer means: built, absent for
   OK without data, INVALID_STATE or NOT_FOUND, failed for NO_MEM or FAIL;
   `snapshot` true for a full body with all sections or with the config or
