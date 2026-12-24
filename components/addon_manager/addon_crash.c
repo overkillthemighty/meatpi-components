@@ -26,13 +26,15 @@
  *        (moved out of addon_manager.c, 2026-12-24, to keep that file under
  *        700 lines, with the disable after repeated crashes).
  *
- * Two limits meet here, and neither replaces the other:
- *  - the old one: the third crash within 10 minutes stops the add-on until
- *    the next boot (state disabled, nothing written);
+ * Two limits meet here (2026-12-24):
  *  - `auto_disable_crashes` (2026-12-24): that many crashes in a row (a gap
  *    of 10 minutes without one starts the count again) disable it for good,
- *    with a flag file, until a user enables it. It wins when both hold at
- *    the same crash. 0 turns it off; the old limit stays.
+ *    with a flag file, until a user enables it;
+ *  - the old limit: the third crash within 10 minutes stops it until the
+ *    next boot (state disabled, `disabled_by` restart, nothing written).
+ *    It applies only when `auto_disable_crashes` is 0: with a limit above 0
+ *    the lasting disable replaces it, so every limit from 1 to 20 is reached
+ *    (a crash loop still ends: at the limit it is disabled).
  * Neither touches the other add-ons. Recovery mode (restart_tracker) is a
  * different thing: it holds every add-on after the device itself restarted
  * too often, and while it holds nothing runs, so nothing crashes and
@@ -49,9 +51,9 @@
 static const char *TAG = "addon_manager";
 
 /** The engine stops @p s for @p why: its statuses go false and its values
- *  missing, its VM goes, then it starts again in 10 s, or stays off after
- *  its third crash in 10 min (until the next boot) or its
- *  `auto_disable_crashes`-th in a row (for good). */
+ *  missing, its VM goes, then it starts again in 10 s, or stays off: until
+ *  the next boot (the old limit, only with `auto_disable_crashes` 0) or for
+ *  good (its `auto_disable_crashes`-th crash in a row). */
 void addon_crash(addon_slot_t *s, addon_reason_t why)
 {
     addon_reg_stopped(s);
@@ -62,9 +64,8 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
 
     addon_kv_close(s);                  /* its store written if it changed */
 
-    bool boot_off = addon_crash_record(&s->crashes, now);
-    bool lasting = addon_streak_crash(&s->streak, now, addon_auto_limit());
-    bool off = boot_off || lasting;
+    addon_crash_verdict_t v = addon_crash_judge(&s->crashes, &s->streak, now,
+                                                addon_auto_limit());
 
     if (left > 0)
     {
@@ -72,28 +73,38 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
                  (unsigned)left);
     }
 
-    s->restart_ms = off ? 0 : now + ADDON_RESTART_DELAY_MS;
+    s->restart_ms = (v == ADDON_CRASH_RESTART) ? now + ADDON_RESTART_DELAY_MS
+                                               : 0;
 
-    if (off)
+    if (v == ADDON_CRASH_DISABLE)
     {
+        /* the flag first, then the state: an enable that sees the state
+           disabled finds the flag there, and one that comes before it is
+           refused (off_by is set, the add-on still runs) */
         addon_lock();
         s->off_by = ADDON_OFF_CRASHES;
+        s->reason = why;
+        addon_unlock();
+        addon_auto_disable(s);
+    }
+    else if (v == ADDON_CRASH_STOP_UNTIL_BOOT)
+    {
+        addon_lock();
+        s->off_by = ADDON_OFF_RESTART;
         s->off_saved = false;
         addon_unlock();
     }
 
-    addon_set_state(s, off ? ADDON_STATE_DISABLED : ADDON_STATE_CRASHED, why,
-                    s->detail);
-
-    if (lasting)
-    {
-        addon_auto_disable(s);          /* its flag file and its record */
-    }
-
+    addon_set_state(s, (v == ADDON_CRASH_RESTART) ? ADDON_STATE_CRASHED
+                                                  : ADDON_STATE_DISABLED,
+                    why, s->detail);
     ESP_LOGW(TAG, "%s stopped (%s: %s)%s", s->man.id, addon_reason_name(why),
-             s->detail, lasting ? ": disabled until a user enables it, its "
-             "crashes in a row reached auto_disable_crashes"
-             : off ? ": off until the next boot, its third crash in 10 "
-             "minutes" : ": it starts again in 10 s");
+             s->detail,
+             (v == ADDON_CRASH_DISABLE)
+             ? ": disabled until a user enables it, its crashes in a row "
+               "reached auto_disable_crashes"
+             : (v == ADDON_CRASH_STOP_UNTIL_BOOT)
+             ? ": off until the next boot, its third crash in 10 minutes"
+             : ": it starts again in 10 s");
     addon_publish_stopped(s);
 }

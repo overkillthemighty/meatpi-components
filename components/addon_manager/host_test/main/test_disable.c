@@ -294,14 +294,14 @@ void test_disable_plan_disable(void)
     addon_op_plan_t p;
 
     /* a running one is stopped, then the flag is written */
-    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_RUNNING, false, false);
+    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_RUNNING, false, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_NULL(p.error);
     TEST_ASSERT_TRUE(p.stop);
     TEST_ASSERT_TRUE(p.persist);
 
     /* one waiting to restart after a crash, too */
-    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_CRASHED, false, false);
+    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_CRASHED, false, false, false);
     TEST_ASSERT_TRUE(p.stop);
     TEST_ASSERT_TRUE(p.persist);
 
@@ -315,21 +315,21 @@ void test_disable_plan_disable(void)
 
     for (size_t i = 0; i < sizeof(IDLE) / sizeof(IDLE[0]); i++)
     {
-        p = addon_op_plan(ADDON_OP_DISABLE, true, IDLE[i], false, false);
+        p = addon_op_plan(ADDON_OP_DISABLE, true, IDLE[i], false, false, false);
         TEST_ASSERT_EQUAL(200, p.status);
         TEST_ASSERT_FALSE(p.stop);
         TEST_ASSERT_TRUE(p.persist);
     }
 
     /* idempotent: already disabled with its flag written */
-    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_DISABLED, true, false);
+    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_DISABLED, true, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_NULL(p.error);
     TEST_ASSERT_FALSE(p.persist);
     TEST_ASSERT_FALSE(p.stop);
 
     /* the engine's off-until-the-next-boot has no flag: this one makes it last */
-    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_DISABLED, false, false);
+    p = addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_DISABLED, false, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_TRUE(p.persist);
     TEST_ASSERT_FALSE(p.stop);
@@ -339,31 +339,31 @@ void test_disable_plan_enable(void)
 {
     addon_op_plan_t p;
 
-    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_DISABLED, true, false);
+    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_DISABLED, true, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_NULL(p.error);
     TEST_ASSERT_TRUE(p.persist);
     TEST_ASSERT_TRUE(p.restart_needed);
 
     /* off until the next boot, no flag: it only goes back to enabled */
-    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_DISABLED, false, false);
+    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_DISABLED, false, false, false);
     TEST_ASSERT_TRUE(p.persist);
     TEST_ASSERT_TRUE(p.restart_needed);
 
     /* idempotent: enabled and waiting for the restart */
-    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_ENABLED, false, false);
+    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_ENABLED, false, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_FALSE(p.persist);
     TEST_ASSERT_TRUE(p.restart_needed);
 
     /* never disabled: nothing to do, no restart for it */
-    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_RUNNING, false, false);
+    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_RUNNING, false, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_FALSE(p.persist);
     TEST_ASSERT_FALSE(p.restart_needed);
 
     /* a flag left on an add-on that was refused at start is cleared */
-    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_INVALID, true, false);
+    p = addon_op_plan(ADDON_OP_ENABLE, true, ADDON_STATE_INVALID, true, false, false);
     TEST_ASSERT_EQUAL(200, p.status);
     TEST_ASSERT_TRUE(p.persist);
 }
@@ -375,39 +375,41 @@ void test_disable_plan_refusals(void)
     for (size_t i = 0; i < 2; i++)
     {
         /* not an add-on here, whatever else holds */
-        refused(addon_op_plan(OPS[i], false, ADDON_STATE_INVALID, false, false),
+        refused(addon_op_plan(OPS[i], false, ADDON_STATE_INVALID, false, false, false),
                 404, "no add-on with this id");
-        refused(addon_op_plan(OPS[i], false, ADDON_STATE_INVALID, false, true),
+        refused(addon_op_plan(OPS[i], false, ADDON_STATE_INVALID, false, true, false),
                 404, "no add-on with this id");
 
         /* uninstalled: gone after the next restart */
-        refused(addon_op_plan(OPS[i], true, ADDON_STATE_REMOVED, false, false),
+        refused(addon_op_plan(OPS[i], true, ADDON_STATE_REMOVED, false, false, false),
                 409, "the add-on is uninstalled: it is gone after the next "
                 "restart");
-        refused(addon_op_plan(OPS[i], true, ADDON_STATE_REMOVED, true, true),
+        refused(addon_op_plan(OPS[i], true, ADDON_STATE_REMOVED, true, true, false),
                 409, "the add-on is uninstalled: it is gone after the next "
                 "restart");
 
         /* an uninstall or a disable under way */
-        refused(addon_op_plan(OPS[i], true, ADDON_STATE_RUNNING, false, true),
+        refused(addon_op_plan(OPS[i], true, ADDON_STATE_RUNNING, false, true, false),
                 409, "another add-on is being uninstalled or disabled: try "
                 "again");
-        refused(addon_op_plan(OPS[i], true, ADDON_STATE_DISABLED, true, true),
+        refused(addon_op_plan(OPS[i], true, ADDON_STATE_DISABLED, true, true, false),
                 409, "another add-on is being uninstalled or disabled: try "
                 "again");
     }
 
     /* refused at start: nothing to disable */
     refused(addon_op_plan(ADDON_OP_DISABLE, true, ADDON_STATE_INVALID, false,
-                          false),
+                          false, false),
             409, "the add-on was refused at start, so there is nothing to "
             "disable");
 
     /* the two 500 sentences, word for word */
-    TEST_ASSERT_EQUAL_STRING("the add-on did not stop in time", ADDON_ERR_STOP);
-    TEST_ASSERT_EQUAL_STRING("the add-on is off but its disabled flag could not "
-                             "be saved: it starts again after a restart",
-                             ADDON_ERR_FLAG_WRITE);
+    TEST_ASSERT_EQUAL_STRING("the add-on did not stop in time, but it stays off after a "
+                             "restart", ADDON_ERR_STOP);
+    TEST_ASSERT_EQUAL_STRING("the disabled flag could not be saved, so the "
+                             "add-on was not disabled", ADDON_ERR_FLAG_WRITE);
+    TEST_ASSERT_EQUAL_STRING("the add-on is being disabled: try again",
+                             ADDON_ERR_GOING_OFF);
     TEST_ASSERT_EQUAL_STRING("the add-on's disabled flag could not be removed",
                              ADDON_ERR_FLAG_CLEAR);
 }

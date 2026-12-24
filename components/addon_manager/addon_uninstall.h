@@ -60,9 +60,8 @@ typedef enum
 #define ADDON_ERR_ID     "id must be 1 to 15 of a-z, 0-9 and _"
 #define ADDON_ERR_NO_ADDON "no add-on with this id"
 #define ADDON_ERR_NO_SETTINGS "no saved settings for this add-on"
-#define ADDON_ERR_RUNNING \
-    "the add-on is running: uninstall it or restart the device before " \
-    "deleting its settings"
+#define ADDON_ERR_INSTALLED \
+    "the add-on is installed: uninstall it before deleting its settings"
 
 /* addon_settings_check.c (pure) */
 
@@ -125,8 +124,9 @@ esp_err_t addon_send_error(struct httpd_req *req, const char *status,
                            const char *sentence);
 
 /** The engine stops add-on @p slot and marks it removed (addon_manager.c):
- *  any task but addon_run's; waits for it (5 s at most). ESP_ERR_INVALID_STATE
- *  while another removal runs, ESP_ERR_TIMEOUT when it did not stop. */
+ *  any task but addon_run's; waits for it (9 s at worst: 3 to queue, 6 to
+ *  finish). ESP_ERR_INVALID_STATE while another removal runs,
+ *  ESP_ERR_TIMEOUT when it did not stop. */
 esp_err_t addon_manager_remove(uint8_t slot);
 
 /** The `addon.stopped` source, declared at init; its event (addon_events.c). */

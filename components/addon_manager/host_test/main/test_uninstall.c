@@ -129,8 +129,8 @@ void test_uninstall_sentences(void)
     TEST_ASSERT_EQUAL_STRING("no saved settings for this add-on",
                              ADDON_ERR_NO_SETTINGS);
     TEST_ASSERT_EQUAL_STRING(
-        "the add-on is running: uninstall it or restart the device before "
-        "deleting its settings", ADDON_ERR_RUNNING);
+        "the add-on is installed: uninstall it before deleting its settings",
+        ADDON_ERR_INSTALLED);
     TEST_ASSERT_EQUAL_STRING("removed", addon_state_name(ADDON_STATE_REMOVED));
     TEST_ASSERT_TRUE(addon_id_ok("hello"));
     TEST_ASSERT_FALSE(addon_id_ok("Hello"));

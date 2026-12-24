@@ -55,10 +55,11 @@
     "another add-on is being uninstalled or disabled: try again"
 #define ADDON_ERR_REFUSED \
     "the add-on was refused at start, so there is nothing to disable"
-#define ADDON_ERR_STOP "the add-on did not stop in time"
+#define ADDON_ERR_STOP \
+    "the add-on did not stop in time, but it stays off after a restart"
 #define ADDON_ERR_FLAG_WRITE \
-    "the add-on is off but its disabled flag could not be saved: it starts " \
-    "again after a restart"
+    "the disabled flag could not be saved, so the add-on was not disabled"
+#define ADDON_ERR_GOING_OFF "the add-on is being disabled: try again"
 #define ADDON_ERR_FLAG_CLEAR "the add-on's disabled flag could not be removed"
 
 /* ---- addon_disable_core.c (pure) ------------------------------------- */
@@ -68,6 +69,21 @@
  *  @p limit is 0. A crash ADDON_STREAK_RESET_MS or more after the one
  *  before starts the count at 1: the add-on ran that long without one. */
 bool addon_streak_crash(addon_streak_t *st, int64_t now_ms, int limit);
+
+/** What a crash leads to (2026-12-24): the add-on starts again in 10 s, or
+ *  stops until the next boot (the old limit: three crashes within 10
+ *  minutes), or is disabled for good (@p limit crashes in a row). With a
+ *  @p limit above 0 the lasting disable REPLACES the old limit, so any
+ *  limit from 1 to 20 is reached; with 0 only the old limit acts. */
+typedef enum
+{
+    ADDON_CRASH_RESTART,
+    ADDON_CRASH_STOP_UNTIL_BOOT,
+    ADDON_CRASH_DISABLE,
+} addon_crash_verdict_t;
+
+addon_crash_verdict_t addon_crash_judge(addon_crashes_t *c, addon_streak_t *st,
+                                        int64_t now_ms, int limit);
 
 /** What the flag file says. */
 typedef struct
@@ -113,9 +129,10 @@ typedef struct
 
 /** What POST /api/addons/<id>/disable or /enable does for an add-on that
  *  is @p found, in state @p st, with its flag file written or not
- *  (@p saved), while an uninstall or disable is under way (@p busy). */
+ *  (@p saved), while an uninstall or disable is under way (@p busy), and an enable while the
+ *  add-on is just being disabled (@p going_off: it runs, its off flag is set). */
 addon_op_plan_t addon_op_plan(addon_op_t op, bool found, addon_state_t st,
-                              bool saved, bool busy);
+                              bool saved, bool busy, bool going_off);
 
 /** The 200 answer: {"id":..,"state":..} and, when @p restart is 0 or 1,
  *  ,"restart_needed":false|true. @return its length (0: did not fit). */
@@ -128,6 +145,9 @@ typedef enum
     ADDON_AUDIT_ENABLED,
     ADDON_AUDIT_AUTO_DISABLED,  /* by the engine, after crashes            */
     ADDON_AUDIT_UNINSTALLED,
+    ADDON_AUDIT_PARTLY_REMOVED, /* files gone, its settings or a file stayed */
+    ADDON_AUDIT_DISABLE_UNSAVED, /* stopped, the flag was not written       */
+    ADDON_AUDIT_AUTO_UNSAVED,   /* the engine's disable, flag not written    */
 } addon_audit_t;
 
 /** The detail of a SECURITY_LOG_ADDON_STATE record: `<id> <what>`.

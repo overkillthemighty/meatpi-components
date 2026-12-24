@@ -277,7 +277,9 @@ static const addon_slot_t *held_by_addon(const addon_slot_t *s,
     {
         const addon_slot_t *o = addon_slot((uint8_t)i);
 
-        if (o == s || !o->hooked)
+        /* a disabled add-on at boot registered only its settings, but its id
+           and names stay its own (2026-12-24) */
+        if (o == s || !(o->hooked || o->state == ADDON_STATE_DISABLED))
         {
             continue;
         }
@@ -322,7 +324,7 @@ static bool names_free(addon_slot_t *s)
     const addon_hooks_t *h = &s->man.hooks;
     char who[ADDON_ID_LEN + 8];
 
-    if (event_manager_name_used(s->man.id))
+    if (event_manager_name_used(s->man.id) || held_by_addon(s, s->man.id))
     {
         holder(s, s->man.id, who, sizeof(who));
         snprintf(s->detail, sizeof(s->detail), "the id %s is taken by %s",
@@ -333,7 +335,8 @@ static bool names_free(addon_slot_t *s)
     for (uint8_t i = 0; i < h->n_status; i++)
     {
         if (strcmp(h->status[i].id, s->man.id) != 0 &&
-            event_manager_name_used(h->status[i].id))
+            (event_manager_name_used(h->status[i].id) ||
+             held_by_addon(s, h->status[i].id)))
         {
             holder(s, h->status[i].id, who, sizeof(who));
             snprintf(s->detail, sizeof(s->detail), "status %s is taken by "
@@ -484,6 +487,12 @@ bool addon_reg_hooks(addon_slot_t *s)
 bool addon_reg_settings(addon_slot_t *s)
 {
     addon_room_t need;
+
+    if (!names_free(s))
+    {
+        return false;
+    }
+
     esp_err_t err = addon_settings_register(s);
 
     if (err != ESP_OK)
@@ -509,6 +518,9 @@ void addon_reg_view(uint8_t i, addon_hooks_view_t *out)
 
     if (!s->hooked)
     {
+        /* a disabled add-on at boot lists its settings name only */
+        snprintf(out->settings, sizeof(out->settings), "%s",
+                 addon_settings_name(i));
         return;
     }
 

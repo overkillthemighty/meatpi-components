@@ -89,8 +89,14 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
 
     if (a->state == ADDON_STATE_DISABLED)
     {
-        /* (2026-12-24) a recovery hold is state skipped, not this */
+        /* (2026-12-24) a recovery hold is state skipped, not this; `restart` is the old
+           limit (until the next boot) */
         put(o, ",\"disabled_by\":\"%s\"", addon_off_by_name(a->disabled_by));
+
+        if (a->disabled_by == ADDON_OFF_CRASHES)
+        {
+            put(o, ",\"crashes_in_a_row\":%u", (unsigned)a->crashes_in_a_row);
+        }
     }
 
     put(o, ",\"psram\":{\"used\":%u,\"peak\":%u,\"cap\":%u}",

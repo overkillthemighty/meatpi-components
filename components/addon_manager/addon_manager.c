@@ -247,7 +247,7 @@ static void remove_one(addon_slot_t *s)
 }
 
 /* disable (2026-12-24): it stops and is not started again (the flag file is
-   written by the caller); a crashed one keeps its last reason and detail */
+   written by the caller, before this runs); a crashed one keeps its last reason and detail */
 static void disable_one(addon_slot_t *s)
 {
     bool kept = (s->state == ADDON_STATE_CRASHED ||
@@ -264,8 +264,7 @@ static void disable_one(addon_slot_t *s)
     stop_one(s, ADDON_REASON_NONE);
     s->restart_ms = 0;
     addon_lock();
-    s->off_by = ADDON_OFF_USER;
-    s->off_saved = false;
+    s->off_by = ADDON_OFF_USER;         /* its flag is written already */
     addon_unlock();
     addon_set_state(s, ADDON_STATE_DISABLED, why, detail);
 }

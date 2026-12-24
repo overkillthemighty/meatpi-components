@@ -5,7 +5,7 @@
    page, card, banner, api, tryGet, toast, modal, confirmModal) and registers
    PAGES.__addons.
    API (addon_manager): GET /api/addons {addons:[{id,version,state,reason,
-   detail,crashes,disabled_by}],leftover_settings:[{id,bytes}]};
+   detail,crashes,disabled_by,crashes_in_a_row}],leftover_settings:[{id,bytes}]};
    DELETE /api/addons/<id>?settings=keep|delete;
    DELETE /api/addons/<id>/settings;
    POST /api/addons/<id>/disable and /enable (2026-12-24: {id,state,
@@ -24,8 +24,11 @@ const stateText=a=>{
   if(s==="skipped")return "Held by recovery";
   if(s==="enabled")return "Enabled, starts after a restart";
   if(s==="disabled"){
+    if(a.disabled_by==="restart")return "Stopped after crashes; back after a restart";
     if(a.disabled_by!=="crashes")return "Disabled by you";
-    return "Disabled after "+n+(n===1?" crash":" crashes")+(a.reason?": "+a.reason:"");
+    const k=a.crashes_in_a_row||n;
+    return "Disabled after "+k+(k===1?" crash":" crashes")+" in a row"+
+      (a.reason?": "+a.reason:"");
   }
   if(s==="crashed")return "Crashed"+(a.reason?": "+a.reason:"")+", restarting";
   if(s==="invalid")return "Refused"+(a.detail?": "+a.detail:"");
@@ -62,10 +65,13 @@ PAGES.__addons=async(view)=>{
   };
   const buttons=a=>{
     if(a.state==="removed")return "";
-    const off=a.state==="disabled";
+    /* a stop until the next boot (restart) is not a lasting disable: Disable
+       makes it one; a refused add-on has nothing to disable */
+    const off=a.state==="disabled"&&a.disabled_by!=="restart";
     return h("div",{style:"display:flex;gap:6px;justify-content:flex-end"},
-      h("button",{class:"btn sm",onclick:()=>toggle(a,off)},off?"Enable":"Disable"),
-      h("button",{class:"btn sm gh danger",onclick:()=>ask(a)},"Uninstall"));
+      a.state==="invalid"?"":h("button",{class:"btn sm",onclick:()=>toggle(a,off)},
+        off?"Enable":"Disable"),
+      h("button",{class:"btn sm danger",onclick:()=>ask(a)},"Uninstall"));
   };
   async function paint(){
     let d;
@@ -85,7 +91,7 @@ PAGES.__addons=async(view)=>{
       h("p",{class:"help"},"These settings belong to an add-on that is not installed."),
       h("table",{class:"tbl"},h("tbody",{},...left.map(l=>h("tr",{},h("td",{},l.id),
         h("td",{},size(l.bytes)),
-        h("td",{},h("button",{class:"btn sm gh danger",onclick:()=>askLeft(l)},"Delete"))))))));
+        h("td",{},h("button",{class:"btn sm danger",onclick:()=>askLeft(l)},"Delete"))))))));
     box.replaceChildren(...kids);
   }
   await paint();

@@ -89,6 +89,8 @@ typedef enum
     ADDON_OFF_NONE = 0,
     ADDON_OFF_USER,             /* POST /api/addons/<id>/disable             */
     ADDON_OFF_CRASHES,          /* the engine, after repeated crashes         */
+    ADDON_OFF_RESTART,          /* stopped until the next boot (the old limit,
+                                   only with auto_disable_crashes 0)      */
 } addon_off_by_t;
 
 typedef enum
@@ -133,6 +135,7 @@ typedef struct
     addon_reason_t    reason;
     char              detail[ADDON_DETAIL_LEN];
     addon_off_by_t    disabled_by;      /* when state is disabled        */
+    uint8_t           crashes_in_a_row; /* when disabled_by is crashes   */
     uint32_t          psram_used;       /* bytes                          */
     uint32_t          psram_peak;
     uint32_t          psram_cap;

@@ -49,10 +49,29 @@ bool addon_streak_crash(addon_streak_t *st, int64_t now_ms, int limit)
     return limit > 0 && st->n >= limit;
 }
 
+addon_crash_verdict_t addon_crash_judge(addon_crashes_t *c, addon_streak_t *st,
+                                        int64_t now_ms, int limit)
+{
+    bool old_limit = addon_crash_record(c, now_ms);   /* counts the total */
+
+    if (addon_streak_crash(st, now_ms, limit))
+    {
+        return ADDON_CRASH_DISABLE;
+    }
+
+    return (limit == 0 && old_limit) ? ADDON_CRASH_STOP_UNTIL_BOOT
+                                     : ADDON_CRASH_RESTART;
+}
+
 const char *addon_off_by_name(addon_off_by_t by)
 {
-    return (by == ADDON_OFF_USER) ? "user"
-           : (by == ADDON_OFF_CRASHES) ? "crashes" : "";
+    switch (by)
+    {
+        case ADDON_OFF_USER:    return "user";
+        case ADDON_OFF_CRASHES: return "crashes";
+        case ADDON_OFF_RESTART: return "restart";
+        default:                return "";
+    }
 }
 
 addon_reason_t addon_reason_from_name(const char *name)
@@ -159,7 +178,7 @@ static addon_op_plan_t refuse(int status, const char *why)
 }
 
 addon_op_plan_t addon_op_plan(addon_op_t op, bool found, addon_state_t st,
-                              bool saved, bool busy)
+                              bool saved, bool busy, bool going_off)
 {
     addon_op_plan_t p = { .status = 200 };
 
@@ -190,6 +209,11 @@ addon_op_plan_t addon_op_plan(addon_op_t op, bool found, addon_state_t st,
         p.persist = !(st == ADDON_STATE_DISABLED && saved);
         p.stop = (st == ADDON_STATE_RUNNING || st == ADDON_STATE_CRASHED);
         return p;
+    }
+
+    if (going_off)
+    {
+        return refuse(409, ADDON_ERR_GOING_OFF);
     }
 
     p.persist = (st == ADDON_STATE_DISABLED || saved);
@@ -226,6 +250,9 @@ size_t addon_state_detail(char *buf, size_t cap, const char *id,
         [ADDON_AUDIT_ENABLED] = "enabled",
         [ADDON_AUDIT_AUTO_DISABLED] = "auto_disabled",
         [ADDON_AUDIT_UNINSTALLED] = "uninstalled",
+        [ADDON_AUDIT_PARTLY_REMOVED] = "partly removed",
+        [ADDON_AUDIT_DISABLE_UNSAVED] = "disable unsaved",
+        [ADDON_AUDIT_AUTO_UNSAVED] = "auto unsaved",
     };
     int w = snprintf(buf, cap, "%s %s", id, WORDS[what]);
 

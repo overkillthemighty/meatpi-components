@@ -178,16 +178,6 @@ static int find_slot(const char *id)
     return -1;
 }
 
-static bool slot_running(int slot)
-{
-    addon_lock();
-
-    bool on = (addon_slot((uint8_t)slot)->state == ADDON_STATE_RUNNING);
-
-    addon_unlock();
-    return on;
-}
-
 /* the saved settings section of @p id removed (and logged when it was) */
 static esp_err_t drop_settings(const char *id)
 {
@@ -212,9 +202,12 @@ static esp_err_t delete_settings(httpd_req_t *req, const char *id)
     int slot = find_slot(id);
     esp_err_t err;
 
-    if (slot >= 0 && slot_running(slot))
+    /* 2026-12-24: an installed add-on (running, disabled, or any state but
+       removed) keeps its settings: they are read at its start and a reset
+       would only reach the live copy */
+    if (slot >= 0)
     {
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_RUNNING);
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_INSTALLED);
     }
 
     err = drop_settings(id);
@@ -269,6 +262,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     {
         ESP_LOGW(TAG, "%s: its files could not all be removed (%s)", id,
                  esp_err_to_name(err));
+        addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
         return addon_send_error(req, "500 Internal Server Error",
                           "the add-on's files could not all be removed");
     }
@@ -279,6 +273,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
 
         if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
         {
+            addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
             return addon_send_error(req, "500 Internal Server Error",
                               "the add-on was removed but its settings could "
                               "not be");

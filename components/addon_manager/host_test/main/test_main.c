@@ -109,6 +109,11 @@ void test_disable_routes(void);
 void test_disable_audit_detail(void);
 void test_disable_list_fields(void);
 void test_disable_state_names(void);
+void test_disable_judge_replaces_the_old_limit(void);
+void test_disable_judge_zero_keeps_the_old_limit(void);
+void test_disable_plan_going_off(void);
+void test_disable_audit_failures(void);
+void test_disable_list_restart_and_streak(void);
 
 void setUp(void)
 {
@@ -200,5 +205,10 @@ void app_main(void)
     RUN_TEST(test_disable_audit_detail);
     RUN_TEST(test_disable_list_fields);
     RUN_TEST(test_disable_state_names);
+    RUN_TEST(test_disable_judge_replaces_the_old_limit);
+    RUN_TEST(test_disable_judge_zero_keeps_the_old_limit);
+    RUN_TEST(test_disable_plan_going_off);
+    RUN_TEST(test_disable_audit_failures);
+    RUN_TEST(test_disable_list_restart_and_streak);
     UNITY_END();
 }

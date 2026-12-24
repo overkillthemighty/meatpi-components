@@ -3,6 +3,7 @@ idf_component_register(
          "ha_webhooks_settings.c"
          "ha_webhooks_http.c"
          "ha_webhooks_payload.c"
+         "ha_webhooks_status.c"
          "ha_webhooks_post.c"
          "ha_webhooks_conn.c"
          "ha_webhooks_pace.c"

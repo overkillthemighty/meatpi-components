@@ -37,7 +37,9 @@ identical on every product built from the V6 core.
 - **Payload contract.** Byte-verified against the live HACS integration
   (`coordinator.py handle_webhook_data`); contract-v2 shape 2026-07-11:
   `{schema:1, snapshot, status, autopid_data, config}` with
-  `snapshot` (2026-12-24) true when the body is the whole state (`full` mode or a resync), so a
+  `snapshot` (2026-12-24) true when the body is the whole state (`full` mode or a resync) AND every section that mode carries was built (a failed
+  autopid snapshot, config or status build sends false: a value left out is then not a value that
+  went away; no fix means no `gps`, which is normal and does not count), so a
   receiver may read a value left out as "no value"; false in a `changed` diff, where a value
   left out is unchanged (a value that went away is sent as null); older firmware omits it. And
   `status.device_id/fw_version/hw_version` GUARANTEED every push (diff
@@ -116,7 +118,7 @@ identical on every product built from the V6 core.
   member once; a member nested deeper than 12 levels counts as changed
   and goes out with every push. The firmware repo's stage `nesting`
   (legs H0 to H9) holds that on the unit. The builders live in
-  `ha_webhooks_payload.c` (`hw_payload_build()`), the poster task,
+  `ha_webhooks_payload.c` (`hw_payload_build()`; the `status` section is `ha_webhooks_status.c`), the poster task,
   gzip and the failover in `ha_webhooks_post.c`. **`gps`** (2026-09-09): the contract §5.4 block
   `{latitude, longitude, accuracy, altitude, speed, heading, satellites}`
   from `usb_acm_cli_gps_get()` while a live fix exists: what HA's

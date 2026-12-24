@@ -32,7 +32,7 @@
  * The rules are pure, in addon_disable_core.c.
  *
  * Disable stops a running add-on at once (the removal's stop path: the
- * addon_run task does it, 5 s at most). An add-on that is off at boot has
+ * addon_run task does it, 9 s at worst). An add-on that is off at boot has
  * only its settings registered, so its saved settings stay readable and
  * editable, and a rule that names its actions, statuses or events finds
  * nothing and loads off with the same W line as for an add-on that is not
@@ -129,6 +129,13 @@ bool addon_off_load(addon_slot_t *s)
     s->off_by = (uint8_t)f.by;
     s->off_saved = true;
     s->crashes.total = f.crashes;
+
+    if (f.by == ADDON_OFF_CRASHES)
+    {
+        /* the flag holds the crashes in a row that tripped it */
+        s->streak.n = (f.crashes > UINT8_MAX) ? UINT8_MAX : (uint8_t)f.crashes;
+    }
+
     s->reason = f.reason;
     snprintf(s->detail, sizeof(s->detail), "%s", f.detail);
     return true;
@@ -141,7 +148,7 @@ esp_err_t addon_off_save(addon_slot_t *s)
     addon_flag_t f = { .by = (addon_off_by_t)s->off_by };
 
     addon_lock();
-    f.crashes = s->crashes.total;
+    f.crashes = (f.by == ADDON_OFF_CRASHES) ? s->streak.n : s->crashes.total;
     f.reason = s->reason;
     snprintf(f.detail, sizeof(f.detail), "%s", s->detail);
     addon_unlock();
@@ -189,17 +196,17 @@ void addon_off_audit(const char *id, addon_audit_t what, bool via_http)
 
 void addon_auto_disable(addon_slot_t *s)
 {
-    addon_lock();
-    s->off_by = ADDON_OFF_CRASHES;
-    addon_unlock();
+    /* off_by and reason are set by the caller (addon_crash.c) */
+    bool saved = (addon_off_save(s) == ESP_OK);
 
-    if (addon_off_save(s) != ESP_OK)
+    if (!saved)
     {
         /* off until the next boot at least: the state says it */
         ESP_LOGW(TAG, "%s: its disabled flag could not be saved", s->man.id);
     }
 
-    addon_off_audit(s->man.id, ADDON_AUDIT_AUTO_DISABLED, false);
+    addon_off_audit(s->man.id, saved ? ADDON_AUDIT_AUTO_DISABLED
+                                     : ADDON_AUDIT_AUTO_UNSAVED, false);
 }
 
 /* ---- POST /api/addons/<id>/disable | enable ------------------------------ */
@@ -248,29 +255,53 @@ static esp_err_t answer(httpd_req_t *req, const addon_slot_t *s, int restart)
 static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
                             const addon_op_plan_t *plan)
 {
-    if (plan->persist)
+    if (!plan->persist)
     {
-        esp_err_t err = addon_manager_disable(addon_slot_index(s));
-
-        if (err != ESP_OK)
-        {
-            return (err == ESP_ERR_INVALID_STATE)
-                ? addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY)
-                : addon_send_error(req, "500 Internal Server Error",
-                                   ADDON_ERR_STOP);
-        }
-
-        if (addon_off_save(s) != ESP_OK)
-        {
-            return addon_send_error(req, "500 Internal Server Error",
-                                    ADDON_ERR_FLAG_WRITE);
-        }
-
-        addon_off_audit(s->man.id, ADDON_AUDIT_DISABLED, true);
-        ESP_LOGI(TAG, "%s disabled by a user%s", s->man.id,
-                 plan->stop ? " (it was stopped)" : "");
+        return answer(req, s, -1);
     }
 
+    /* the intent first (2026-12-24): the flag, then the stop. A stop that
+       times out leaves the add-on off after a restart, and the queued stop
+       finds its flag */
+    uint8_t was = s->off_by;
+
+    addon_lock();
+    s->off_by = ADDON_OFF_USER;
+    addon_unlock();
+
+    if (addon_off_save(s) != ESP_OK)
+    {
+        addon_lock();
+        s->off_by = was;
+        addon_unlock();
+        addon_off_audit(s->man.id, ADDON_AUDIT_DISABLE_UNSAVED, true);
+        return addon_send_error(req, "500 Internal Server Error",
+                                ADDON_ERR_FLAG_WRITE);
+    }
+
+    esp_err_t err = addon_manager_disable(addon_slot_index(s));
+
+    if (err == ESP_ERR_INVALID_STATE)
+    {
+        /* another stop got there first: this one is not made */
+        (void)off_clear(s);
+        addon_lock();
+        s->off_by = was;
+        s->off_saved = false;
+        addon_unlock();
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
+    addon_off_audit(s->man.id, ADDON_AUDIT_DISABLED, true);
+
+    if (err != ESP_OK)
+    {
+        return addon_send_error(req, "500 Internal Server Error",
+                                ADDON_ERR_STOP);
+    }
+
+    ESP_LOGI(TAG, "%s disabled by a user%s", s->man.id,
+             plan->stop ? " (it was stopped)" : "");
     return answer(req, s, -1);
 }
 
@@ -314,17 +345,22 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
     addon_slot_t *s = find_any(id);
     addon_state_t st = ADDON_STATE_INVALID;
     bool saved = false;
+    bool going_off = false;
 
     if (s != NULL)
     {
         addon_lock();
         st = s->state;
         saved = s->off_saved;
+        /* it still runs and its off flag is set: a disable or the engine's
+           own is under way */
+        going_off = (s->off_by != ADDON_OFF_NONE) &&
+                    (st == ADDON_STATE_RUNNING || st == ADDON_STATE_CRASHED);
         addon_unlock();
     }
 
     addon_op_plan_t plan = addon_op_plan(op, s != NULL, st, saved,
-                                         addon_manager_busy());
+                                         addon_manager_busy(), going_off);
 
     if (plan.error != NULL)
     {

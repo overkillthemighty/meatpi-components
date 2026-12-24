@@ -310,6 +310,10 @@ char *hw_payload_build(bool full_mode);
 /** Make the NEXT build a full snapshot (drop the diff caches). */
 void  hw_payload_resync(void);
 
+/** The `status` section (ha_webhooks_status.c, 2026-12-24). NULL on
+ *  allocation failure; the caller frees it. */
+cJSON *hw_status_build(void);
+
 /* ---- gzip (ha_webhooks_gzip.c) -------------------------------------------- */
 
 uint8_t *hw_gzip(const char *in, size_t in_len, size_t *out_len);

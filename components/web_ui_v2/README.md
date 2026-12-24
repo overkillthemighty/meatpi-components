@@ -2060,8 +2060,7 @@ and saved settings with no add-on; `/api/addons`; 2026-12-24: a Disable or Enabl
 button on each row (`POST /api/addons/<id>/disable`, `/enable`; after Enable the
 toast says it starts after a restart), the state in words ("Disabled by you",
 "Disabled after N crashes: <reason>", "Held by recovery" for the recovery
-hold, "Removed, gone after restart"), Uninstall and Delete in the page's
-ghost-danger style like the other delete buttons, and a hint that a newly
+hold, "Removed, gone after restart"), Uninstall and Delete in the page's `btn danger` style (red at rest and on hover, as the delete-selected button of Files; the ghost variant loses its red to `.btn.gh`), Disable absent for a refused add-on, and a hint that a newly
 installed add-on shows after a restart). The security log page has a word for
 the new `addon_state` event.
 

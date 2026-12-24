@@ -20,6 +20,7 @@ idf_component_register(
          "test_logsd.c"
          "test_uninstall.c"
          "test_disable.c"
+         "test_disable_more.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
