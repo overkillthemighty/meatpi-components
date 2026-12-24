@@ -183,7 +183,8 @@ static void test_bad_answer_keeps_the_pending_code(void)
     /* a replayed old answer 21 s later: bad, reply text, but no harm */
     TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("lock 111111", 22 * SEC));
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_BAD_CODE, true, &s_cmd, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("LOCK refused: bad_code", buf);
+    TEST_ASSERT_EQUAL_STRING("LOCK refused: wrong or old code, send the word "
+                             "for a new code", buf);
     TEST_ASSERT_FALSE(ml_reply_text(ML_V_BAD_CODE, false, &s_cmd, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("bad_code", ml_verdict_word(ML_V_BAD_CODE));
     /* the owner's live code still works */
@@ -507,10 +508,10 @@ static void test_reply_text_rules(void)
     TEST_ASSERT_FALSE(ml_reply_text(ML_V_LOCKED, true, &c, buf, sizeof(buf)));
     TEST_ASSERT_FALSE(ml_reply_text(ML_V_FORMAT, false, &c, buf, sizeof(buf)));
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_FORMAT, true, &c, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("LOCK refused: format", buf);
+    TEST_ASSERT_EQUAL_STRING("LOCK refused: could not read the command", buf);
     c.cmd[0] = '\0';
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_FORMAT, true, &c, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("? refused: format", buf);
+    TEST_ASSERT_EQUAL_STRING("? refused: could not read the command", buf);
     /* a challenge is answered even with reply_refusals off */
     c.code = 42;
     strcpy(c.cmd, "START");

@@ -62,6 +62,24 @@ const char *ml_verdict_word(ml_verdict_t v)
     }
 }
 
+/* what a person on a phone reads in a refusal: the reason in plain words and what
+ * to send next (the machine word stays in mesh.refused and in `recent`) */
+static const char *reason_plain(ml_verdict_t v)
+{
+    switch (v)
+    {
+        case ML_V_FORMAT:      return "could not read the command";
+        case ML_V_UNKNOWN_CMD: return "no such command";
+        case ML_V_NO_CLOCK:    return "no clock yet, send just the word "
+                                      "for a code";
+        case ML_V_FUTURE:      return "your clock is ahead, send just the "
+                                      "word for a code";
+        case ML_V_BAD_CODE:    return "wrong or old code, send the word "
+                                      "for a new code";
+        default:               return ml_verdict_word(v);
+    }
+}
+
 bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
                    char *buf, size_t cap)
 {
@@ -74,8 +92,8 @@ bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
     }
     if (v == ML_V_LOCK_NOTICE)
     {
-        snprintf(buf, cap, "codes locked for %u min: send the command with the "
-                 "Unix time, or wait", (unsigned)c->code);
+        snprintf(buf, cap, "too many wrong codes: codes are locked for %u "
+                 "min, wait and then send the command word again", (unsigned)c->code);
         return true;
     }
     /* stale / replay / before_boot are what a rebroadcast of a captured
@@ -88,7 +106,7 @@ bool ml_reply_text(ml_verdict_t v, bool reply_refusals, const ml_cmd_t *c,
         return false;
     }
     snprintf(buf, cap, "%s refused: %s", c->cmd[0] ? c->cmd : "?",
-             ml_verdict_word(v));
+             reason_plain(v));
     return true;
 }
 

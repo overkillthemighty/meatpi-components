@@ -209,12 +209,14 @@ names nothing registered (an add-on that is gone, a component left out of
 the build) is loaded off with its problem, and the other rules load; until
 then the whole document failed and settings_manager saved the defaults over
 every rule. The stored document stays as it was; `GET /api/events/rules`
-shows `problem` per rule (`unknown action 'x'`, `unknown event 'y'`,
-`'x' no longer takes its undo, asleep or wake_car` when the action changed
-under the rule, `""` when none). Recovery mode level 2 (restart_tracker) holds the rules:
+shows `problem` per rule, each a sentence that says what to do next
+(`unknown action 'x': no add-on or component provides it, so the rule is
+off`, `unknown event 'y': nothing sends it now, so the rule is off`,
+`'x' no longer takes its undo, asleep or wake_car: remove them from the rule
+to turn it on` when the action changed under the rule, `""` when none). Recovery mode level 2 (restart_tracker) holds the rules:
 `event_manager_hold_rules(reason)` before `event_manager_start()`; they
 load and stay readable and editable (a PUT applies, still held), none is
-armed, each reads `held: <reason>`, and `event_manager_rules_held()` gives
+armed, each reads `held: <reason> (clear recovery mode to run the rules)`, and `event_manager_rules_held()` gives
 the reason. Timers still tick: with no rule armed they move nothing;
 timers publish `timer.tick {timer}` on esp_timer (64-bit µs: no
 32-bit tick types anywhere here). `"asleep": true` and `"wake_car": true`

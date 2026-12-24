@@ -497,15 +497,19 @@ int em_rule_problem_text(const em_rule_t *r, const char *held, char *buf,
     switch (r->problem)
     {
         case EM_RULE_UNKNOWN_ACTION:
-            return snprintf(buf, len, "unknown action '%s'", r->action);
+            return snprintf(buf, len, "unknown action '%s': no add-on or "
+                            "component provides it, so the rule is off",
+                            r->action);
         case EM_RULE_UNKNOWN_EVENT:
-            return snprintf(buf, len, "unknown event '%s'", r->on);
+            return snprintf(buf, len, "unknown event '%s': nothing sends it "
+                            "now, so the rule is off", r->on);
         case EM_RULE_REFUSED:
             return snprintf(buf, len, "'%s' no longer takes its undo, asleep "
-                            "or wake_car", r->action);
+                            "or wake_car: remove them from the rule to turn "
+                            "it on", r->action);
         case EM_RULE_HELD:
-            return snprintf(buf, len, "held: %s",
-                            (held != NULL) ? held : "?");
+            return snprintf(buf, len, "held: %s (clear recovery mode to run "
+                            "the rules)", (held != NULL) ? held : "?");
         default:
             return snprintf(buf, len, "%s", "");
     }

@@ -433,7 +433,7 @@ The refusals, word for word (a JSON `{"error": ...}`):
 - `400` `id must be 1 to 15 of a-z, 0-9 and _`;
 - `404` `no add-on with this id`: no loaded add-on and no folder `/data/addons/<id>/`; `404` `no saved settings for this add-on` (the settings route); `404` `no such route` for any other path under `/api/addons/`;
 - `409` `the add-on is installed: uninstall it before deleting its settings` (the settings route, for any add-on that is not `removed`); `409` while another uninstall is stopping an add-on;
-- `500` when it did not stop in 5 s, or its files or its settings could not be removed (the sentence says which).
+- `500` when it did not stop in 5 s, or its files or its settings could not be removed (the sentence says which and ends with what to do: `try again`, or delete the saved settings from the list).
 
 **Uninstall** stops the add-on on the `addon_run` task (the stop path of a
 sleep: its serial port, statuses, VM, timers and store are given back; the
@@ -496,7 +496,7 @@ Both are idempotent (disabling a disabled add-on, enabling an enabled one:
 - `409` `another add-on is being uninstalled or disabled: try again`;
 - `409` `the add-on was refused at start, so there is nothing to disable` (state `invalid`; disable only);
 - `409` `the add-on is being disabled: try again` (enable only, and only in the instant the engine's own auto disable is under way; a user's disable that is running is the `another add-on ...` 409 above);
-- `500` `the add-on did not stop in time, but it stays off after a restart` (the flag is written before the stop, so a stop that took over 9 s leaves the add-on off after a restart); `500` `the disabled flag could not be saved, so the add-on was not disabled` (nothing was stopped; an add-on the engine had already stopped until restart stays so); `500` `the add-on could not be asked to stop, so it was not disabled: try again` (the stop was never queued: this call's flag is deleted again and the previous state restored); `500` `the add-on's disabled flag could not be removed`.
+- `500` `the add-on did not stop in time, but it stays off after a restart` (the flag is written before the stop, so a stop that took over 9 s leaves the add-on off after a restart); `500` `the disabled flag could not be saved, so the add-on was not disabled: try again` (nothing was stopped; an add-on the engine had already stopped until restart stays so); `500` `the add-on could not be asked to stop, so it was not disabled: try again` (the stop was never queued: this call's flag is deleted again and the previous state restored); `500` `the add-on's disabled flag could not be removed`.
 
 **Where the flag lives.** A small file in the add-on's own folder,
 `/data/addons/<id>/disabled`, five lines: `by=user|crashes`,

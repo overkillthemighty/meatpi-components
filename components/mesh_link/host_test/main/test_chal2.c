@@ -73,8 +73,8 @@ static void test_lock_notice_text_and_rounding(void)
     TEST_ASSERT_EQUAL_UINT32(10, s_cmd.code);       /* 580 s -> 10 min */
     /* the notice is sent even with reply_refusals off */
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_LOCK_NOTICE, false, &s_cmd, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("codes locked for 10 min: send the command with the "
-                             "Unix time, or wait", buf);
+    TEST_ASSERT_EQUAL_STRING("too many wrong codes: codes are locked for 10 "
+                             "min, wait and then send the command word again", buf);
 
     chal_setup();                                 /* 61 s left: 2 min; 60 s: 1 min */
     for (int i = 1; i <= 3; i++)
@@ -512,7 +512,8 @@ static void test_bare_wrong_code_is_counted_and_replied_once(void)
     TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("111111", 21 * SEC));
     TEST_ASSERT_EQUAL_STRING("CODE", s_cmd.cmd);
     TEST_ASSERT_TRUE(ml_reply_text(ML_V_BAD_CODE, true, &s_cmd, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("CODE refused: bad_code", buf);
+    TEST_ASSERT_EQUAL_STRING("CODE refused: wrong or old code, send the word "
+                             "for a new code", buf);
     TEST_ASSERT_EQUAL_INT(ML_V_CHAL_LIMIT, user("222222", 30 * SEC));  /* counted */
     TEST_ASSERT_EQUAL_INT(ML_V_BAD_CODE, user("333333", 41 * SEC));    /* third */
     /* the live code was not spent, but the path is locked now */

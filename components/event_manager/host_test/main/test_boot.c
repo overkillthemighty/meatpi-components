@@ -79,9 +79,11 @@ static void test_boot_flags_unknown_names_and_keeps_the_rest(void)
     em_rule_problem_text(&s_r[0], NULL, why, sizeof(why));
     TEST_ASSERT_EQUAL_STRING("", why);
     em_rule_problem_text(&s_r[1], NULL, why, sizeof(why));
-    TEST_ASSERT_EQUAL_STRING("unknown action 'roundtrip.ping'", why);
+    TEST_ASSERT_EQUAL_STRING("unknown action 'roundtrip.ping': no add-on or "
+                             "component provides it, so the rule is off", why);
     em_rule_problem_text(&s_r[2], NULL, why, sizeof(why));
-    TEST_ASSERT_EQUAL_STRING("unknown event 'gone.ready'", why);
+    TEST_ASSERT_EQUAL_STRING("unknown event 'gone.ready': nothing sends it now, "
+                             "so the rule is off", why);
 }
 
 static void test_boot_null_lookups_find_everything(void)
@@ -121,9 +123,10 @@ static void test_boot_hold_all_keeps_own_problems(void)
     TEST_ASSERT_EQUAL_UINT8(EM_RULE_UNKNOWN_ACTION, s_r[1].problem);
     TEST_ASSERT_EQUAL_UINT8(EM_RULE_HELD, s_r[2].problem);
     em_rule_problem_text(&s_r[0], "recovery mode", why, sizeof(why));
-    TEST_ASSERT_EQUAL_STRING("held: recovery mode", why);
+    TEST_ASSERT_EQUAL_STRING("held: recovery mode (clear recovery mode to run "
+                             "the rules)", why);
     em_rule_problem_text(&s_r[0], NULL, why, sizeof(why));
-    TEST_ASSERT_EQUAL_STRING("held: ?", why);
+    TEST_ASSERT_EQUAL_STRING("held: ? (clear recovery mode to run the rules)", why);
 }
 
 static void test_boot_problem_text_truncates(void)
@@ -146,7 +149,8 @@ static void test_boot_refused_text_names_the_action(void)
     s_r[0].problem = EM_RULE_REFUSED;
     em_rule_problem_text(&s_r[0], NULL, why, sizeof(why));
     TEST_ASSERT_EQUAL_STRING("'log.note' no longer takes its undo, asleep or "
-                             "wake_car", why);
+                             "wake_car: remove them from the rule to turn it "
+                             "on", why);
 }
 
 void run_boot_tests(void)

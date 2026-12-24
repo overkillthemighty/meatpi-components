@@ -129,7 +129,7 @@ static void test_signature_required_refuses_what_is_not_trusted(void)
     {
         "this firmware is not signed",
         "this firmware's signature is not valid",
-        "this firmware is not signed by MeatPi",
+        "this firmware is not signed by a key this device trusts",
     };
 
     make_file();

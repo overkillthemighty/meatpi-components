@@ -220,7 +220,7 @@ static esp_err_t delete_settings(httpd_req_t *req, const char *id)
     if (err != ESP_OK)
     {
         return addon_send_error(req, "500 Internal Server Error",
-                          "the saved settings could not be removed");
+                          "the saved settings could not be deleted: try again");
     }
 
     return addon_send_json(req, "200 OK", "{\"removed\":\"", id,
@@ -252,7 +252,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
                 ? addon_send_error(req, "409 Conflict",
                              "another add-on is being uninstalled: try again")
                 : addon_send_error(req, "500 Internal Server Error",
-                             "the add-on did not stop in time");
+                             "the add-on did not stop in time: try again");
         }
     }
 
@@ -264,7 +264,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
                  esp_err_to_name(err));
         addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
         return addon_send_error(req, "500 Internal Server Error",
-                          "the add-on's files could not all be removed");
+                          "the add-on's files could not all be removed: try again");
     }
 
     if (mode == ADDON_SETTINGS_DELETE)
@@ -275,8 +275,9 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         {
             addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
             return addon_send_error(req, "500 Internal Server Error",
-                              "the add-on was removed but its settings could "
-                              "not be");
+                              "the add-on was uninstalled, but its saved "
+                              "settings could not be deleted: delete them "
+                              "from the saved settings list");
         }
     }
 

@@ -573,7 +573,7 @@ static void test_session_refuses_what_the_tool_did_not_sign_for_us(void)
     build(FIX_BLOCK_B, NULL);
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_ALLOWED,
                       through_a_session(&s, OTA_SIG_POLICY_REQUIRED, NULL, 4096));
-    TEST_ASSERT_EQUAL_STRING("this firmware is not signed by MeatPi", s.error);
+    TEST_ASSERT_EQUAL_STRING("this firmware is not signed by a key this device trusts", s.error);
     TEST_ASSERT_EQUAL(0, s_real_ends);
 
     /* one byte of the image changed after the signing */

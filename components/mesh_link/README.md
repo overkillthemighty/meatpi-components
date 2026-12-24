@@ -69,7 +69,7 @@ A text DM to our node becomes a command only if:
 |---|---|
 | 6-digit code (`esp_random() % 1000000`, printed `%06u`), never one of the sender's last 16 codes | a blind guess is 1 in 10^6, and an old code is never valid again |
 | 3 consecutive counted bad answers lock the challenge path for that sender: 10 min, doubling per lockout (10, 20, 40 min ... capped at 24 h) | guessing. While locked, requests and answers issue no code and run nothing (`locked`, `stats.challenges_locked`) |
-| the lockout is announced once: `codes locked for N min: send the command with the Unix time, or wait` (N rounded up), under the 20 s reply gap, even with `reply_refusals` off; further contact while locked is silent | a locked owner is told why, a flood gets one line |
+| the lockout is announced once: `too many wrong codes: codes are locked for N min, wait and then send the command word again` (N rounded up), under the 20 s reply gap, even with `reply_refusals` off; further contact while locked is silent | a locked owner is told why, a flood gets one line |
 | an accepted answer or epoch command clears the bad counter and ends a running lockout, but **keeps the escalation level**; the level drops by one for every 24 h without a counted bad answer from that sender, counted from the end of the last lockout (so a capped 24 h lockout does not decay the moment it ends) | an attacker cannot reset the escalation by letting the owner succeed in between, and a quiet sender is forgiven |
 | only an answer of exactly 6 digits counts toward the lockout (a shorter or longer token is still `bad_code`, with a reply under the gap) | a typo cannot lock the owner out |
 | a bad answer does not spend a pending code | a replayed old answer cannot burn the owner's live code; it only counts toward the lockout |
@@ -80,7 +80,7 @@ A text DM to our node becomes a command only if:
 | the lockout covers the challenge path only | the epoch form (`WORD [args] <unix time>`, for automations) still works while locked out |
 
 - `lock` (a timed word, no time): no `mesh.cmd`; the reply is exactly the answer to send back: `LOCK 482193` (the word as the gate upper-cases it, then the args if any, then the code: `ECHO hello 482193`; `stats.challenges`). The person pastes it back or sends just the code. The code is valid 120 s, single use, bound to (sender, word, args exactly as parsed). A re-sent code uses the same format.
-- `lock 482193` (or `echo hello 482193`): when the sender's pending, unexpired code for that word matches, with the same args, the command runs like an open one (`t` is 0) and the code is consumed. Otherwise `bad_code` (reply `LOCK refused: bad_code`, when `reply_refusals` is on).
+- `lock 482193` (or `echo hello 482193`): when the sender's pending, unexpired code for that word matches, with the same args, the command runs like an open one (`t` is 0) and the code is consumed. Otherwise `bad_code` (reply `LOCK refused: wrong or old code, ...`, when `reply_refusals` is on).
 - **A bare code (2026-12-10):** a DM that is only a 6-digit number (spaces trimmed) from an allowed, proven sender is matched against that sender's **most recently issued live slot only** (the newest unexpired, unused code, whatever its word), so one code is tested per guess. A match: that slot's word and args run (`mesh.cmd` with that `cmd` and `args`, `t` is 0), the slot is consumed and the reply gap cleared, like a full answer. Any other number (an older slot's code, a used, expired or another sender's code, nothing pending): `bad_code`, counted toward the lockout, replied once per 20 s as `CODE refused: bad_code`. The full form `WORD [args] CODE` still matches its own word's slot, whatever its age. While locked a bare code is handled like any answer (silent, one notice per lockout). The seen ring applies first. A bare number of any other length is what it was before (an unknown word, or a word when `commands` is empty). **Do not use an open command word that is exactly 6 digits:** it would be read as a bare code.
 - **An accepted answer clears the 20 s gap**, so `lock`, its code, then `unlock` seconds later gets its code at once. A bad answer does not.
 - **Locked state and pending codes are RAM only:** a reboot clears them.
@@ -92,7 +92,7 @@ A text DM to our node becomes a command only if:
 | Last token | Code pending for this sender and word | Nothing pending |
 |---|---|---|
 | exactly 6 digits | an answer (a wrong one counts toward the lockout) | an answer attempt: `bad_code` (counts) |
-| the whole DM is exactly 6 digits (no word) | a bare code: matched against the sender's newest live slot only; a miss is a counted `bad_code` (`CODE refused: bad_code`) | the same: `bad_code` |
+| the whole DM is exactly 6 digits (no word) | a bare code: matched against the sender's newest live slot only; a miss is a counted `bad_code` (`CODE refused: wrong or old code, ...`) | the same: `bad_code` |
 | 1 to 5 or 7 to 8 digits | an answer (`bad_code`, not counted) when the pending code has args and the args before the token are the same; with other args, or a pending code without args (`START` then `START 10`), a new request with all of them (the owner changed their mind) | an arg: a request, e.g. `START 1500` |
 | 9 to 12 digits | the epoch (the path above, unchanged) | the epoch |
 | 13 or more digits, or not all digits | an arg | an arg |
@@ -103,7 +103,7 @@ Before any of this, trailing `.`, `,`, `!`, `?` and spaces are stripped from the
 
 A command that would have to be cut (over 200 bytes, over 24 words, or over 47 characters of args) is refused as `format`, never run cut.
 
-**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back (`START refused: unknown_cmd`). The replies are limited to `format`, `unknown_cmd`, `no_clock`, `future` and `bad_code`, and every reply to a sender shares one 20 s gap (see "Challenge codes"). `stale`, `replay` and `before_boot` are what a rebroadcast of a captured genuine packet produces, so answering them would let anyone make the car transmit on demand. **Exception: `not_pki` and `wrong_key`.** The sender is not proven then (anyone can put an allowed `from` on a channel packet), so those get no reply, no event and a debug log only; they are counted as `unproven`.
+**Refusals:** a refused DM from an allowed sender raises `mesh.refused` and, when `reply_refusals` is on, gets a one-line DM back in plain words (`START refused: no such command`; the machine words below stay in the event and the `recent` list). The texts: `format` "could not read the command", `unknown_cmd` "no such command", `no_clock` "no clock yet, send just the word for a code", `future` "your clock is ahead, send just the word for a code", `bad_code` "wrong or old code, send the word for a new code". The replies are limited to `format`, `unknown_cmd`, `no_clock`, `future` and `bad_code`, and every reply to a sender shares one 20 s gap (see "Challenge codes"). `stale`, `replay` and `before_boot` are what a rebroadcast of a captured genuine packet produces, so answering them would let anyone make the car transmit on demand. **Exception: `not_pki` and `wrong_key`.** The sender is not proven then (anyone can put an allowed `from` on a channel packet), so those get no reply, no event and a debug log only; they are counted as `unproven`.
 
 **Unpinned keys:** a sender without a pinned `key` is warned about at start. PKI then proves only "the key the node stored for that number", which the node learned from a NodeInfo, possibly a forged one. Pin every sender.
 
@@ -200,7 +200,7 @@ It goes out as a want_ack, PKI-only DM on the port `report_port` names (default 
 - It needs the Meshtastic integration, connected to a node on the same mesh.
 - It decodes the frame with the same report list (pasted into the blueprint) and fires the event `wican_mesh_telemetry` with `values` and `ages_min`.
 - It checks the frame's hash against the pasted list and refuses a frame made from another list ("report list mismatch").
-- With a webhook URL set, it posts `{source: "mesh", autopid_data, status}` to the `wican` integration's own webhook, so the WiCAN's usual sensors update over LoRa too. A value older than the `max_age_min` input (default 15 min, 0 = no limit) is left out of the post (it stays in the event), so an old reading is never shown as current. An integration that knows `source: mesh` (2026-12-24) makes a sensor that no frame has carried for its stale time unavailable; older versions keep its last value. `battery.voltage` goes in as `status.batt_voltage`; other dotted names only reach the event.
+- With a webhook URL set, it posts `{partial: true, autopid_data, status}` to the `wican` integration's own webhook, so the WiCAN's usual sensors update over LoRa too. A value older than the `max_age_min` input (default 15 min, 0 = no limit) is left out of the post (it stays in the event), so an old reading is never shown as current. An integration that knows `partial: true` (a push that carries only some values by design, 2026-12-24) makes a sensor that no frame has carried for its stale time unavailable, or with "Keep last values" on, keeps it marked `stale` with its `last_read` time; older versions keep its last value. `battery.voltage` goes in as `status.batt_voltage`; other dotted names only reach the event.
 
 The webhook call needs this once in `configuration.yaml`:
 
@@ -385,7 +385,7 @@ Host suite (`host_test/`, 95 tests; unchanged 2026-12-17, `mesh_link_port.c` is 
     - **trailing punctuation (2026-12-10):** `.`, `,`, `!`, `?` and spaces at the end of the DM are dropped before tokenising (`LOCK 482193.`, `482193.`, `lock.`, `unlock!`, the epoch form), only at the end: `echo hi. there` and `echo a.b, c` keep theirs, `482.193` is not a code, and a DM of nothing but punctuation is `format`;
     - independent senders; a stranger, `not_pki` and `wrong_key` never get a challenge, a bad-answer count or a gap slot; an unknown word never gets a code;
     - the seen ring applies first (a replayed request or answer is `replay`);
-    - the reply rules (`LOCK refused: bad_code`, none for stale, replay, before_boot, locked or a gap-limited request, a challenge answered with `reply_refusals` off) and the UTF-8 cut of a reply;
+    - the reply rules (`LOCK refused: wrong or old code, ...`, none for stale, replay, before_boot, locked or a gap-limited request, a challenge answered with `reply_refusals` off) and the UTF-8 cut of a reply;
 - **node / key parsing;**
 - **PKI-only sends (2026-12-10):**
   - the ToRadio packet with `public_key` (16) and `pki_encrypted` (17), byte-exact against the official Python protobufs; without them the existing vectors are unchanged;

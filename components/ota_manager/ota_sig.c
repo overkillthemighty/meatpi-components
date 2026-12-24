@@ -183,10 +183,10 @@ const char *ota_sig_verdict_text(ota_sig_verdict_t verdict)
 {
     switch (verdict)
     {
-        case OTA_SIG_TRUSTED:     return "signed by MeatPi";
+        case OTA_SIG_TRUSTED:     return "signed by a trusted key";
         case OTA_SIG_NONE:        return "this firmware is not signed";
         case OTA_SIG_DAMAGED:     return "this firmware's signature is not valid";
-        case OTA_SIG_UNKNOWN_KEY: return "this firmware is not signed by MeatPi";
+        case OTA_SIG_UNKNOWN_KEY: return "this firmware is not signed by a key this device trusts";
         default:                  return "the signature was not checked";
     }
 }

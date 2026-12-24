@@ -40,7 +40,7 @@ const CODE_TEXT={busy:"another update job is running",busy_upload:"a firmware up
   wrong_product:"the image is not for this device",wrong_image:"the download is not a firmware image",image_fetch_failed:"the download broke off",
   image_not_found:"the image is not where the release list says",size_mismatch:"the server offers a file of another size",
   manifest_fetch_failed:"the release list could not be fetched",flash_failed:"the flash write failed",image_invalid:"the image did not validate",
-  bad_signature:"the downloaded image is not signed by MeatPi",
+  bad_signature:"the downloaded image is not signed by a key this device trusts",
   no_slot:"no free firmware slot",image_too_large:"the image does not fit the firmware slot",
   no_dongle:"no ESPNetLink dongle is reachable",needs_usb_flash:"this dongle firmware cannot be updated from here: flash it once over USB",
   dongle_busy:"the dongle is receiving another image",dongle_rejected:"the dongle refused the image",push_failed:"the image could not be sent to the dongle",
@@ -263,7 +263,7 @@ async function card(){
   render();
   if(st.job&&st.job.active)pollUntilIdle();
   const el=cardTools("Updates","download",[checked,checkBtn],
-    h("div",{class:"help",style:"margin-bottom:6px"},"Releases come from the MeatPi release list for this device and its dongle: channel ",h("b",{},st.channel),
+    h("div",{class:"help",style:"margin-bottom:6px"},"Releases come from the release list for this device and its dongle (MeatPi's unless you changed it under Show advanced): channel ",h("b",{},st.channel),
       ". Downloads go over WiFi only, never over the ESPNetLink's mobile connection. ",
       h("a",{href:DOCS_URL,target:"_blank"},"How updates work")),
     mobile()?banner("warn","alert",h("b",{},"Online through the mobile connection.")," Updates are listed, but downloads wait until the device is on a WiFi network."):null,

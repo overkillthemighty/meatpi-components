@@ -125,7 +125,7 @@ PAGES.__led=async(view)=>{
     if(led.priority==="critical")return "Updating firmware";
     if(led.priority==="alert"){
       if(Date.now()<tryUntil&&tryShown&&tryShown.r===led.r&&tryShown.g===led.g&&tryShown.b===led.b&&tryShown.mode===led.mode)return "Previewing a colour from this page";
-      return "Alert set by a rule or script (over the status)"+(s.row>=0?"; the status row would be "+(s.row+1)+" - "+s.name:"");}
+      return "An alert from a rule or script shows over the status"+(s.row>=0?" (without it: status row "+(s.row+1)+", "+s.name+")":"");}
     if(led.priority==="status"&&s.row>=0)return "Status row "+(s.row+1)+" - "+s.name;
     if(led.priority==="notice")return "Bluetooth pairing window open";
     if(led.priority==="status")return "Status, set by the firmware";
@@ -176,7 +176,7 @@ PAGES.__led=async(view)=>{
           catch(x){bad.add(i);msg.textContent="Not valid: "+x.message;}
           sumEl.textContent=summary(r.when);delete errs[i];stage();}},JSON.stringify(r.when,null,1));
         const msg=h("div",{class:"led-err"});
-        box.append(h("div",{class:"help"},"The same conditions a rule's \"when\" holds, for example ",h("code",{},JSON.stringify(cond("wifi",true))),". An empty list is always."),ta,msg,
+        box.append(h("div",{class:"help"},"Conditions in JSON, the same form as the \"when\" of an automation rule, for example ",h("code",{},JSON.stringify(cond("wifi",true))),". An empty list is always."),ta,msg,
           g===null?null:h("button",{class:"btn sm",type:"button",onclick:()=>{adv.delete(i);bad.delete(i);paint();}},"Back to the simple editor"));
         return;}
       g.forEach((c,k)=>{

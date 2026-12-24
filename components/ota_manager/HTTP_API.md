@@ -40,7 +40,7 @@ session compares it before anything is activated. Malformed = 400
 | 400 | `{"error":"not an application image"}` / `"no application descriptor"` / `"an image for another chip (id 0x....)"` / `"short image (no application descriptor)"` | 2026-10-18: not an ESP32-S3 application image |
 | 400 | `{"error":"sha256 mismatch"}` | 2026-10-18: `?sha256=` was given and the bytes differ; the slot stays scratch |
 | 400 | `{"error":"flash write failed"}` / others | see `ota_manager_status().error` |
-| 403 | `{"error":"this firmware is not signed","signature":"none"}`, `{"error":"this firmware is not signed by MeatPi","signature":"unknown_key"}`, `{"error":"this firmware's signature is not valid","signature":"damaged"}` | 2026-12-04: the firmware checks signatures (`signing` in the status below) and developer mode is off. The whole file was received and written to the inactive slot, then refused: nothing is activated |
+| 403 | `{"error":"this firmware is not signed","signature":"none"}`, `{"error":"this firmware is not signed by a key this device trusts","signature":"unknown_key"}`, `{"error":"this firmware's signature is not valid","signature":"damaged"}` | 2026-12-04: the firmware checks signatures (`signing` in the status below) and developer mode is off. The whole file was received and written to the inactive slot, then refused: nothing is activated |
 | 409 | `{"error":"update already in progress"}` | another session is receiving: a second upload, or the pull installer's (`GET /api/fw_update`); this request never aborts it |
 
 A failed upload leaves the RUNNING firmware untouched; simply retry.

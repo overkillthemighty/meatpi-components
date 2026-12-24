@@ -344,7 +344,7 @@ static esp_err_t on_apply(const cJSON *settings)
     {
         for (int i = 0; i < s_n_rules; i++)
         {
-            char why[EM_SEL_LEN + 24];
+            char why[EM_SEL_LEN + 112];
 
             if (s_rules[i].problem != EM_RULE_OK &&
                 em_rule_problem_text(&s_rules[i], NULL, why, sizeof(why)) > 0)

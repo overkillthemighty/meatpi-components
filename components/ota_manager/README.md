@@ -82,7 +82,7 @@ mode switch").
   | the pipe (the manifest's download) | not looked at | `trusted` or refused | `trusted` or refused |
 
   A refusal fails the session with one of `this firmware is not signed`,
-  `this firmware is not signed by MeatPi`, `this firmware's signature is
+  `this firmware is not signed by a key this device trusts`, `this firmware's signature is
   not valid` (`ESP_ERR_NOT_ALLOWED`); the slot is scratch again. A check
   that cannot run (no SHA-256, no memory) refuses: nothing passes for want
   of a primitive.

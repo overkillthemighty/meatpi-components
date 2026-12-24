@@ -184,7 +184,7 @@ actions:
           {{ {'ok': true, 'seq': unpack(b, '<H', 4), 'epoch': unpack(b, '<I', 6),
               'clock_valid': (unpack(b, '<B', 10) % 2) == 1,
               'values': d.vals, 'ages_min': d.ages,
-              'post': {'schema': 1, 'source': 'mesh', 'autopid_data': d.pid,
+              'post': {'schema': 1, 'partial': true, 'autopid_data': d.pid,
                        'status': d.st}}
              | to_json }}
         {%- endif -%}

@@ -407,10 +407,11 @@ void test_disable_plan_refusals(void)
     TEST_ASSERT_EQUAL_STRING("the add-on did not stop in time, but it stays off after a "
                              "restart", ADDON_ERR_STOP);
     TEST_ASSERT_EQUAL_STRING("the disabled flag could not be saved, so the "
-                             "add-on was not disabled", ADDON_ERR_FLAG_WRITE);
+                             "add-on was not disabled: try again", ADDON_ERR_FLAG_WRITE);
     TEST_ASSERT_EQUAL_STRING("the add-on is being disabled: try again",
                              ADDON_ERR_GOING_OFF);
-    TEST_ASSERT_EQUAL_STRING("the add-on's disabled flag could not be removed",
+    TEST_ASSERT_EQUAL_STRING("the add-on's disabled flag could not be removed, so it was "
+                             "not enabled: try again",
                              ADDON_ERR_FLAG_CLEAR);
 }
 

@@ -58,11 +58,13 @@
 #define ADDON_ERR_STOP \
     "the add-on did not stop in time, but it stays off after a restart"
 #define ADDON_ERR_FLAG_WRITE \
-    "the disabled flag could not be saved, so the add-on was not disabled"
+    "the disabled flag could not be saved, so the add-on was not disabled: try again"
 #define ADDON_ERR_GOING_OFF "the add-on is being disabled: try again"
 #define ADDON_ERR_NOT_QUEUED \
     "the add-on could not be asked to stop, so it was not disabled: try again"
-#define ADDON_ERR_FLAG_CLEAR "the add-on's disabled flag could not be removed"
+#define ADDON_ERR_FLAG_CLEAR \
+    "the add-on's disabled flag could not be removed, so it was not enabled: " \
+    "try again"
 
 /* ---- addon_disable_core.c (pure) ------------------------------------- */
 

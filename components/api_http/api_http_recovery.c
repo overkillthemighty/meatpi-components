@@ -120,7 +120,7 @@ static esp_err_t recovery_clear_handler(httpd_req_t *req)
     {
         ESP_LOGW(TAG, "recovery clear failed: %s", esp_err_to_name(err));
         return api_send_error(req, "500 Internal Server Error",
-                              "the clear was not written");
+                              "recovery mode could not be cleared: try again");
     }
 
     ESP_LOGW(TAG, "recovery mode cleared via /api/recovery/clear: "

@@ -20,8 +20,8 @@ const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const stateText=a=>{
   const s=a.state,n=a.crashes||0;
   if(s==="running")return "Running";
-  if(s==="removed")return "Removed, gone after restart";
-  if(s==="skipped")return "Held by recovery";
+  if(s==="removed")return "Uninstalled, gone after a restart";
+  if(s==="skipped")return "Held back by recovery mode";
   if(s==="enabled")return "Enabled, starts after a restart";
   if(s==="disabled"){
     if(a.disabled_by==="restart")return "Stopped after crashes; back after a restart";
@@ -31,7 +31,7 @@ const stateText=a=>{
       (a.reason?": "+a.reason:"");
   }
   if(s==="crashed")return "Crashed"+(a.reason?": "+a.reason:"")+", restarting";
-  if(s==="invalid")return "Refused"+(a.detail?": "+a.detail:"");
+  if(s==="invalid")return "Refused at start"+(a.detail?": "+a.detail:"");
   return cap(s||"?");
 };
 PAGES.__addons=async(view)=>{
@@ -46,12 +46,13 @@ PAGES.__addons=async(view)=>{
   const toggle=async(a,on)=>{
     try{
       await api("/api/addons/"+enc(a.id)+(on?"/enable":"/disable"),{method:"POST"});
-      toast(on?"Enabled; starts after a restart":a.id+" disabled","ok");
+      toast(on?a.id+" enabled; it starts after a restart":a.id+" disabled","ok");
     }catch(e){fail(e);}
     await paint();
   };
   const ask=(a)=>modal({title:"Uninstall "+a.id+"?",
-    body:"Keep its settings if you may install it again later. Delete them to remove every trace.",
+    body:"Keep its settings if you may install it again later. Delete them to remove every trace. "+
+      "Either way the add-on stops now.",
     actions:[{label:"Cancel"},
       {label:"Uninstall, keep settings",
        fn:()=>act("/api/addons/"+enc(a.id)+"?settings=keep",a.id+" uninstalled")},
@@ -73,14 +74,17 @@ PAGES.__addons=async(view)=>{
     const bad=a.state==="invalid";
     return h("div",{style:"display:flex;gap:6px;justify-content:flex-end"},
       bad&&!a.disabled_flag?"":h("button",{class:"btn sm",
+        title:off||bad?"Let it start again after a restart":
+          "Stop it and keep it off, also after a restart. Its files and settings stay.",
         onclick:()=>toggle(a,off||bad)},off||bad?"Enable":"Disable"),
-      h("button",{class:"btn sm danger",onclick:()=>ask(a)},"Uninstall"));
+      h("button",{class:"btn sm danger",title:"Remove it from this device",
+        onclick:()=>ask(a)},"Uninstall"));
   };
   async function paint(){
     let d;
     try{d=await api("/api/addons");}
     catch(e){box.replaceChildren(banner("crit","alert",
-      "The add-on list could not be read: "+e.message));return;}
+      "The add-on list could not be read: "+e.message+". Reload the page to try again."));return;}
     const list=d.addons||[];
     const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),
       h("td",{title:a.detail||""},stateText(a)),h("td",{},buttons(a))));
