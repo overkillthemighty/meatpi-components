@@ -64,7 +64,7 @@ classes, the names, the times) and `test_reader.c` (the next number, the
 start's number, the merge, the floods, when a file is due).
 
 Run: `.\test.ps1 host security_log` (on the bench Pi, the `linux` target).
-Expected: `21 Tests 0 Failures 0 Ignored`.
+Expected: `22 Tests 0 Failures 0 Ignored`.
 
 The device half (the queue, the writer task, the three files, the route and
 the console command) is the bench's subject: `.\test.ps1 seclog`.
