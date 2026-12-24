@@ -94,6 +94,21 @@ void test_settings_repair_clean_is_untouched(void);
 void test_settings_repair_drops_undeclared_keys(void);
 void test_settings_repair_puts_bad_values_back(void);
 void test_settings_repair_one_item_at_a_time(void);
+void test_disable_streak_trips_at_the_limit(void);
+void test_disable_streak_resets_after_a_clean_run(void);
+void test_disable_streak_zero_is_off(void);
+void test_disable_streak_and_the_old_limit(void);
+void test_disable_flag_text(void);
+void test_disable_flag_read_at_boot(void);
+void test_disable_reason_names(void);
+void test_disable_plan_disable(void);
+void test_disable_plan_enable(void);
+void test_disable_plan_refusals(void);
+void test_disable_op_json(void);
+void test_disable_routes(void);
+void test_disable_audit_detail(void);
+void test_disable_list_fields(void);
+void test_disable_state_names(void);
 
 void setUp(void)
 {
@@ -170,5 +185,20 @@ void app_main(void)
     RUN_TEST(test_settings_repair_drops_undeclared_keys);
     RUN_TEST(test_settings_repair_puts_bad_values_back);
     RUN_TEST(test_settings_repair_one_item_at_a_time);
+    RUN_TEST(test_disable_streak_trips_at_the_limit);
+    RUN_TEST(test_disable_streak_resets_after_a_clean_run);
+    RUN_TEST(test_disable_streak_zero_is_off);
+    RUN_TEST(test_disable_streak_and_the_old_limit);
+    RUN_TEST(test_disable_flag_text);
+    RUN_TEST(test_disable_flag_read_at_boot);
+    RUN_TEST(test_disable_reason_names);
+    RUN_TEST(test_disable_plan_disable);
+    RUN_TEST(test_disable_plan_enable);
+    RUN_TEST(test_disable_plan_refusals);
+    RUN_TEST(test_disable_op_json);
+    RUN_TEST(test_disable_routes);
+    RUN_TEST(test_disable_audit_detail);
+    RUN_TEST(test_disable_list_fields);
+    RUN_TEST(test_disable_state_names);
     UNITY_END();
 }

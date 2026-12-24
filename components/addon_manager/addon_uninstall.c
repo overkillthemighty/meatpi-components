@@ -36,6 +36,7 @@
  */
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
+#include "addon_disable.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -144,8 +145,8 @@ size_t addon_leftovers_json(char *buf, size_t cap)
 
 /* ---- DELETE /api/addons/<id>[/settings] --------------------------------- */
 
-static esp_err_t send_json(httpd_req_t *req, const char *status,
-                           const char *a, const char *id, const char *b)
+esp_err_t addon_send_json(httpd_req_t *req, const char *status,
+                          const char *a, const char *id, const char *b)
 {
     char body[160];     /* an id is 15 of a-z 0-9 _: nothing to escape */
 
@@ -155,10 +156,10 @@ static esp_err_t send_json(httpd_req_t *req, const char *status,
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
-static esp_err_t send_error(httpd_req_t *req, const char *status,
-                            const char *sentence)
+esp_err_t addon_send_error(httpd_req_t *req, const char *status,
+                           const char *sentence)
 {
-    return send_json(req, status, "{\"error\":\"", sentence, "\"}");
+    return addon_send_json(req, status, "{\"error\":\"", sentence, "\"}");
 }
 
 /* the add-on's slot that is not removed, or -1 */
@@ -213,23 +214,23 @@ static esp_err_t delete_settings(httpd_req_t *req, const char *id)
 
     if (slot >= 0 && slot_running(slot))
     {
-        return send_error(req, "409 Conflict", ADDON_ERR_RUNNING);
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_RUNNING);
     }
 
     err = drop_settings(id);
 
     if (err == ESP_ERR_NOT_FOUND)
     {
-        return send_error(req, "404 Not Found", ADDON_ERR_NO_SETTINGS);
+        return addon_send_error(req, "404 Not Found", ADDON_ERR_NO_SETTINGS);
     }
 
     if (err != ESP_OK)
     {
-        return send_error(req, "500 Internal Server Error",
+        return addon_send_error(req, "500 Internal Server Error",
                           "the saved settings could not be removed");
     }
 
-    return send_json(req, "200 OK", "{\"removed\":\"", id,
+    return addon_send_json(req, "200 OK", "{\"removed\":\"", id,
                      "\",\"settings\":\"deleted\"}");
 }
 
@@ -245,7 +246,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
 
     if (slot < 0 && !filesystem_exists(path))
     {
-        return send_error(req, "404 Not Found", ADDON_ERR_NO_ADDON);
+        return addon_send_error(req, "404 Not Found", ADDON_ERR_NO_ADDON);
     }
 
     if (slot >= 0)
@@ -255,9 +256,9 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         if (err != ESP_OK)
         {
             return (err == ESP_ERR_INVALID_STATE)
-                ? send_error(req, "409 Conflict",
+                ? addon_send_error(req, "409 Conflict",
                              "another add-on is being uninstalled: try again")
-                : send_error(req, "500 Internal Server Error",
+                : addon_send_error(req, "500 Internal Server Error",
                              "the add-on did not stop in time");
         }
     }
@@ -268,7 +269,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     {
         ESP_LOGW(TAG, "%s: its files could not all be removed (%s)", id,
                  esp_err_to_name(err));
-        return send_error(req, "500 Internal Server Error",
+        return addon_send_error(req, "500 Internal Server Error",
                           "the add-on's files could not all be removed");
     }
 
@@ -278,16 +279,17 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
 
         if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
         {
-            return send_error(req, "500 Internal Server Error",
+            return addon_send_error(req, "500 Internal Server Error",
                               "the add-on was removed but its settings could "
                               "not be");
         }
     }
 
+    addon_off_audit(id, ADDON_AUDIT_UNINSTALLED, true);     /* 2026-12-24 */
     ESP_LOGI(TAG, "%s uninstalled (%u files removed, settings %s)", id,
              (unsigned)files,
              (mode == ADDON_SETTINGS_DELETE) ? "deleted" : "kept");
-    return send_json(req, "200 OK", "{\"removed\":\"", id,
+    return addon_send_json(req, "200 OK", "{\"removed\":\"", id,
                      (mode == ADDON_SETTINGS_DELETE)
                      ? "\",\"settings\":\"deleted\"}"
                      : "\",\"settings\":\"kept\"}");
@@ -300,14 +302,15 @@ esp_err_t addon_delete_handler(httpd_req_t *req)
     addon_route_t route = addon_route_parse(req->uri, id, sizeof(id), &query);
     addon_settings_mode_t mode = ADDON_SETTINGS_NONE;
 
-    if (route == ADDON_ROUTE_BAD)
+    /* the disable and enable routes are POST: not a DELETE (2026-12-24) */
+    if (route != ADDON_ROUTE_UNINSTALL && route != ADDON_ROUTE_SETTINGS)
     {
-        return send_error(req, "404 Not Found", "no such route");
+        return addon_send_error(req, "404 Not Found", "no such route");
     }
 
     if (!addon_id_ok(id))
     {
-        return send_error(req, "400 Bad Request", ADDON_ERR_ID);
+        return addon_send_error(req, "400 Bad Request", ADDON_ERR_ID);
     }
 
     if (route == ADDON_ROUTE_SETTINGS)
@@ -317,6 +320,6 @@ esp_err_t addon_delete_handler(httpd_req_t *req)
 
     const char *bad = addon_uninstall_query(query, &mode);
 
-    return (bad != NULL) ? send_error(req, "400 Bad Request", bad)
+    return (bad != NULL) ? addon_send_error(req, "400 Bad Request", bad)
                          : uninstall(req, id, mode);
 }

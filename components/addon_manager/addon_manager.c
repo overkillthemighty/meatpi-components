@@ -48,6 +48,7 @@
 
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
+#include "addon_disable.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_TASK_PRIO   3
@@ -65,6 +66,7 @@ typedef enum
     ADDON_MSG_WAKE,                     /* an action waits (addon_reg.c)  */
     ADDON_MSG_SERIAL,                   /* the serial port (addon_serial.c) */
     ADDON_MSG_REMOVE,                   /* uninstall: stop one (slot)     */
+    ADDON_MSG_DISABLE,                  /* disable: stop one (slot)       */
 } addon_msg_kind_t;
 
 typedef struct
@@ -79,8 +81,6 @@ static addon_slot_t s_slots[ADDON_MAX] EXT_RAM_BSS_ATTR;
 static size_t s_n_slots EXT_RAM_BSS_ATTR;
 static addon_timers_t s_timers EXT_RAM_BSS_ATTR;
 static addon_keys_t s_keys EXT_RAM_BSS_ATTR;
-static char s_path[64] EXT_RAM_BSS_ATTR;
-static char s_json[ADDON_MANIFEST_MAX] EXT_RAM_BSS_ATTR;
 
 static StaticTask_t s_tcb;                          /* internal: TCB      */
 static StackType_t s_stack[ADDON_TASK_STACK] EXT_RAM_BSS_ATTR;
@@ -180,170 +180,6 @@ void addon_set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
     addon_unlock();
 }
 
-/** The engine stops @p s for @p why: its statuses go false and its values
- *  missing, its VM goes, then it starts again in 10 s, or stays off until
- *  the next boot after its third crash in 10 min. */
-void addon_crash(addon_slot_t *s, addon_reason_t why)
-{
-    addon_reg_stopped(s);
-    addon_serial_stopped(s);            /* before its VM: its buffer */
-
-    size_t left = addon_vm_stop(s);
-    int64_t now = addon_now_ms();
-
-    addon_kv_close(s);                  /* its store written if it changed */
-    bool off = addon_crash_record(&s->crashes, now);
-
-    if (left > 0)
-    {
-        ESP_LOGW(TAG, "%s: its VM left %u bytes behind", s->man.id,
-                 (unsigned)left);
-    }
-
-    s->restart_ms = off ? 0 : now + ADDON_RESTART_DELAY_MS;
-    addon_set_state(s, off ? ADDON_STATE_DISABLED : ADDON_STATE_CRASHED, why,
-                    s->detail);
-    ESP_LOGW(TAG, "%s stopped (%s: %s)%s", s->man.id, addon_reason_name(why),
-             s->detail, off ? ": off until the next boot, its third crash "
-             "in 10 minutes" : ": it starts again in 10 s");
-    addon_publish_stopped(s);
-}
-
-/* ---- loading ------------------------------------------------------------ */
-
-static esp_err_t read_file(const addon_slot_t *s, const char *file,
-                           char **out, size_t *len, size_t max)
-{
-    size_t size = 0;
-
-    snprintf(s_path, sizeof(s_path), ADDON_ROOT "/%s/%s", s->dir, file);
-
-    esp_err_t err = filesystem_size(s_path, &size);
-
-    if (err != ESP_OK)
-    {
-        return err;
-    }
-
-    if (size > max)
-    {
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    char *buf = (*out != NULL) ? *out
-                               : heap_caps_malloc(size + 1, MALLOC_CAP_SPIRAM);
-
-    if (buf == NULL)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-
-    err = filesystem_read(s_path, buf, size + 1, len);
-
-    if (err != ESP_OK && buf != *out)
-    {
-        heap_caps_free(buf);
-        return err;
-    }
-
-    *out = buf;
-    return err;
-}
-
-static void start_one(addon_slot_t *s)
-{
-    char *src = NULL;
-    size_t len = 0;
-    esp_err_t err = read_file(s, s->man.main, &src, &len, ADDON_SRC_MAX);
-
-    if (err != ESP_OK)
-    {
-        snprintf(s->detail, sizeof(s->detail), "%s %s", s->man.main,
-                 (err == ESP_ERR_INVALID_SIZE) ? "is larger than 96 KB"
-                 : (err == ESP_ERR_NOT_FOUND) ? "is missing"
-                 : "could not be read");
-        s->restart_ms = 0;
-        addon_set_state(s, ADDON_STATE_INVALID, ADDON_REASON_LOAD, s->detail);
-        ESP_LOGW(TAG, "%s not started: %s", s->man.id, s->detail);
-        return;
-    }
-
-    s->detail[0] = '\0';
-    s->warnings = 0;
-    s->serial_why[0] = '\0';
-    s->sd.scanned = false;              /* its folder is counted again */
-    s->undeclared_warned = false;
-    s->src_total = (uint32_t)len;       /* load() adds to it, 96 KB in all */
-    addon_kv_open(s);
-
-    addon_reason_t why = addon_vm_start(s, src, len);
-
-    heap_caps_free(src);
-
-    if (why != ADDON_REASON_NONE)
-    {
-        addon_crash(s, why);
-        return;
-    }
-
-    s->started_ms = addon_now_ms();
-    s->restart_ms = 0;
-    addon_set_state(s, ADDON_STATE_RUNNING, ADDON_REASON_NONE, "");
-    addon_lock();
-    addon_hs_start(&s->hs);             /* rules' actions are taken now */
-    addon_unlock();
-    ESP_LOGI(TAG, "%s %s running (%u of %u KB of PSRAM, %u bytes compiled "
-             "in %u ms)", s->man.id, s->man.version,
-             (unsigned)(s->mem.used / 1024), (unsigned)s->man.psram_kb,
-             (unsigned)len, (unsigned)s->compile_ms);
-}
-
-/** Accept or refuse the add-on in folder @p dir (boot, main's task). */
-static void read_manifest(addon_slot_t *s)
-{
-    char *json = s_json;
-    size_t len = 0;
-    esp_err_t err = read_file(s, "manifest.json", &json, &len,
-                              ADDON_MANIFEST_MAX - 1);
-
-    s->state = ADDON_STATE_INVALID;
-    s->reason = ADDON_REASON_MANIFEST;
-    snprintf(s->man.id, sizeof(s->man.id), "%s", s->dir);
-
-    if (err != ESP_OK)
-    {
-        snprintf(s->detail, sizeof(s->detail), "manifest.json %s",
-                 (err == ESP_ERR_INVALID_SIZE) ? "is larger than 4 KB"
-                 : (err == ESP_ERR_NOT_FOUND) ? "is missing"
-                 : "could not be read");
-    }
-    else if (addon_manifest_parse(json, len, &s->man, s->detail,
-                                  sizeof(s->detail)) != ESP_OK)
-    {
-        snprintf(s->man.id, sizeof(s->man.id), "%s", s->dir);
-    }
-    else if (strcmp(s->man.id, s->dir) != 0)
-    {
-        snprintf(s->detail, sizeof(s->detail), "its id is not the name of "
-                 "its folder");
-    }
-    else if (!addon_reg_hooks(s))
-    {
-        /* its id or a status is the firmware's (its events would speak
-           for a component), or it asks for more than is free: refused
-           whole, nothing of it registered (s->detail says why) */
-    }
-    else
-    {
-        s->state = ADDON_STATE_LOADED;
-        s->reason = ADDON_REASON_NONE;
-        s->detail[0] = '\0';
-        return;
-    }
-
-    ESP_LOGW(TAG, "%s refused: %s", s->dir, s->detail);
-}
-
 static esp_err_t on_entry(const char *name, bool is_dir, size_t size,
                           void *ctx)
 {
@@ -410,6 +246,43 @@ static void remove_one(addon_slot_t *s)
                     "uninstalled: restart to free the slot");
 }
 
+/* disable (2026-12-24): it stops and is not started again (the flag file is
+   written by the caller); a crashed one keeps its last reason and detail */
+static void disable_one(addon_slot_t *s)
+{
+    bool kept = (s->state == ADDON_STATE_CRASHED ||
+                 s->state == ADDON_STATE_DISABLED ||
+                 s->state == ADDON_STATE_ENABLED);
+    addon_reason_t why = kept ? s->reason : ADDON_REASON_NONE;
+    char detail[ADDON_DETAIL_LEN] = "";
+
+    if (kept)
+    {
+        memcpy(detail, s->detail, sizeof(detail));
+    }
+
+    stop_one(s, ADDON_REASON_NONE);
+    s->restart_ms = 0;
+    addon_lock();
+    s->off_by = ADDON_OFF_USER;
+    s->off_saved = false;
+    addon_unlock();
+    addon_set_state(s, ADDON_STATE_DISABLED, why, detail);
+}
+
+/* the engine's end of addon_manager_remove() and addon_manager_disable() */
+static void retire_one(addon_slot_t *s, uint8_t kind)
+{
+    if (kind == ADDON_MSG_DISABLE)
+    {
+        disable_one(s);
+    }
+    else
+    {
+        remove_one(s);
+    }
+}
+
 /* a stop waits: it goes first (sleep is not kept waiting). Not any
    message: an action's WAKE must not hold back starts, timers or the
    other actions */
@@ -445,7 +318,7 @@ static void run_due(int64_t now)
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
             s->restart_ms <= now && !stop_waiting())
         {
-            start_one(s);
+            addon_start_one(s);
         }
     }
 }
@@ -494,7 +367,7 @@ static void addon_task(void *arg)
     {
         if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting())
         {
-            start_one(&s_slots[i]);
+            addon_start_one(&s_slots[i]);
         }
     }
 
@@ -512,9 +385,10 @@ static void addon_task(void *arg)
                 s_stop_pending = false;
                 (void)xSemaphoreGive(s_done);
             }
-            else if (msg.kind == ADDON_MSG_REMOVE && msg.slot < s_n_slots)
+            else if ((msg.kind == ADDON_MSG_REMOVE ||
+                      msg.kind == ADDON_MSG_DISABLE) && msg.slot < s_n_slots)
             {
-                remove_one(&s_slots[msg.slot]);
+                retire_one(&s_slots[msg.slot], msg.kind);
                 (void)xSemaphoreGive(s_rm_done);
             }
         }
@@ -529,7 +403,7 @@ static void addon_task(void *arg)
     }
 }
 
-esp_err_t addon_manager_remove(uint8_t slot)
+static esp_err_t retire(uint8_t slot, uint8_t kind)
 {
     addon_slot_t *s = addon_slot(slot);
 
@@ -541,7 +415,7 @@ esp_err_t addon_manager_remove(uint8_t slot)
     if (s_task == NULL)
     {
         /* no task (no add-on ran, or recovery mode): nothing to stop */
-        remove_one(s);
+        retire_one(s, kind);
         return ESP_OK;
     }
 
@@ -557,7 +431,7 @@ esp_err_t addon_manager_remove(uint8_t slot)
         return ESP_ERR_INVALID_STATE;
     }
 
-    addon_msg_t msg = { .kind = ADDON_MSG_REMOVE, .slot = slot };
+    addon_msg_t msg = { .kind = kind, .slot = slot };
     esp_err_t err = ESP_ERR_TIMEOUT;
 
     (void)xSemaphoreTake(s_rm_done, 0);     /* a late give of a timed out one */
@@ -572,6 +446,26 @@ esp_err_t addon_manager_remove(uint8_t slot)
     s_rm_busy = false;
     addon_unlock();
     return err;
+}
+
+esp_err_t addon_manager_remove(uint8_t slot)
+{
+    return retire(slot, ADDON_MSG_REMOVE);
+}
+
+esp_err_t addon_manager_disable(uint8_t slot)
+{
+    return retire(slot, ADDON_MSG_DISABLE);
+}
+
+bool addon_manager_busy(void)
+{
+    addon_lock();
+
+    bool busy = s_rm_busy;
+
+    addon_unlock();
+    return busy;
 }
 
 /* ---- lifecycle ---------------------------------------------------------- */
@@ -597,11 +491,17 @@ esp_err_t addon_manager_init(void)
     addon_timers_init(&s_timers);
     s_n_slots = 0;
 
+    if (addon_disable_register_settings() != ESP_OK)
+    {
+        ESP_LOGW(TAG, "the `addons` settings were not registered: "
+                 "auto_disable_crashes stays at %d", ADDON_AUTO_DISABLE_DEFAULT);
+    }
+
     if (filesystem_list(ADDON_ROOT, on_entry, NULL) == ESP_OK)
     {
         for (size_t i = 0; i < s_n_slots; i++)
         {
-            read_manifest(&s_slots[i]);
+            addon_read_manifest(&s_slots[i]);
         }
     }
 

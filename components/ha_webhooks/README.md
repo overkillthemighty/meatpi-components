@@ -36,7 +36,10 @@ identical on every product built from the V6 core.
   cache-only write (no flash) via a mutex-guarded status struct.
 - **Payload contract.** Byte-verified against the live HACS integration
   (`coordinator.py handle_webhook_data`); contract-v2 shape 2026-07-11:
-  `{schema:1, status, autopid_data, config}` with
+  `{schema:1, snapshot, status, autopid_data, config}` with
+  `snapshot` (2026-12-24) true when the body is the whole state (`full` mode or a resync), so a
+  receiver may read a value left out as "no value"; false in a `changed` diff, where a value
+  left out is unchanged (a value that went away is sent as null); older firmware omits it. And
   `status.device_id/fw_version/hw_version` GUARANTEED every push (diff
   mode overlays them back after the diff: HA's identity check + update
   entity read them). `status` also carries `device_type`, `mdns`,

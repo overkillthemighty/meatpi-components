@@ -122,7 +122,11 @@ typedef enum
                                            this start, or a user cleared it
                                            (detail: what is held and why, or
                                            `cleared`)                           */
-    /* 49 to 63: kept for further changes */
+    SECURITY_LOG_ADDON_STATE = 49,    /**< (2026-12-24) a runtime add-on was
+                                           disabled, enabled, disabled by the
+                                           engine after crashes, or uninstalled
+                                           (detail: `<id> <what>`)              */
+    /* 50 to 63: kept for further changes */
     SECURITY_LOG_DATA_READ = 64,      /**< recorded data handed out (detail: export,
                                            track, or the log file's name)       */
     SECURITY_LOG_DATA_EXPIRED = 65,   /**< the logger removed its oldest file by

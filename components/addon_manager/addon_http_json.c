@@ -28,6 +28,7 @@
  *        stays whole JSON. Host-tested.
  */
 #include "addon_manager_private.h"
+#include "addon_disable.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -85,6 +86,13 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     put(o, ",\"state\":\"%s\",\"reason\":\"%s\",\"detail\":",
         addon_state_name(a->state), addon_reason_name(a->reason));
     put_str(o, a->detail);
+
+    if (a->state == ADDON_STATE_DISABLED)
+    {
+        /* (2026-12-24) a recovery hold is state skipped, not this */
+        put(o, ",\"disabled_by\":\"%s\"", addon_off_by_name(a->disabled_by));
+    }
+
     put(o, ",\"psram\":{\"used\":%u,\"peak\":%u,\"cap\":%u}",
         (unsigned)a->psram_used, (unsigned)a->psram_peak,
         (unsigned)a->psram_cap);

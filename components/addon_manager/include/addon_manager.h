@@ -33,7 +33,10 @@
  * timers' callbacks one at a time. An add-on that raises an error, runs
  * past its time, takes more than its PSRAM or more than its share of the
  * CPU is stopped and its VM deleted; it starts again 10 s later, and the
- * third crash within 10 minutes disables it until the next boot.
+ * third crash within 10 minutes disables it until the next boot. A user can
+ * disable an add-on for good (POST /api/addons/<id>/disable), and the
+ * engine does it itself after `auto_disable_crashes` crashes in a row
+ * (2026-12-24); the flag is a file in the add-on's folder.
  *
  * The engine joins the boot through ext_manager (WICAN_EXTENSION): its
  * init runs in ext_manager_init_late (after every component's init), its
@@ -74,10 +77,19 @@ typedef enum
     ADDON_STATE_RUNNING,
     ADDON_STATE_STOPPED,        /* stopped on purpose (sleep)             */
     ADDON_STATE_CRASHED,        /* stopped by the engine; starts again    */
-    ADDON_STATE_DISABLED,       /* crashed too often: until the next boot */
+    ADDON_STATE_DISABLED,       /* off: by the user or after crashes (2026-12-24) */
     ADDON_STATE_SKIPPED,        /* not started: recovery mode holds them  */
     ADDON_STATE_REMOVED,        /* uninstalled (2026-12-18): its slot is free after a restart */
+    ADDON_STATE_ENABLED,        /* (2026-12-24) enabled again: it starts after a restart */
 } addon_state_t;
+
+/** Who turned a disabled add-on off (GET /api/addons `disabled_by`). */
+typedef enum
+{
+    ADDON_OFF_NONE = 0,
+    ADDON_OFF_USER,             /* POST /api/addons/<id>/disable             */
+    ADDON_OFF_CRASHES,          /* the engine, after repeated crashes         */
+} addon_off_by_t;
 
 typedef enum
 {
@@ -120,6 +132,7 @@ typedef struct
     addon_state_t     state;
     addon_reason_t    reason;
     char              detail[ADDON_DETAIL_LEN];
+    addon_off_by_t    disabled_by;      /* when state is disabled        */
     uint32_t          psram_used;       /* bytes                          */
     uint32_t          psram_peak;
     uint32_t          psram_cap;

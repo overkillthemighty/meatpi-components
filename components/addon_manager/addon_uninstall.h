@@ -36,12 +36,14 @@
 
 struct httpd_req;
 
-/** What DELETE /api/addons/<id>... asks for. */
+/** What a request to /api/addons/<id>... asks for. */
 typedef enum
 {
     ADDON_ROUTE_BAD = 0,        /* not a route of ours                    */
     ADDON_ROUTE_UNINSTALL,      /* /api/addons/<id>                       */
     ADDON_ROUTE_SETTINGS,       /* /api/addons/<id>/settings              */
+    ADDON_ROUTE_DISABLE,        /* /api/addons/<id>/disable (2026-12-24)    */
+    ADDON_ROUTE_ENABLE,         /* /api/addons/<id>/enable                   */
 } addon_route_t;
 
 typedef enum
@@ -115,6 +117,13 @@ esp_err_t addon_delete_handler(struct httpd_req *req);
 /** on_stored of an add-on's settings descriptor (addon_settings.c). */
 int addon_settings_stored(const char *name, struct cJSON *stored);
 
+/** The JSON answer helpers of the add-on routes (addon_uninstall.c): the
+ *  body is @p a + @p id + @p b, the status like "409 Conflict". */
+esp_err_t addon_send_json(struct httpd_req *req, const char *status,
+                          const char *a, const char *id, const char *b);
+esp_err_t addon_send_error(struct httpd_req *req, const char *status,
+                           const char *sentence);
+
 /** The engine stops add-on @p slot and marks it removed (addon_manager.c):
  *  any task but addon_run's; waits for it (5 s at most). ESP_ERR_INVALID_STATE
  *  while another removal runs, ESP_ERR_TIMEOUT when it did not stop. */
@@ -127,6 +136,15 @@ void addon_publish_stopped(const addon_slot_t *s);
 /** Change @p s's state under the lock (addon_manager.c). */
 void addon_set_state(addon_slot_t *s, addon_state_t st, addon_reason_t why,
                      const char *detail);
+
+/** Start add-on @p s: its main file into a new VM (addon_load.c, addon_run
+ *  only). A failure is a crash or the state invalid. */
+void addon_start_one(addon_slot_t *s);
+
+/** Accept or refuse the add-on in folder `s->dir` at boot (addon_load.c):
+ *  its manifest, its registrations, and its flag file (a disabled add-on
+ *  has its settings registered and nothing else). */
+void addon_read_manifest(addon_slot_t *s);
 
 /** Recovery mode holds every loaded add-on (addon_list.c).
  *  @return true when it does. */

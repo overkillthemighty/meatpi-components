@@ -40,6 +40,7 @@ written on purpose.
 | `ble_passkey` | change | `ble_manager`, when the passkey is a new one | device | `N pairing(s) forgotten` |
 | `ble_pairing` | change | `ble_manager`: Bluetooth pairing was opened for a new phone (2026-12-05) | http (the page, with the sender's address), button, console, device (the unit itself at a start) | how long: `5 min`, `no end`; for the unit's own opening the reason: `Bluetooth was switched on`, `a new passkey` |
 | `recovery` | change | the composition root at a start that holds the add-ons (and the rules); `restart_tracker` when a user clears it (2026-12-18) | device, http, console | `add-ons held: <why>`, `add-ons and rules held: <why>`, `cleared` |
+| `addon_state` | change | `addon_manager`: a runtime add-on disabled or enabled (`POST /api/addons/<id>/disable`, `/enable`), disabled by the engine after repeated crashes, or uninstalled (2026-12-24) | http, device (the engine's own disable) | `<id> disabled`, `<id> enabled`, `<id> auto_disabled`, `<id> uninstalled` |
 | `developer_mode` | change | the composition root, at every start while it is on | device | `on at this start` |
 | `setup` | change | `first_setup` | device | `window open`, `access point password`, `done` |
 | `data_deleted` | change | `api_http`: a file of the logger's folder (`/sd/logs`) deleted, or replaced by an upload (2026-12-05) | http | the file's name |

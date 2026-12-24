@@ -194,7 +194,11 @@ Actions:
   line ahead of each file's rows, the rows verbatim
   (`{"ts":<epoch ms>,"param":"<source>.<name>","value":n}`, or
   `ts_ms,source.name,value` for csv), then a FINAL
-  `{"_cursor":"<epoch>:<offset>","more":bool}` meta line. The values of
+  `{"_cursor":"<epoch>:<offset>","more":bool}` meta line. Where it starts
+  (2026-12-24, a note: no code changed): without `since` the export pages
+  from the OLDEST file; to start at the newest file pass
+  `since=<epoch seconds>` (a plain epoch, for example the current time: it
+  starts at the newest file opened at or before it). The values of
   `since` and `name` are percent-decoded (2026-11-22, pure
   `dl_export_parse_since()` / `dl_export_unescape()`, host-tested: until
   then a cursor whose colon came as `%3A` was read as a plain epoch and

@@ -43,6 +43,19 @@ blueprint:
           min: 256
           max: 511
           mode: box
+    max_age_min:
+      name: Oldest value to pass on (minutes)
+      description: >-
+        Each value in a frame carries the age of its reading. A value older
+        than this is still in the event and the status line, but is not
+        posted to the WiCAN integration, so an old reading never shows as
+        current. 0 passes every value. Values of unknown age are passed.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 254
+          mode: box
     webhook_url:
       name: WiCAN integration webhook (optional)
       description: >-
@@ -84,6 +97,7 @@ variables:
   node_in: !input wican_node
   spec_in: !input report_spec
   port_in: !input port
+  max_age_in: !input max_age_min
   webhook_url: !input webhook_url
   device_ip: !input device_ip
   status_entity: !input status_entity
@@ -152,7 +166,10 @@ actions:
               {%- set a = unpack(b, '<B', d.at + 1) -%}
               {%- set d.vals = dict(d.vals, **{fld[0]: v}) -%}
               {%- set d.ages = dict(d.ages, **{fld[0]: none if a == 255 else a}) -%}
-              {%- if fld[0] in st_map -%}
+              {%- set too_old = max_age_in | int(15) > 0 and a != 255
+                                and a > max_age_in | int(15) -%}
+              {%- if too_old -%}
+              {%- elif fld[0] in st_map -%}
                 {%- set d.st = dict(d.st, **{st_map[fld[0]]: v}) -%}
               {%- elif '.' not in fld[0] -%}
                 {%- set d.pid = dict(d.pid, **{fld[0]: v}) -%}
@@ -167,7 +184,8 @@ actions:
           {{ {'ok': true, 'seq': unpack(b, '<H', 4), 'epoch': unpack(b, '<I', 6),
               'clock_valid': (unpack(b, '<B', 10) % 2) == 1,
               'values': d.vals, 'ages_min': d.ages,
-              'post': {'schema': 1, 'autopid_data': d.pid, 'status': d.st}}
+              'post': {'schema': 1, 'source': 'mesh', 'autopid_data': d.pid,
+                       'status': d.st}}
              | to_json }}
         {%- endif -%}
   - variables:

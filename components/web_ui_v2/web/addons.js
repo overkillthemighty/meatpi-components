@@ -2,14 +2,35 @@
    Loaded by index.html's PAGES.addons stub from /ui/addons.js (embedded,
    gzipped; web_ui_v2/CMakeLists.txt minifies it with rjsmin) the first time
    the page opens. A classic script: it shares the page's global scope (h,
-   page, card, banner, api, tryGet, toast, modal) and registers PAGES.__addons.
-   API (addon_manager): GET /api/addons {addons:[{id,version,state}],
-   leftover_settings:[{id,bytes}]}; DELETE /api/addons/<id>?settings=keep|delete;
-   DELETE /api/addons/<id>/settings. Errors come back as {"error":"..."}.
+   page, card, banner, api, tryGet, toast, modal, confirmModal) and registers
+   PAGES.__addons.
+   API (addon_manager): GET /api/addons {addons:[{id,version,state,reason,
+   detail,crashes,disabled_by}],leftover_settings:[{id,bytes}]};
+   DELETE /api/addons/<id>?settings=keep|delete;
+   DELETE /api/addons/<id>/settings;
+   POST /api/addons/<id>/disable and /enable (2026-12-24: {id,state,
+   restart_needed}). Errors come back as {"error":"..."}.
    Text goes in through h() as text nodes, so ids are never parsed as HTML. */
 (()=>{
 const size=n=>n>=1024?(n/1024).toFixed(1)+" KB":n+" bytes";
 const enc=encodeURIComponent;
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+/* what a row says about its add-on's state (a recovery hold, state
+   "skipped", reads differently from a disable) */
+const stateText=a=>{
+  const s=a.state,n=a.crashes||0;
+  if(s==="running")return "Running";
+  if(s==="removed")return "Removed, gone after restart";
+  if(s==="skipped")return "Held by recovery";
+  if(s==="enabled")return "Enabled, starts after a restart";
+  if(s==="disabled"){
+    if(a.disabled_by!=="crashes")return "Disabled by you";
+    return "Disabled after "+n+(n===1?" crash":" crashes")+(a.reason?": "+a.reason:"");
+  }
+  if(s==="crashed")return "Crashed"+(a.reason?": "+a.reason:"")+", restarting";
+  if(s==="invalid")return "Refused"+(a.detail?": "+a.detail:"");
+  return cap(s||"?");
+};
 PAGES.__addons=async(view)=>{
   const p=page(view,null,"Add-ons","Installed add-ons, and settings left behind by removed ones");
   const box=h("div",{});
@@ -17,6 +38,13 @@ PAGES.__addons=async(view)=>{
   const fail=e=>toast(e.message||"The request failed","err");
   const act=async(path,okMsg)=>{
     try{await api(path,{method:"DELETE"});toast(okMsg,"ok");}catch(e){fail(e);}
+    await paint();
+  };
+  const toggle=async(a,on)=>{
+    try{
+      await api("/api/addons/"+enc(a.id)+(on?"/enable":"/disable"),{method:"POST"});
+      toast(on?"Enabled; starts after a restart":a.id+" disabled","ok");
+    }catch(e){fail(e);}
     await paint();
   };
   const ask=(a)=>modal({title:"Uninstall "+a.id+"?",
@@ -32,25 +60,32 @@ PAGES.__addons=async(view)=>{
       ") will be deleted for good.","Delete saved settings?");
     if(ok)await act("/api/addons/"+enc(l.id)+"/settings","Settings of "+l.id+" deleted");
   };
+  const buttons=a=>{
+    if(a.state==="removed")return "";
+    const off=a.state==="disabled";
+    return h("div",{style:"display:flex;gap:6px;justify-content:flex-end"},
+      h("button",{class:"btn sm",onclick:()=>toggle(a,off)},off?"Enable":"Disable"),
+      h("button",{class:"btn sm gh danger",onclick:()=>ask(a)},"Uninstall"));
+  };
   async function paint(){
     let d;
     try{d=await api("/api/addons");}
     catch(e){box.replaceChildren(banner("crit","alert",
       "The add-on list could not be read: "+e.message));return;}
     const list=d.addons||[];
-    const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),h("td",{},a.state),
-      h("td",{},a.state==="removed"?"Removed, gone after restart":
-        h("button",{class:"btn sm danger",onclick:()=>ask(a)},"Uninstall"))));
+    const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),
+      h("td",{title:a.detail||""},stateText(a)),h("td",{},buttons(a))));
     const kids=[card("Installed add-ons","zap",list.length?h("table",{class:"tbl"},
       h("thead",{},h("tr",{},h("th",{},"Add-on"),h("th",{},"Version"),
         h("th",{},"State"),h("th",{},""))),
-      h("tbody",{},...rows)):h("p",{class:"help"},"No add-ons are installed."))];
+      h("tbody",{},...rows)):h("p",{class:"help"},"No add-ons are installed."),
+      h("p",{class:"help"},"A newly installed add-on shows here after a restart."))];
     const left=d.leftover_settings||[];
     if(left.length)kids.push(card("Saved settings with no add-on","harddrive",
       h("p",{class:"help"},"These settings belong to an add-on that is not installed."),
       h("table",{class:"tbl"},h("tbody",{},...left.map(l=>h("tr",{},h("td",{},l.id),
         h("td",{},size(l.bytes)),
-        h("td",{},h("button",{class:"btn sm danger",onclick:()=>askLeft(l)},"Delete"))))))));
+        h("td",{},h("button",{class:"btn sm gh danger",onclick:()=>askLeft(l)},"Delete"))))))));
     box.replaceChildren(...kids);
   }
   await paint();

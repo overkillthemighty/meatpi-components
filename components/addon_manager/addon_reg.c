@@ -481,6 +481,23 @@ bool addon_reg_hooks(addon_slot_t *s)
     return true;
 }
 
+bool addon_reg_settings(addon_slot_t *s)
+{
+    addon_room_t need;
+    esp_err_t err = addon_settings_register(s);
+
+    if (err != ESP_OK)
+    {
+        snprintf(s->detail, sizeof(s->detail), "its settings were refused "
+                 "(%s)", esp_err_to_name(err));
+        return false;
+    }
+
+    addon_hooks_need(&s->man.hooks, &need);
+    s_used.settings += need.settings;
+    return true;
+}
+
 /* ---- GET /api/addons ------------------------------------------------------- */
 
 void addon_reg_view(uint8_t i, addon_hooks_view_t *out)

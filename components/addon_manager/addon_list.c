@@ -56,6 +56,8 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         memcpy(a->detail, s->detail, sizeof(a->detail));
         a->state = s->state;
         a->reason = s->reason;
+        a->disabled_by = (s->state == ADDON_STATE_DISABLED)
+                         ? (addon_off_by_t)s->off_by : ADDON_OFF_NONE;
         a->psram_used = (uint32_t)s->mem.used;
         a->psram_peak = (uint32_t)s->mem.peak;
         a->psram_cap = (uint32_t)s->man.psram_kb * 1024;

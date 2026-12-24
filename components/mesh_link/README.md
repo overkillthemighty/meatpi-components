@@ -200,7 +200,7 @@ It goes out as a want_ack, PKI-only DM on the port `report_port` names (default 
 - It needs the Meshtastic integration, connected to a node on the same mesh.
 - It decodes the frame with the same report list (pasted into the blueprint) and fires the event `wican_mesh_telemetry` with `values` and `ages_min`.
 - It checks the frame's hash against the pasted list and refuses a frame made from another list ("report list mismatch").
-- With a webhook URL set, it posts `{autopid_data, status}` to the `wican` integration's own webhook, so the WiCAN's usual sensors update over LoRa too. Sensors not in the frame keep their last values. `battery.voltage` goes in as `status.batt_voltage`; other dotted names only reach the event.
+- With a webhook URL set, it posts `{source: "mesh", autopid_data, status}` to the `wican` integration's own webhook, so the WiCAN's usual sensors update over LoRa too. A value older than the `max_age_min` input (default 15 min, 0 = no limit) is left out of the post (it stays in the event), so an old reading is never shown as current. An integration that knows `source: mesh` (2026-12-24) makes a sensor that no frame has carried for its stale time unavailable; older versions keep its last value. `battery.voltage` goes in as `status.batt_voltage`; other dotted names only reach the event.
 
 The webhook call needs this once in `configuration.yaml`:
 

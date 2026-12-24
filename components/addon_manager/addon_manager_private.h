@@ -267,6 +267,16 @@ typedef struct
  *  ADDON_CRASH_LIMIT-th within ADDON_CRASH_WINDOW_MS: disable the add-on. */
 bool addon_crash_record(addon_crashes_t *c, int64_t now_ms);
 
+/** (2026-12-24) Crashes in a row, for `auto_disable_crashes`: a crash that
+ *  comes ADDON_STREAK_RESET_MS or more after the one before starts the
+ *  count again (the add-on ran that long without one). */
+#define ADDON_STREAK_RESET_MS   ADDON_CRASH_WINDOW_MS
+typedef struct
+{
+    int64_t last_ms;            /* the last crash (0: none)               */
+    uint8_t n;                  /* crashes in a row                       */
+} addon_streak_t;
+
 typedef struct
 {
     char    key[ADDON_KEYS_MAX][ADDON_KEY_LEN];
@@ -358,6 +368,9 @@ typedef struct
     addon_mem_t       mem;
     addon_cpu_t       cpu;
     addon_crashes_t   crashes;
+    addon_streak_t    streak;              /* crashes in a row (2026-12-24) */
+    uint8_t           off_by;              /* addon_off_by_t, when disabled */
+    bool              off_saved;           /* its flag file is written      */
     int64_t           started_ms;
     int64_t           restart_ms;          /* 0: none planned             */
     uint32_t          compile_ms;          /* its main file, last start   */
@@ -581,6 +594,10 @@ extern const char ADDON_ACT_MAP[];
  *  none (init, before the settings apply pass). false: @p s is refused,
  *  with the sentence in s->detail. */
 bool addon_reg_hooks(addon_slot_t *s);
+
+/** A disabled add-on (2026-12-24): only its settings are registered, the
+ *  rest is not. false: refused, s->detail says why. */
+bool addon_reg_settings(addon_slot_t *s);
 
 /** @p s stopped, crashed or went to sleep (addon_run, before its VM is
  *  deleted): it takes no more actions, its statuses go false, its values

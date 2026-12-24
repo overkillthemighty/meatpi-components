@@ -379,7 +379,9 @@ PSRAM, <size> bytes compiled in <ms> ms)`.
 A stopped add-on's VM is deleted and its timers go; the event
 `addon.stopped {id, reason}` is published (a declared source: a rule can
 act on it). It starts again 10 s later. Its third crash within 10 minutes
-leaves it `disabled` until the next boot. At sleep every add-on is
+leaves it `disabled` until the next boot, and its `auto_disable_crashes`-th
+crash in a row (2026-12-24, default 3) disables it for good until a user
+enables it (below, "Disable and enable"). At sleep every add-on is
 stopped (`stopped`, `sleep`).
 
 **Internal RAM, zero by construction.** The VMs' heap is PSRAM
@@ -404,11 +406,12 @@ to PSRAM).
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
+| `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
 
-`GET /api/addons` and the two `DELETE` routes below: see the firmware's
-`components/HTTP_API.md` §6e12b.
+`GET /api/addons`, the two `DELETE` routes and the `POST` disable and
+enable below: see the firmware's `components/HTTP_API.md` §6e12b.
 
 ### Settings on install and uninstall (2026-12-18, the API half)
 
@@ -444,8 +447,9 @@ only once the folder is gone, which is at once. An add-on that was never
 loaded (a folder added after boot, or refused) is removed the same way,
 without the stop. The settings deletion is a record of the security log's
 change class (`settings`, detail `addon_<id>`); the uninstall itself is an
-I line (`<id> uninstalled (N files removed, settings kept|deleted)`): the
-log has no event of its own for it.
+I line (`<id> uninstalled (N files removed, settings kept|deleted)`), and
+since 2026-12-24 a record of the security log's change class too
+(`addon_state`, detail `<id> uninstalled`).
 
 **Leftovers.** `leftover_settings` lists the stored sections named
 `addon_<id>` (a valid id) whose folder is not in `/data/addons` (48 sections
@@ -471,6 +475,80 @@ the default 10 is used`, ...). The good values are kept and the repaired
 object is persisted. It is the same check for a section that was kept
 through an uninstall and for an upgrade with a new manifest.
 
+### Disable and enable (2026-12-24)
+
+A disabled add-on stays installed (its files and its saved settings are
+kept) and is not started at boot. The same state is reached three ways:
+a user disables it, the engine disables it after repeated crashes, or the
+old limit (below) stops it until the next boot.
+
+| Route | Answer |
+|---|---|
+| `POST /api/addons/<id>/disable` | stops it now if it runs (the uninstall's stop path, 5 s at most), writes the flag. `200 {"id":"<id>","state":"disabled"}` |
+| `POST /api/addons/<id>/enable` | clears the flag. `200 {"id":"<id>","state":"enabled","restart_needed":true}`: add-ons are read at boot, so it starts after a restart (it is not started live: the registrations are init-time) |
+| `GET /api/addons` | state `disabled` plus `"disabled_by":"user"\|"crashes"`; state `enabled` (enabled again, waits for the restart); its `version`, `crashes`, `reason` and `detail` (the last crash) stay |
+
+Both are idempotent (disabling a disabled add-on, enabling an enabled one:
+`200`). The refusals, word for word (a JSON `{"error": ...}`):
+- `400` `id must be 1 to 15 of a-z, 0-9 and _`; `404` `no add-on with this id`; `404` `no such route` for any other path under `/api/addons/`;
+- `409` `the add-on is uninstalled: it is gone after the next restart` (state `removed`);
+- `409` `another add-on is being uninstalled or disabled: try again`;
+- `409` `the add-on was refused at start, so there is nothing to disable` (state `invalid`; disable only);
+- `500` `the add-on did not stop in time` (the stop took over 5 s); `500` `the add-on is off but its disabled flag could not be saved: it starts again after a restart`; `500` `the add-on's disabled flag could not be removed`.
+
+**Where the flag lives.** A small file in the add-on's own folder,
+`/data/addons/<id>/disabled`, four lines: `by=user|crashes`,
+`crashes=<n>`, `reason=<name>`, `detail=<text>` (the last crash, so the
+page can still say why after a restart; the count is the add-on's crash
+count when it was written, taken up again at boot). Why a file and not a
+key of a settings section: it goes with the folder on an uninstall and a
+reinstall starts clean (no list to keep in step with the folders, no
+section that `leftover_settings` would have to know), and it is read at
+the one place the folder is read, the boot. A file that is empty or
+damaged still means off, by the user.
+
+**A disabled add-on at boot** is not started, and only its settings are
+registered: they stay readable and editable (`/api/settings/addon_<id>`,
+and `DELETE /api/addons/<id>/settings`, which is allowed since it does not
+run). Its statuses, events, actions and values are not registered, so a
+rule that names one finds nothing and loads off with the same W line as
+for an add-on that is not installed (event_manager: `unknown action`).
+`GET /api/addons` lists it without its hooks. A disable of a running
+add-on does not unregister anything until the next restart (the
+registrations are init-time): its statuses go false and its actions are
+refused, as for a crashed one. Disable also takes an add-on held by
+recovery mode (state `skipped`).
+
+**Crashes.** The old limit stays: the third crash within 10 minutes stops
+an add-on until the next boot (state `disabled`, `disabled_by` `crashes`,
+no flag written). New, the setting `auto_disable_crashes` (below): that
+many crashes **in a row** disable it for good, with the flag, `reason` and
+`detail` of the last crash, an `addon.stopped` event, and a record in the
+security log. A crash 10 minutes or more after the one before starts the
+count again at 1 (the add-on ran that long without one); the count is in
+memory, so a restart starts it again, and the flag is what lasts. Where
+both limits hold at the same crash the lasting one wins. `0` turns the new
+rule off; the old limit stays.
+
+**Recovery mode and the auto disable do not fight.** Recovery mode
+(`restart_tracker`) holds **every** add-on after the device itself
+restarted too often: state `skipped`, reason `recovery`, nothing is
+started, and it ends when a user clears it. The auto disable acts on one
+add-on whose VM keeps failing while the device stays up. While recovery
+holds, nothing runs, so nothing crashes and nothing is counted; when it is
+cleared, an add-on the engine disabled stays disabled until a user enables
+it. A held add-on keeps its own state name (`skipped`), so the two read
+differently in the list. The hold is not removed.
+
+**Security log** (change class, event `addon_state`, detail `<id> <what>`):
+`disabled`, `enabled` (both over `http`), `auto_disabled` (`device`) and
+`uninstalled` (`http`; the uninstall had no record of its own before).
+Only an enable or a disable that changed something is recorded.
+
+**A settings change on a running add-on takes effect after a restart**: a
+`PUT /api/settings/addon_<id>` is saved at once and answers
+`pending_reboot:true`; the add-on keeps the values it started with.
+
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
@@ -493,9 +571,17 @@ component's init since 2026-12-17). `BE_VM_OBSERVABILITY_SAMPLING` is 13
 
 ## Settings
 
-The engine has none: an add-on runs when its folder is there. An add-on
-with `settings` in its manifest gets a descriptor of its own,
-`addon_<id>` (above).
+The engine has one (2026-12-24), in the section `addons` (not
+`addon_manager`: a section named `addon_<word>` is taken for the saved
+settings of an add-on called `<word>`, and would be listed as a leftover):
+
+| Key | Type | Default | What |
+|---|---|---|---|
+| `auto_disable_crashes` | int 0 to 20 | 3 | crashes in a row after which the engine disables an add-on for good; `0` = never (the old limit of three in 10 minutes stays). A change is applied at the next boot, like every section |
+
+An add-on with `settings` in its manifest gets a descriptor of its own,
+`addon_<id>` (above). A change to it while the add-on runs is saved at once
+and takes effect after a restart (`PUT` answers `pending_reboot:true`).
 
 ## Memory footprint
 
@@ -526,7 +612,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (64 tests, under AddressSanitizer and
+`host_test/` (79 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -625,6 +711,36 @@ null, a list and `1e999` for an int with the exact sentence, a number for
 a bool, a text of 9 bytes for 8, a number for a text; one bad value among
 good ones leaves the good ones). settings_manager's own host suite has 7
 tests for `on_stored` and the stored list and remove (75 in all).
+
+Disable and enable (2026-12-24, `test_disable.c`, 15 tests): the crash
+streak (trips at the limit: 3, 1 and the top of the range, 20; a gap of
+10 minutes without a crash starts the count again, one millisecond short
+of it does not, crashes spread wider never reach 3; `0` never trips and the
+counter holds at 255; and the old limit beside it: both trip together in
+a quick loop, only the old one with the new off, only the new one when the
+crashes are 6 minutes apart); the flag file's text (written and read back
+for `crashes` and `user`, the longest detail with a newline and a tab in
+it as one line, a buffer too small gets nothing); what a boot makes of a
+flag (a saved one, CRLF lines and a missing count, an empty file, a file
+that is not ours, `by=other`, a count of 999999 held at 65535, an unknown
+reason, a detail too long for a slot skipped); the reason names both ways;
+the plan of a disable (a running and a crashed add-on are stopped, the idle
+states only get the flag, a disabled one with its flag is a no-op, one the
+engine stopped until the next boot is made lasting) and of an enable (a
+disabled one, one waiting for the restart, one never disabled, a stale
+flag on a refused add-on); every refusal with its exact sentence (404,
+the 409 for `removed`, for a busy uninstall and for a refused add-on, and
+the two 500 sentences); the JSON answer (with and without
+`restart_needed`, the 15-character id, a buffer too small); the routes
+(`disable`, `enable`, with a query; `disabled`, a trailing slash, `Disable`,
+an empty id are no route; the old two unchanged); the security log
+detail (the four words, the longest id and word within the 31 characters
+the record keeps, a cut one); and `disabled_by` in an add-on's part of
+`GET /api/addons` (`user`, `crashes`; none for a recovery hold, a running
+or an enabled add-on) with the state names. The glue (the flag file's
+I/O, the stop on the `addon_run` task, the handler, the audit calls) runs
+on the device. security_log's host suite checks the new event's name and
+class.
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the

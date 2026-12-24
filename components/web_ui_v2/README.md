@@ -2056,7 +2056,14 @@ self-test cards of System > Maintenance, 2026-10-28, the same pattern),
 `share.js` (the Share dialog of Automate > Parameters, 2026-12-15: loaded
 by its button), `led.js` (the Status LED page, 2026-12-15) and `addons.js`
 (the Add-ons page, 2026-12-18: installed add-ons with Uninstall, keep or delete settings,
-and saved settings with no add-on; `/api/addons`).
+and saved settings with no add-on; `/api/addons`; 2026-12-24: a Disable or Enable
+button on each row (`POST /api/addons/<id>/disable`, `/enable`; after Enable the
+toast says it starts after a restart), the state in words ("Disabled by you",
+"Disabled after N crashes: <reason>", "Held by recovery" for the recovery
+hold, "Removed, gone after restart"), Uninstall and Delete in the page's
+ghost-danger style like the other delete buttons, and a hint that a newly
+installed add-on shows after a restart). The security log page has a word for
+the new `addon_state` event.
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 

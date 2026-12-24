@@ -19,6 +19,7 @@ idf_component_register(
          "test_sbuf.c"
          "test_logsd.c"
          "test_uninstall.c"
+         "test_disable.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
@@ -35,6 +36,7 @@ idf_component_register(
          "${comp_dir}/addon_logger_core.c"
          "${comp_dir}/addon_sd_core.c"
          "${comp_dir}/addon_settings_check.c"
+         "${comp_dir}/addon_disable_core.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )

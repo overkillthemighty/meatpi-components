@@ -577,8 +577,7 @@ char *hw_payload_build(bool full_mode)
     char **autopid_cache = full_mode ? NULL : &s_prev_autopid;
     char **config_cache = full_mode ? NULL : &s_prev_config;
 
-    /* a fresh registration wants the complete state, not a diff against a
-       previous HA's baseline */
+    /* a fresh registration wants the complete state, not a diff */
     /* the autopid baseline survives a resync for one purpose: the values
        that went away since it still go out as null (a push nobody took
        is followed by a full one, which would otherwise lose them) */
@@ -602,6 +601,8 @@ char *hw_payload_build(bool full_mode)
     }
 
     cJSON_AddNumberToObject(root, "schema", HW_PAYLOAD_SCHEMA);
+    /* whole state (full mode or a resync): a value left out has none */
+    cJSON_AddBoolToObject(root, "snapshot", full);
 
     /* status */
     cJSON *status = build_status();

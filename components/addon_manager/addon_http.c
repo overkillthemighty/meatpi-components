@@ -22,14 +22,16 @@
 
 /**
  * @file addon_http.c
- * @brief GET /api/addons (and the route of DELETE /api/addons/<id>, whose
- *        handler is addon_uninstall.c): every add-on the engine found, its state, why
- *        it stopped, its PSRAM and its CPU duty, and what it offers the
+ * @brief GET /api/addons (and the routes of DELETE /api/addons/<id>, whose
+ *        handler is addon_uninstall.c, and of POST ./disable and
+ *        ./enable, addon_disable.c): every add-on the engine found, its
+ *        state, why it stopped, its PSRAM and its CPU duty, and what it offers the
  *        firmware (its statuses, actions, values and settings). Written
  *        without cJSON, one chunk an add-on.
  */
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
+#include "addon_disable.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -150,6 +152,9 @@ esp_err_t addon_http_register(void)
         /* uninstall, and the saved settings (addon_uninstall.c) */
         { .uri = "/api/addons/*", .method = HTTP_DELETE,
           .handler = addon_delete_handler },
+        /* disable and enable (2026-12-24, addon_disable.c) */
+        { .uri = "/api/addons/*", .method = HTTP_POST,
+          .handler = addon_toggle_handler },
     };
 
     esp_err_t err = http_server_manager_register_handlers(

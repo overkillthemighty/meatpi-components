@@ -72,10 +72,28 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
     const char *rest = p + n;
     addon_route_t r = ADDON_ROUTE_UNINSTALL;
 
-    if (strncmp(rest, "/settings", 9) == 0 && (rest[9] == '\0' || rest[9] == '?'))
+    static const struct
     {
-        r = ADDON_ROUTE_SETTINGS;
-        rest += 9;
+        const char    *tail;
+        addon_route_t  route;
+    } TAILS[] =
+    {
+        { "/settings", ADDON_ROUTE_SETTINGS },
+        { "/disable", ADDON_ROUTE_DISABLE },    /* 2026-12-24 */
+        { "/enable", ADDON_ROUTE_ENABLE },
+    };
+
+    for (size_t i = 0; i < sizeof(TAILS) / sizeof(TAILS[0]); i++)
+    {
+        size_t tl = strlen(TAILS[i].tail);
+
+        if (strncmp(rest, TAILS[i].tail, tl) == 0 &&
+            (rest[tl] == '\0' || rest[tl] == '?'))
+        {
+            r = TAILS[i].route;
+            rest += tl;
+            break;
+        }
     }
 
     if (*rest == '?')
