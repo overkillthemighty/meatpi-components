@@ -99,6 +99,13 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
         }
     }
 
+    if (a->state == ADDON_STATE_INVALID && a->flag_saved)
+    {
+        /* refused at load with a disabled flag still on its folder: the
+           page offers Enable to clear it (2026-12-24) */
+        put(o, ",\"disabled_flag\":true");
+    }
+
     put(o, ",\"psram\":{\"used\":%u,\"peak\":%u,\"cap\":%u}",
         (unsigned)a->psram_used, (unsigned)a->psram_peak,
         (unsigned)a->psram_cap);

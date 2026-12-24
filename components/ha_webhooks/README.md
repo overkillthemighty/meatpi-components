@@ -37,11 +37,17 @@ identical on every product built from the V6 core.
 - **Payload contract.** Byte-verified against the live HACS integration
   (`coordinator.py handle_webhook_data`); contract-v2 shape 2026-07-11:
   `{schema:1, snapshot, status, autopid_data, config}` with
-  `snapshot` (2026-12-24) true when the body is the whole state (`full` mode or a resync) AND every section that mode carries was built (a failed
-  autopid snapshot, config or status build sends false: a value left out is then not a value that
-  went away; no fix means no `gps`, which is normal and does not count), so a
-  receiver may read a value left out as "no value"; false in a `changed` diff, where a value
-  left out is unchanged (a value that went away is sent as null); older firmware omits it. And
+  `snapshot` (2026-12-24) true when the body is the whole state (`full` mode
+  or a resync) AND no section that mode carries FAILED to build (a status
+  build, an autopid snapshot or a config parse that failed, or an out of
+  memory: then false, so a value left out is not read as one that went
+  away). A section that is absent because there is nothing to send (a
+  device without an auto_pid config, an engine that is not running, no GPS
+  fix) does not count: its absence means "no value". So a receiver may read
+  a value left out of a snapshot as "no value"; false in a `changed` diff,
+  where a value left out is unchanged (a value that went away is sent as
+  null); older firmware omits it. The decision is pure
+  (`ha_webhooks_snapshot.c`, host-tested). And
   `status.device_id/fw_version/hw_version` GUARANTEED every push (diff
   mode overlays them back after the diff: HA's identity check + update
   entity read them). `status` also carries `device_type`, `mdns`,
@@ -284,7 +290,11 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 21 tests; the four of
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 23 tests; the two of 2026-12-24
+  in `test_snapshot.c` (what a getter's answer means: built, absent for
+  OK without data, INVALID_STATE or NOT_FOUND, failed for NO_MEM or FAIL;
+  `snapshot` true for a full body with all sections or with the config or
+  data absent, false when one failed or in a diff); the four of
   2026-12-16 in `test_main.c`: a value that went away goes out as null
   once, not again, and not over a key the diff already has, and again in
   the full push after a lost one; the two of

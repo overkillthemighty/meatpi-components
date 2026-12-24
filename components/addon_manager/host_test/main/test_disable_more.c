@@ -182,3 +182,64 @@ void test_disable_list_restart_and_streak(void)
                                      "\"crashes_in_a_row\":5"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"crashes\":9"));
 }
+
+/* second review (2026-12-24): the lifetime count and the streak are kept
+   apart in the flag file */
+void test_disable_flag_keeps_total_and_streak_apart(void)
+{
+    addon_flag_t f;
+    addon_flag_t g;
+    char buf[ADDON_FLAG_MAX];
+
+    memset(&f, 0, sizeof(f));
+    f.by = ADDON_OFF_CRASHES;
+    f.crashes = 9;
+    f.streak = 5;
+    f.reason = ADDON_REASON_CPU;
+    size_t n = addon_flag_format(&f, buf, sizeof(buf));
+
+    TEST_ASSERT_NOT_NULL(strstr(buf, "crashes=9\nstreak=5\n"));
+    addon_flag_parse(buf, n, &g);
+    TEST_ASSERT_EQUAL(9, g.crashes);
+    TEST_ASSERT_EQUAL(5, g.streak);
+
+    /* a flag of the first version has no streak line: its crashes= was
+       the streak */
+    static const char OLD[] = "by=crashes\ncrashes=4\nreason=oom\ndetail=x\n";
+
+    addon_flag_parse(OLD, sizeof(OLD) - 1, &g);
+    TEST_ASSERT_EQUAL(4, g.crashes);
+    TEST_ASSERT_EQUAL(4, g.streak);
+
+    /* one by the user has no streak to carry over; a streak of 999 holds
+       at 255 */
+    static const char USER[] = "by=user\ncrashes=4\n";
+
+    addon_flag_parse(USER, sizeof(USER) - 1, &g);
+    TEST_ASSERT_EQUAL(0, g.streak);
+    addon_flag_parse("by=crashes\ncrashes=70000\nstreak=999\n", 36, &g);
+    TEST_ASSERT_EQUAL(65535, g.crashes);
+    TEST_ASSERT_EQUAL(255, g.streak);
+}
+
+void test_disable_list_flag_on_a_refused_addon(void)
+{
+    static char buf[4096];
+    addon_info_t a;
+
+    memset(&a, 0, sizeof(a));
+    snprintf(a.id, sizeof(a.id), "demo");
+    a.state = ADDON_STATE_INVALID;
+    part(&a, buf, sizeof(buf));
+    TEST_ASSERT_NULL(strstr(buf, "disabled_flag"));
+
+    a.flag_saved = true;
+    part(&a, buf, sizeof(buf));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"disabled_flag\":true"));
+
+    /* only a refused add-on says it */
+    a.state = ADDON_STATE_DISABLED;
+    a.disabled_by = ADDON_OFF_USER;
+    part(&a, buf, sizeof(buf));
+    TEST_ASSERT_NULL(strstr(buf, "disabled_flag"));
+}

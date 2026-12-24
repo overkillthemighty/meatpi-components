@@ -495,15 +495,15 @@ Both are idempotent (disabling a disabled add-on, enabling an enabled one:
 - `409` `the add-on is uninstalled: it is gone after the next restart` (state `removed`);
 - `409` `another add-on is being uninstalled or disabled: try again`;
 - `409` `the add-on was refused at start, so there is nothing to disable` (state `invalid`; disable only);
-- `409` `the add-on is being disabled: try again` (enable only, while a disable or the engine's own auto disable is under way);
-- `500` `the add-on did not stop in time, but it stays off after a restart` (the flag is written before the stop, so a stop that took over 9 s leaves the add-on off after a restart); `500` `the disabled flag could not be saved, so the add-on was not disabled` (nothing was stopped); `500` `the add-on's disabled flag could not be removed`.
+- `409` `the add-on is being disabled: try again` (enable only, and only in the instant the engine's own auto disable is under way; a user's disable that is running is the `another add-on ...` 409 above);
+- `500` `the add-on did not stop in time, but it stays off after a restart` (the flag is written before the stop, so a stop that took over 9 s leaves the add-on off after a restart); `500` `the disabled flag could not be saved, so the add-on was not disabled` (nothing was stopped; an add-on the engine had already stopped until restart stays so); `500` `the add-on could not be asked to stop, so it was not disabled: try again` (the stop was never queued: this call's flag is deleted again and the previous state restored); `500` `the add-on's disabled flag could not be removed`.
 
 **Where the flag lives.** A small file in the add-on's own folder,
-`/data/addons/<id>/disabled`, four lines: `by=user|crashes`,
-`crashes=<n>`, `reason=<name>`, `detail=<text>` (the last crash, so the
-page can still say why after a restart; `crashes` is the crashes in a row
-that tripped an auto disable, or the add-on's crash count for a disable by
-the user, taken up again at boot). Why a file and not a
+`/data/addons/<id>/disabled`, five lines: `by=user|crashes`,
+`crashes=<n>`, `streak=<n>`, `reason=<name>`, `detail=<text>` (the last crash, so the
+page can still say why after a restart; `crashes` is the add-on's crash count since boot and `streak` the crashes in a
+row that tripped an auto disable, each taken up again at boot in its own
+field; a flag written before `streak` existed holds the streak in `crashes`). Why a file and not a
 key of a settings section: it goes with the folder on an uninstall and a
 reinstall starts clean (no list to keep in step with the folders, no
 section that `leftover_settings` would have to know), and it is read at
@@ -515,8 +515,8 @@ registered: they stay readable and editable (`/api/settings/addon_<id>`;
 `DELETE /api/addons/<id>/settings` is `409` for any installed add-on). Its
 id and the names of its statuses stay reserved: an add-on that loads after it
 and claims one is refused as for any taken name (a disabled add-on that loads
-after a claimant is refused instead). Its statuses, events, actions and values are not registered, so a
-rule that names one finds nothing and loads off with the same W line as
+after a claimant is refused instead). Its statuses, events, actions and values are
+not registered, so a rule that names one finds nothing and loads off with the same W line as
 for an add-on that is not installed (event_manager: `unknown action`).
 `GET /api/addons` lists it after a boot with its `settings` name and no
 statuses, actions or values. A disable of a running add-on does not
@@ -524,6 +524,11 @@ unregister anything until the next restart (the registrations are
 init-time): it keeps listing them, its statuses go false and its actions
 are refused, as for a crashed one. Disable also takes an add-on held by
 recovery mode (state `skipped`).
+
+An add-on refused at load that still has a flag file lists
+`"disabled_flag":true`, and the page then offers Enable, which clears the
+flag. The flag is not cleared by itself: a manifest fixed later would
+otherwise start an add-on the user had turned off.
 
 **Crashes.** The setting `auto_disable_crashes` (below, default 3): that
 many crashes **in a row** disable an add-on for good, with the flag (written
@@ -629,7 +634,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (84 tests, under AddressSanitizer and
+`host_test/` (86 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -729,7 +734,7 @@ a bool, a text of 9 bytes for 8, a number for a text; one bad value among
 good ones leaves the good ones). settings_manager's own host suite has 7
 tests for `on_stored` and the stored list and remove (75 in all).
 
-Disable and enable (2026-12-24, `test_disable.c` and `test_disable_more.c`, 20 tests): the crash
+Disable and enable (2026-12-24, `test_disable.c` and `test_disable_more.c`, 22 tests): the crash
 streak (trips at the limit: 3, 1 and the top of the range, 20; a gap of
 10 minutes without a crash starts the count again, one millisecond short
 of it does not, crashes spread wider never reach 3; `0` never trips and the
@@ -759,7 +764,7 @@ I/O, the stop on the `addon_run` task, the handler, the audit calls) runs
 on the device. security_log's host suite checks the new event's name and
 class.
 
-After review (`test_disable_more.c`, 5 tests): the crash verdict (limit 5:
+After review (`test_disable_more.c`, 7 tests; the last two from the second review: the flag keeps the total and the streak apart and reads a flag without `streak`, and `disabled_flag` in the list of a refused add-on): the crash verdict (limit 5:
 restart at crashes 1 to 4, disabled at the 5th, the total still counted;
 limit 3: disabled at the 3rd; limit 20; a clean run of 10 minutes starts the
 count again; limit 0: the old limit stops it at the 3rd, not three spread

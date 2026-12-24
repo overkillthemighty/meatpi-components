@@ -23,6 +23,8 @@ void test_pace_slower_than_the_interval(void);
 void test_pace_after_a_slow_push(void);
 void test_pace_asked_for_early(void);
 void test_pace_interval_changed(void);
+void test_snapshot_outcome_of_a_getter(void);
+void test_snapshot_whole_decision(void);
 
 void setUp(void)
 {
@@ -662,5 +664,7 @@ void app_main(void)
     RUN_TEST(test_gone_nothing_to_add);
     RUN_TEST(test_gone_skips_keys_already_in_the_diff);
     RUN_TEST(test_gone_after_a_lost_push);
+    RUN_TEST(test_snapshot_outcome_of_a_getter);
+    RUN_TEST(test_snapshot_whole_decision);
     UNITY_END();
 }

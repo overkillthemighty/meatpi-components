@@ -314,6 +314,21 @@ void  hw_payload_resync(void);
  *  allocation failure; the caller frees it. */
 cJSON *hw_status_build(void);
 
+/** How one section of a push body came out (2026-12-24). */
+typedef enum
+{
+    HW_SECTION_BUILT,           /* in the body                              */
+    HW_SECTION_ABSENT,          /* nothing to send: not a failure           */
+    HW_SECTION_FAILED,          /* out of memory, a parse that failed       */
+} hw_section_t;
+
+/** The outcome of a getter that answered @p err and has data or not. */
+hw_section_t hw_section_outcome(esp_err_t err, bool have_data);
+
+/** `snapshot` may be true: @p full and no section of @p sections FAILED
+ *  (ha_webhooks_snapshot.c, pure). */
+bool hw_snapshot_whole(bool full, const hw_section_t *sections, size_t n);
+
 /* ---- gzip (ha_webhooks_gzip.c) -------------------------------------------- */
 
 uint8_t *hw_gzip(const char *in, size_t in_len, size_t *out_len);

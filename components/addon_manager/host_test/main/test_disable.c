@@ -177,7 +177,7 @@ void test_disable_flag_text(void)
 
     size_t n = addon_flag_format(&f, buf, sizeof(buf));
 
-    TEST_ASSERT_EQUAL_STRING("by=crashes\ncrashes=3\nreason=exception\n"
+    TEST_ASSERT_EQUAL_STRING("by=crashes\ncrashes=3\nstreak=0\nreason=exception\n"
                              "detail=boom: value_error\n", buf);
     TEST_ASSERT_EQUAL(strlen(buf), n);
 
@@ -191,7 +191,7 @@ void test_disable_flag_text(void)
     memset(&f, 0, sizeof(f));
     f.by = ADDON_OFF_USER;
     n = addon_flag_format(&f, buf, sizeof(buf));
-    TEST_ASSERT_EQUAL_STRING("by=user\ncrashes=0\nreason=\ndetail=\n", buf);
+    TEST_ASSERT_EQUAL_STRING("by=user\ncrashes=0\nstreak=0\nreason=\ndetail=\n", buf);
     addon_flag_parse(buf, n, &g);
     TEST_ASSERT_EQUAL(ADDON_OFF_USER, g.by);
     TEST_ASSERT_EQUAL(ADDON_REASON_NONE, g.reason);

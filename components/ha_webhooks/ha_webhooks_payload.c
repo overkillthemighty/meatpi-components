@@ -328,14 +328,11 @@ char *hw_payload_build(bool full_mode)
        normally carries was built (a failed build leaves a value out that a
        receiver would then read as gone); a GPS section without a fix is
        normal and does not count */
-    bool whole = full;
+    hw_section_t outcome[3];            /* status, autopid_data, config */
 
     cJSON *status = hw_status_build();
 
-    if (status == NULL)
-    {
-        whole = false;
-    }
+    outcome[0] = (status != NULL) ? HW_SECTION_BUILT : HW_SECTION_FAILED;
 
     add_section(root, "status", status, full, status_cache, false);
 
@@ -389,9 +386,12 @@ char *hw_payload_build(bool full_mode)
     /* autopid_data */
     cJSON *data = NULL;
 
-    if (autopid_snapshot(&data) != ESP_OK)
+    esp_err_t data_err = autopid_snapshot(&data);
+
+    outcome[1] = hw_section_outcome(data_err, data != NULL);
+
+    if (data_err != ESP_OK)
     {
-        whole = false;              /* out of memory, say */
         cJSON_Delete(data);
         data = NULL;
     }
@@ -412,16 +412,21 @@ char *hw_payload_build(bool full_mode)
     cJSON *cfg = (cfg_err == ESP_OK && cfg_json != NULL)
                  ? cJSON_Parse(cfg_json) : NULL;
 
+    /* no config at all (a device without a car profile) is not a failure;
+       a config that did not parse is */
+    outcome[2] = hw_section_outcome(cfg_err, cfg_json != NULL);
+
+    if (outcome[2] == HW_SECTION_BUILT && cfg == NULL)
+    {
+        outcome[2] = HW_SECTION_FAILED;
+    }
+
     free(cfg_json);
 
     if (cfg != NULL)
     {
         add_section(root, "config", cfg, full, config_cache, false);
         cJSON_Delete(cfg);
-    }
-    else
-    {
-        whole = false;
     }
 
     /* gps (contract §5.4 -> HA's device_tracker); omitted without a
@@ -433,7 +438,7 @@ char *hw_payload_build(bool full_mode)
         add_gps_section(root, gps, full);
     }
 
-    if (full && !whole)
+    if (full && !hw_snapshot_whole(full, outcome, 3))
     {
         (void)cJSON_ReplaceItemInObjectCaseSensitive(
             root, "snapshot", cJSON_CreateBool(false));

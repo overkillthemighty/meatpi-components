@@ -30,7 +30,7 @@
  * folder, /data/addons/<id>/disabled: it goes with the folder on an
  * uninstall, a reinstall starts clean, and no second list has to be kept
  * in step with the folders. Its lines: `by=user|crashes`, `crashes=<n>`,
- * `reason=<name>`, `detail=<text>` (the last crash, kept for the page).
+ * `streak=<n>`, `reason=<name>`, `detail=<text>` (the last crash, kept for the page).
  *
  * The pure half (addon_disable_core.c) is host-tested: the crash streak,
  * the flag's text, the plan of a POST and its JSON, the audit details.
@@ -60,6 +60,8 @@
 #define ADDON_ERR_FLAG_WRITE \
     "the disabled flag could not be saved, so the add-on was not disabled"
 #define ADDON_ERR_GOING_OFF "the add-on is being disabled: try again"
+#define ADDON_ERR_NOT_QUEUED \
+    "the add-on could not be asked to stop, so it was not disabled: try again"
 #define ADDON_ERR_FLAG_CLEAR "the add-on's disabled flag could not be removed"
 
 /* ---- addon_disable_core.c (pure) ------------------------------------- */
@@ -89,7 +91,8 @@ addon_crash_verdict_t addon_crash_judge(addon_crashes_t *c, addon_streak_t *st,
 typedef struct
 {
     addon_off_by_t by;
-    uint16_t       crashes;     /* the add-on's crash count when it was set */
+    uint16_t       crashes;     /* the add-on's crashes since boot, when set */
+    uint8_t        streak;      /* the crashes in a row that tripped it    */
     addon_reason_t reason;      /* the last crash's, or ADDON_REASON_NONE  */
     char           detail[ADDON_DETAIL_LEN];
 } addon_flag_t;

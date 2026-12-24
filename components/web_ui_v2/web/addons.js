@@ -5,7 +5,7 @@
    page, card, banner, api, tryGet, toast, modal, confirmModal) and registers
    PAGES.__addons.
    API (addon_manager): GET /api/addons {addons:[{id,version,state,reason,
-   detail,crashes,disabled_by,crashes_in_a_row}],leftover_settings:[{id,bytes}]};
+   detail,crashes,disabled_by,crashes_in_a_row,disabled_flag}],leftover_settings:[{id,bytes}]};
    DELETE /api/addons/<id>?settings=keep|delete;
    DELETE /api/addons/<id>/settings;
    POST /api/addons/<id>/disable and /enable (2026-12-24: {id,state,
@@ -68,9 +68,12 @@ PAGES.__addons=async(view)=>{
     /* a stop until the next boot (restart) is not a lasting disable: Disable
        makes it one; a refused add-on has nothing to disable */
     const off=a.state==="disabled"&&a.disabled_by!=="restart";
+    /* a refused add-on has nothing to disable, but a flag left on its folder
+       can be cleared (the list says so: disabled_flag) */
+    const bad=a.state==="invalid";
     return h("div",{style:"display:flex;gap:6px;justify-content:flex-end"},
-      a.state==="invalid"?"":h("button",{class:"btn sm",onclick:()=>toggle(a,off)},
-        off?"Enable":"Disable"),
+      bad&&!a.disabled_flag?"":h("button",{class:"btn sm",
+        onclick:()=>toggle(a,off||bad)},off||bad?"Enable":"Disable"),
       h("button",{class:"btn sm danger",onclick:()=>ask(a)},"Uninstall"));
   };
   async function paint(){

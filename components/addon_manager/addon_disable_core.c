@@ -101,8 +101,9 @@ size_t addon_flag_format(const addon_flag_t *f, char *buf, size_t cap)
 
     detail[i] = '\0';
 
-    int w = snprintf(buf, cap, "by=%s\ncrashes=%u\nreason=%s\ndetail=%s\n",
+    int w = snprintf(buf, cap, "by=%s\ncrashes=%u\nstreak=%u\nreason=%s\ndetail=%s\n",
                      addon_off_by_name(f->by), (unsigned)f->crashes,
+                     (unsigned)f->streak,
                      addon_reason_name(f->reason), detail);
 
     return (w > 0 && (size_t)w < cap) ? (size_t)w : 0;
@@ -111,6 +112,7 @@ size_t addon_flag_format(const addon_flag_t *f, char *buf, size_t cap)
 void addon_flag_parse(const char *text, size_t len, addon_flag_t *out)
 {
     size_t pos = 0;
+    bool have_streak = false;
 
     memset(out, 0, sizeof(*out));
     out->by = ADDON_OFF_USER;
@@ -157,6 +159,13 @@ void addon_flag_parse(const char *text, size_t len, addon_flag_t *out)
 
             out->crashes = (c > UINT16_MAX) ? UINT16_MAX : (uint16_t)c;
         }
+        else if (kn == 6 && strncmp(line, "streak", 6) == 0)
+        {
+            unsigned long k = strtoul(val, NULL, 10);
+
+            out->streak = (k > UINT8_MAX) ? UINT8_MAX : (uint8_t)k;
+            have_streak = true;
+        }
         else if (kn == 6 && strncmp(line, "reason", 6) == 0)
         {
             out->reason = addon_reason_from_name(val);
@@ -165,6 +174,14 @@ void addon_flag_parse(const char *text, size_t len, addon_flag_t *out)
         {
             memcpy(out->detail, val, vn + 1);
         }
+    }
+
+    /* a flag of the first version (no streak line) held the streak in
+       `crashes` (2026-12-24) */
+    if (!have_streak && out->by == ADDON_OFF_CRASHES)
+    {
+        out->streak = (out->crashes > UINT8_MAX) ? UINT8_MAX
+                                                 : (uint8_t)out->crashes;
     }
 }
 

@@ -126,7 +126,8 @@ esp_err_t addon_send_error(struct httpd_req *req, const char *status,
 /** The engine stops add-on @p slot and marks it removed (addon_manager.c):
  *  any task but addon_run's; waits for it (9 s at worst: 3 to queue, 6 to
  *  finish). ESP_ERR_INVALID_STATE while another removal runs,
- *  ESP_ERR_TIMEOUT when it did not stop. */
+ *  ESP_ERR_TIMEOUT when it was queued but did not finish, ESP_FAIL when it
+ *  never was queued (nothing will run). */
 esp_err_t addon_manager_remove(uint8_t slot);
 
 /** The `addon.stopped` source, declared at init; its event (addon_events.c). */

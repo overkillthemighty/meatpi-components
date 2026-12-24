@@ -132,8 +132,7 @@ bool addon_off_load(addon_slot_t *s)
 
     if (f.by == ADDON_OFF_CRASHES)
     {
-        /* the flag holds the crashes in a row that tripped it */
-        s->streak.n = (f.crashes > UINT8_MAX) ? UINT8_MAX : (uint8_t)f.crashes;
+        s->streak.n = f.streak;         /* the crashes in a row that tripped it */
     }
 
     s->reason = f.reason;
@@ -148,7 +147,8 @@ esp_err_t addon_off_save(addon_slot_t *s)
     addon_flag_t f = { .by = (addon_off_by_t)s->off_by };
 
     addon_lock();
-    f.crashes = (f.by == ADDON_OFF_CRASHES) ? s->streak.n : s->crashes.total;
+    f.crashes = s->crashes.total;
+    f.streak = (f.by == ADDON_OFF_CRASHES) ? s->streak.n : 0;
     f.reason = s->reason;
     snprintf(f.detail, sizeof(f.detail), "%s", s->detail);
     addon_unlock();
@@ -252,6 +252,21 @@ static esp_err_t answer(httpd_req_t *req, const addon_slot_t *s, int restart)
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
+/* a disable that is not made: its off state and flag as they were */
+static void rollback(addon_slot_t *s, uint8_t was, bool was_saved,
+                     bool delete_flag)
+{
+    if (delete_flag)
+    {
+        (void)off_clear(s);
+    }
+
+    addon_lock();
+    s->off_by = was;
+    s->off_saved = was_saved;
+    addon_unlock();
+}
+
 static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
                             const addon_op_plan_t *plan)
 {
@@ -263,7 +278,11 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
     /* the intent first (2026-12-24): the flag, then the stop. A stop that
        times out leaves the add-on off after a restart, and the queued stop
        finds its flag */
+    /* what this call changes is put back as it was when it is not made; the
+       flag file is deleted only if this call wrote it (a disable of an
+       add-on that has one is a no-op, so it is always this call) */
     uint8_t was = s->off_by;
+    bool was_saved = s->off_saved;
 
     addon_lock();
     s->off_by = ADDON_OFF_USER;
@@ -271,9 +290,7 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
 
     if (addon_off_save(s) != ESP_OK)
     {
-        addon_lock();
-        s->off_by = was;
-        addon_unlock();
+        rollback(s, was, was_saved, false);
         addon_off_audit(s->man.id, ADDON_AUDIT_DISABLE_UNSAVED, true);
         return addon_send_error(req, "500 Internal Server Error",
                                 ADDON_ERR_FLAG_WRITE);
@@ -281,15 +298,15 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
 
     esp_err_t err = addon_manager_disable(addon_slot_index(s));
 
-    if (err == ESP_ERR_INVALID_STATE)
+    if (err == ESP_ERR_INVALID_STATE || err == ESP_FAIL)
     {
-        /* another stop got there first: this one is not made */
-        (void)off_clear(s);
-        addon_lock();
-        s->off_by = was;
-        s->off_saved = false;
-        addon_unlock();
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        /* another stop got there first, or this one was never queued: the
+           stop did not start, so this disable is not made */
+        rollback(s, was, was_saved, !was_saved);
+        return (err == ESP_FAIL)
+            ? addon_send_error(req, "500 Internal Server Error",
+                               ADDON_ERR_NOT_QUEUED)
+            : addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
     }
 
     addon_off_audit(s->man.id, ADDON_AUDIT_DISABLED, true);
@@ -352,9 +369,11 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
         addon_lock();
         st = s->state;
         saved = s->off_saved;
-        /* it still runs and its off flag is set: a disable or the engine's
-           own is under way */
-        going_off = (s->off_by != ADDON_OFF_NONE) &&
+        /* the engine's own disable is in flight (addon_crash.c sets off_by
+           before it publishes the state). A user's disable is the busy flag,
+           which the plan refuses before this; nothing else sets it, so an
+           enable is never held for a stop that is not running */
+        going_off = (s->off_by == ADDON_OFF_CRASHES) &&
                     (st == ADDON_STATE_RUNNING || st == ADDON_STATE_CRASHED);
         addon_unlock();
     }

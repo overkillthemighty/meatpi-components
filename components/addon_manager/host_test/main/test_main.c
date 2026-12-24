@@ -114,6 +114,8 @@ void test_disable_judge_zero_keeps_the_old_limit(void);
 void test_disable_plan_going_off(void);
 void test_disable_audit_failures(void);
 void test_disable_list_restart_and_streak(void);
+void test_disable_flag_keeps_total_and_streak_apart(void);
+void test_disable_list_flag_on_a_refused_addon(void);
 
 void setUp(void)
 {
@@ -210,5 +212,7 @@ void app_main(void)
     RUN_TEST(test_disable_plan_going_off);
     RUN_TEST(test_disable_audit_failures);
     RUN_TEST(test_disable_list_restart_and_streak);
+    RUN_TEST(test_disable_flag_keeps_total_and_streak_apart);
+    RUN_TEST(test_disable_list_flag_on_a_refused_addon);
     UNITY_END();
 }

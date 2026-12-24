@@ -435,8 +435,12 @@ static esp_err_t retire(uint8_t slot, uint8_t kind)
 
     (void)xSemaphoreTake(s_rm_done, 0);     /* a late give of a timed out one */
 
-    if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) == pdTRUE &&
-        xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) == pdTRUE)
+    if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
+    {
+        err = ESP_FAIL;                 /* never queued: nothing will run */
+    }
+    else if (xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) ==
+             pdTRUE)
     {
         err = ESP_OK;
     }

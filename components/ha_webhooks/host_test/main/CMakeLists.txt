@@ -6,9 +6,11 @@ set(comp_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 idf_component_register(
     SRCS "test_main.c"
          "test_pace.c"
+         "test_snapshot.c"
          "${comp_dir}/ha_webhooks_reg.c"
          "${comp_dir}/ha_webhooks_gone.c"
          "${comp_dir}/ha_webhooks_pace.c"
+         "${comp_dir}/ha_webhooks_snapshot.c"
     INCLUDE_DIRS "${comp_dir}"
     REQUIRES unity
 )
