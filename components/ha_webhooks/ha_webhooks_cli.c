@@ -63,6 +63,17 @@ static int cmd_webhook(int argc, char **argv)
     cmdline_printf("networks:  %s%s\n", c.networks[0] ? c.networks : "(all)",
                    wifi_manager_sta_on_network(c.networks)
                        ? "" : "  (not on one now: pushes wait)");
+    cmdline_printf("reduced:   %s%s\n",
+                   c.reduced_networks[0] ? c.reduced_networks : "(never)",
+                   hw_reduced_eval(&c) ? "  (reduced now)" : "");
+
+    if (c.reduced_networks[0])
+    {
+        cmdline_printf("red_keys:  %s\n",
+                       c.reduced_keys[0] ? c.reduced_keys : "(status only)");
+        cmdline_printf("red_every: %us\n", (unsigned)c.reduced_interval_s);
+    }
+
     cmdline_printf("status:    %s\n", s.status[0] ? s.status : "disabled");
     cmdline_printf("last_post: %s\n", s.last_post[0] ? s.last_post : "-");
     cmdline_printf("success:   %u  fail: %u  retries: %u\n",

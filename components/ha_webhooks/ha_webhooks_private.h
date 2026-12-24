@@ -45,6 +45,10 @@ extern "C" {
 #define HW_URL_LEN       192   /* legacy cap */
 #define HW_CERTSET_LEN   32
 #define HW_NETS_LEN      200   /* "active on" list (2026-11-08) */
+#define HW_KEYS_LEN      300   /* reduced_keys list (2026-12-24)    */
+#define HW_REDUCED_MIN_S 15    /* reduced_interval_s range          */
+#define HW_REDUCED_MAX_S 3600
+#define HW_REDUCED_DEF_S 120
 #define HW_STATUS_LEN    16
 #define HW_ERR_LEN       160
 #define HW_TS_LEN        32
@@ -92,6 +96,12 @@ typedef struct
                                         networks' names, comma-separated  */
     bool     keep_open;              /* the connection stays open between
                                         two pushes (2026-12-16)           */
+    char     reduced_networks[HW_NETS_LEN]; /* 2026-12-24: networks (and
+                                        `usb`) where pushes are reduced;
+                                        "" = never                        */
+    char     reduced_keys[HW_KEYS_LEN]; /* the values a reduced push
+                                        carries (`gps` = the location)    */
+    uint32_t reduced_interval_s;     /* 15..3600: the interval meanwhile  */
     char     rev[HW_REV_LEN];        /* the revision Home Assistant gave
                                         the webhook settings (2026-11-14);
                                         "" = none                         */
@@ -300,12 +310,17 @@ void hw_stats_set(const hw_stats_t *in);
 /* ---- payload (ha_webhooks_payload.c) -------------------------------------- */
 
 /** The push body {schema, status, autopid_data, config, gps} as a heap
- *  string (caller frees); @p full_mode = every section whole each time
+ *  string (caller frees). @p reduced_keys non-NULL (2026-12-24): a reduced
+ *  push, only those values, always, `partial` and no `snapshot`, the diff
+ *  caches untouched, a pending resync left for the next full push;
+ *  @p reduced_s is the interval it says in `next_s`.
+ *  @p full_mode = every section whole each time
  *  (the configured `full` mode), else the keys that changed since the
  *  previous build, the first build after a registration whole. NULL on
  *  allocation failure. Built from RAM sources only: safe from the
  *  poster's PSRAM stack. */
-char *hw_payload_build(bool full_mode);
+char *hw_payload_build(bool full_mode, const char *reduced_keys,
+                       uint32_t reduced_s);
 
 /** Make the NEXT build a full snapshot (drop the diff caches). */
 void  hw_payload_resync(void);
@@ -324,6 +339,60 @@ typedef enum
 
 /** The outcome of a getter that answered @p err and has data or not. */
 hw_section_t hw_section_outcome(esp_err_t err, bool have_data);
+
+/* ---- reduced pushes (2026-12-24; ha_webhooks_reduced.c, pure) ------------- */
+
+/** One entry of a comma separated list, blanks around it ignored, compared
+ *  whole and case sensitive: the way `networks` matches (wifi_manager). */
+bool hw_list_has(const char *list, const char *name);
+
+/** The list names at least one entry (blanks and commas alone do not). */
+bool hw_list_any(const char *list);
+
+/** Whether pushes are reduced: @p list names a network (or `usb`) and the
+ *  station is on a listed network (@p on_listed_wifi), or `usb` is listed
+ *  and the uplink is a USB network adapter (@p usb_uplink). An empty list
+ *  never reduces. */
+bool hw_reduced_decide(const char *list, bool on_listed_wifi, bool usb_uplink);
+
+/** The interval that applies: @p interval_s, or while @p reduced the
+ *  reduced one clamped to HW_REDUCED_MIN_S..HW_REDUCED_MAX_S. */
+uint32_t hw_reduced_interval(bool reduced, uint32_t interval_s,
+                             uint32_t reduced_s);
+
+typedef enum
+{
+    HW_RED_NONE = 0,
+    HW_RED_ENTERED,
+    HW_RED_LEFT,
+} hw_red_move_t;
+
+/** Move the remembered state (@p was) to @p now and say what happened. */
+hw_red_move_t hw_reduced_step(bool *was, bool now);
+
+/** Leaving reduced mode forces one full resync; nothing else does. */
+bool hw_reduced_forces_resync(hw_red_move_t move);
+
+/** The body's markers: a reduced push is `partial`, never `snapshot`, and
+ *  carries `next_s` = @p reduced_s (the seconds to its successor, which Home
+ *  Assistant adds to its "device gone" limit); any other says `snapshot`
+ *  when it is @p whole and has no `next_s` (@p next_s 0). */
+void hw_push_markers(bool reduced, bool whole, uint32_t reduced_s,
+                     bool *snapshot, bool *partial, uint32_t *next_s);
+
+/** Whether a USB network adapter is the uplink (2026-12-24): its link is up
+ *  (@p eth_up) and either the station is not connected or the default route
+ *  (@p default_ifkey, NULL when unknown) is a USB interface (`u0`..`u9`,
+ *  usb_eth_host's keys), which is what prefer_usb_route does. */
+bool hw_usb_uplink(bool eth_up, bool sta_up, const char *default_ifkey);
+
+/** Whether the station is on a reduced network now, or the uplink is a USB
+ *  adapter that `reduced_networks` names (ha_webhooks_reduced_net.c). */
+bool hw_reduced_eval(const hw_config_t *c);
+
+/** The poster's lap: hw_reduced_eval(), one I line per transition, and a
+ *  full resync when reduced mode is left. */
+bool hw_reduced_lap(const hw_config_t *c);
 
 /** `snapshot` may be true: @p full and no section of @p sections FAILED
  *  (ha_webhooks_snapshot.c, pure). */

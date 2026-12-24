@@ -485,7 +485,17 @@ static void poster_task(void *arg)
         }
 
         hw_conn_tidy();
-        pace.interval_s = c.interval_s;
+
+        /* reduced pushes (2026-12-24): fewer values, a slower interval */
+        bool reduced = hw_reduced_lap(&c);
+
+        pace.interval_s = hw_reduced_interval(reduced, c.interval_s,
+                                              c.reduced_interval_s);
+
+        if (pace.interval_s > HTTP_CLIENT_KEEP_PERIOD_MAX_S)
+        {
+            c.keep_open = false; /* too long to hold one open */
+        }
 
         int64_t now_ms = esp_timer_get_time() / 1000;
 
@@ -502,7 +512,9 @@ static void poster_task(void *arg)
            retried every second (legacy lesson) */
         hw_pace_started(&pace, now_ms);
 
-        char *body = hw_payload_build(c.data_mode_full);
+        char *body = hw_payload_build(c.data_mode_full,
+                                      reduced ? c.reduced_keys : NULL,
+                                      pace.interval_s);
 
         if (body == NULL)
         {

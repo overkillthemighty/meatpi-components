@@ -7,10 +7,12 @@ idf_component_register(
     SRCS "test_main.c"
          "test_pace.c"
          "test_snapshot.c"
+         "test_reduced.c"
          "${comp_dir}/ha_webhooks_reg.c"
          "${comp_dir}/ha_webhooks_gone.c"
          "${comp_dir}/ha_webhooks_pace.c"
          "${comp_dir}/ha_webhooks_snapshot.c"
+         "${comp_dir}/ha_webhooks_reduced.c"
     INCLUDE_DIRS "${comp_dir}"
     REQUIRES unity
 )

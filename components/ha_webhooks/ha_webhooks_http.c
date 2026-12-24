@@ -112,6 +112,14 @@ static cJSON *response_obj(void)
     cJSON_AddStringToObject(o, "networks", c.networks);
     cJSON_AddBoolToObject(o, "on_network",
                           wifi_manager_sta_on_network(c.networks));
+    /* reduced pushes (2026-12-24): the three settings and whether the
+       pushes are reduced now (the station is on a reduced network, or the
+       uplink is a USB adapter that `usb` names) */
+    cJSON_AddStringToObject(o, "reduced_networks", c.reduced_networks);
+    cJSON_AddStringToObject(o, "reduced_keys", c.reduced_keys);
+    cJSON_AddNumberToObject(o, "reduced_interval_s",
+                            (double)c.reduced_interval_s);
+    cJSON_AddBoolToObject(o, "reduced", hw_reduced_eval(&c));
     cJSON_AddStringToObject(o, "status",
                             s.status[0] ? s.status : "disabled");
     cJSON_AddStringToObject(o, "last_post", s.last_post);

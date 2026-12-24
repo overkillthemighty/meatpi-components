@@ -25,6 +25,14 @@ void test_pace_asked_for_early(void);
 void test_pace_interval_changed(void);
 void test_snapshot_outcome_of_a_getter(void);
 void test_snapshot_whole_decision(void);
+void test_reduced_list_match(void);
+void test_reduced_list_any(void);
+void test_reduced_decide(void);
+void test_reduced_keys_and_gps(void);
+void test_reduced_interval(void);
+void test_reduced_leaving_forces_exactly_one_resync(void);
+void test_reduced_push_never_carries_snapshot(void);
+void test_reduced_usb_uplink(void);
 
 void setUp(void)
 {
@@ -666,5 +674,13 @@ void app_main(void)
     RUN_TEST(test_gone_after_a_lost_push);
     RUN_TEST(test_snapshot_outcome_of_a_getter);
     RUN_TEST(test_snapshot_whole_decision);
+    RUN_TEST(test_reduced_list_match);
+    RUN_TEST(test_reduced_list_any);
+    RUN_TEST(test_reduced_decide);
+    RUN_TEST(test_reduced_keys_and_gps);
+    RUN_TEST(test_reduced_interval);
+    RUN_TEST(test_reduced_leaving_forces_exactly_one_resync);
+    RUN_TEST(test_reduced_push_never_carries_snapshot);
+    RUN_TEST(test_reduced_usb_uplink);
     UNITY_END();
 }

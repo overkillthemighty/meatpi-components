@@ -154,7 +154,8 @@ void hw_config_store(const hw_config_t *cfg)
 
 /** Build the persist doc for a URL push. The push OWNS url/url2/enabled/
  *  interval/manual_override and the revision (rev, rev_sum); the user-owned
- *  fields (data_mode, gzip, cert_set, networks, keep_open, cli) are
+ *  fields (data_mode, gzip, cert_set, networks, keep_open, the reduced_*
+ *  settings, cli) are
  *  preserved from the CURRENTLY
  *  STORED settings so a discovery push never clobbers a user's
  *  /api/settings choice (settings_manager_set is a full replace). */
@@ -173,6 +174,9 @@ static cJSON *config_to_json(const hw_config_t *c)
     const char *networks = c->networks;
     bool gzip = c->gzip;
     bool keep_open = c->keep_open;
+    const char *red_nets = c->reduced_networks;
+    const char *red_keys = c->reduced_keys;
+    double red_s = (double)c->reduced_interval_s;
     bool cli = true;
     cJSON *cur = NULL;
 
@@ -184,6 +188,27 @@ static cJSON *config_to_json(const hw_config_t *c)
         const cJSON *gz = cJSON_GetObjectItemCaseSensitive(cur, "gzip");
         const cJSON *ko = cJSON_GetObjectItemCaseSensitive(cur, "keep_open");
         const cJSON *cl = cJSON_GetObjectItemCaseSensitive(cur, "cli");
+        const cJSON *rn = cJSON_GetObjectItemCaseSensitive(
+            cur, "reduced_networks");
+        const cJSON *rk = cJSON_GetObjectItemCaseSensitive(cur, "reduced_keys");
+        const cJSON *ri = cJSON_GetObjectItemCaseSensitive(
+            cur, "reduced_interval_s");
+
+        /* the reduced-push settings (2026-12-24) are the user's too */
+        if (cJSON_IsString(rn) && rn->valuestring != NULL)
+        {
+            red_nets = rn->valuestring;
+        }
+
+        if (cJSON_IsString(rk) && rk->valuestring != NULL)
+        {
+            red_keys = rk->valuestring;
+        }
+
+        if (cJSON_IsNumber(ri))
+        {
+            red_s = ri->valuedouble;
+        }
 
         if (cJSON_IsString(dm) && dm->valuestring != NULL)
         {
@@ -224,6 +249,9 @@ static cJSON *config_to_json(const hw_config_t *c)
     cJSON_AddStringToObject(o, "networks", networks);
     cJSON_AddBoolToObject(o, "gzip", gzip);
     cJSON_AddBoolToObject(o, "keep_open", keep_open);
+    cJSON_AddStringToObject(o, "reduced_networks", red_nets);
+    cJSON_AddStringToObject(o, "reduced_keys", red_keys);
+    cJSON_AddNumberToObject(o, "reduced_interval_s", red_s);
     cJSON_AddBoolToObject(o, "cli", cli);
 
     if (cur != NULL)

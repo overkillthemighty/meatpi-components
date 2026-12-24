@@ -62,6 +62,8 @@ Current config + runtime stats.
   "keep_open": true,
   "connection": { "open": true, "opened": 1, "reused": 41, "resent": 0 },
   "networks": "", "on_network": true,
+  "reduced_networks": "", "reduced_keys": "", "reduced_interval_s": 120,
+  "reduced": false,
   "status": "ok", "last_post": "2026-07-09T12:00:00Z", "retries": 0,
   "success_count": 42, "fail_count": 1,
   "last_error": "", "last_error_time": "",
@@ -76,6 +78,15 @@ Current config + runtime stats.
   out on one that was already open, `resent` pushes sent again on a new one
   because the open one turned out dead (not failures). With the setting off,
   or an interval over 60 s, the counters do not move.
+- **`reduced_networks`**, **`reduced_keys`**, **`reduced_interval_s`**,
+  **`reduced`** (2026-12-24): the three settings of those names, and whether
+  pushes are reduced now (true while the station is on a network of
+  `reduced_networks`, or `usb` is listed and the uplink is a USB network
+  adapter, also when the station is connected but the default route is
+  the USB interface). A reduced push has `"partial": true`,
+  `"snapshot": false`, `"next_s"` (the reduced interval in seconds, which
+  Home Assistant adds to its "device gone" limit; never on a full push) and
+  only the values of `reduced_keys` (see "Settings").
 - **`failures`** (2026-11-22): why the last push did not go through, one
   entry per address that did not take it, in the order they were tried:
   ```json
@@ -465,7 +476,8 @@ without the address (it carries the webhook id).
 
 `enabled`, `url`, `url2`, `interval_s` (1..3600), `data_mode`
 (changed/full), `gzip` (v2, default false), `manual_override`,
-`cert_set`, `networks`, `keep_open`, `rev`, `rev_sum`, `cli`. Reboot-to-apply
+`cert_set`, `networks`, `keep_open`, `reduced_networks`, `reduced_keys`,
+`reduced_interval_s`, `rev`, `rev_sum`, `cli`. Reboot-to-apply
 EXCEPT the
 URL/enable/interval, which the discovery push (`POST /api/webhook`) and a
 push's reply apply live. Passwords: none. v1→v2 migration adds `gzip:false`.
@@ -507,6 +519,28 @@ carries `networks` and `on_network` (true with an empty list). A
 registration push keeps the stored list (a push between the user's save
 and the restart does not write the older live value over it). A network
 name that itself contains a comma cannot be listed.
+
+`reduced_networks`, `reduced_keys`, `reduced_interval_s` (2026-12-24,
+reduced pushes on chosen networks; added keys with defaults: no version
+bump). `reduced_networks` (up to 199 characters): station network names
+separated by commas, compared like `networks` (whole, case sensitive,
+blanks around the commas ignored), on which pushes are reduced; `""` (the
+default) = never. The entry `usb` stands for a USB network adapter uplink
+(the ESPNetLink in USB mode, or any USB Ethernet) while the station is not
+connected. `reduced_keys` (up to 299 characters): the value names a reduced
+push carries, separated by commas, matching `autopid_data` names and status
+keys; `gps` adds the `gps` section; `""` = only the status keys every push
+carries (`device_id`, `fw_version`, `hw_version`, `fw_update_available`,
+`webhook_rev`, `sleep_state`, `short_wake`). `reduced_interval_s`
+(15..3600, default 120) replaces `interval_s` meanwhile; a value outside the
+range is refused by the settings route with a 400 that names the field and
+the bound (`reduced_interval_s: below minimum 15`, `reduced_interval_s:
+above maximum 3600`). `networks`
+applies first. A reduced push carries `"partial": true`,
+`"snapshot": false` and `"next_s": <reduced interval in seconds>`, the listed keys always (not only the changed ones),
+no `config`, and a section with no listed key is left out. Leaving a
+reduced network makes the next push a full resync (`snapshot: true` when
+the build is whole). A registration push keeps the stored values.
 
 ## The rest of the Level-1/2 contract (owned elsewhere)
 

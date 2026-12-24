@@ -5,6 +5,8 @@ idf_component_register(
          "ha_webhooks_payload.c"
          "ha_webhooks_status.c"
          "ha_webhooks_snapshot.c"
+         "ha_webhooks_reduced.c"
+         "ha_webhooks_reduced_net.c"
          "ha_webhooks_post.c"
          "ha_webhooks_conn.c"
          "ha_webhooks_pace.c"
@@ -24,5 +26,5 @@ idf_component_register(
                   http_client_manager autopid dev_status_manager
                   battery_monitor wifi_manager vpn_manager mdns_manager
                   obd_chip cmdline_manager usb_acm_cli sleep_manager
-                  esp_timer
+                  esp_timer esp_netif
 )

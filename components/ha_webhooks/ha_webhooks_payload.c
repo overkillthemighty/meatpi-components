@@ -278,7 +278,86 @@ static void add_section(cJSON *root, const char *name, cJSON *curr,
     }
 }
 
-char *hw_payload_build(bool full_mode)
+/* the status keys a push always carries (contract v2): the receiver's
+   identity check, the update entity, the settings revision, the sleep state */
+static const char *const IDENTITY_KEYS[] =
+{ "device_id", "fw_version", "hw_version", "fw_update_available",
+  "webhook_rev", "sleep_state", "short_wake" };
+
+static bool identity_key(const char *name)
+{
+    for (size_t i = 0; i < sizeof(IDENTITY_KEYS) / sizeof(IDENTITY_KEYS[0]);
+         i++)
+    {
+        if (strcmp(name, IDENTITY_KEYS[i]) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** 2026-12-24, a reduced push: of @p section only the keys @p keys names
+ *  (and, for the status, the identity keys); a section left empty goes. */
+static void keep_listed(cJSON *root, const char *name, const char *keys,
+                        bool identity)
+{
+    cJSON *section = cJSON_GetObjectItemCaseSensitive(root, name);
+    cJSON *it = section != NULL ? section->child : NULL;
+
+    while (it != NULL)
+    {
+        cJSON *next = it->next;
+
+        if (it->string != NULL && !hw_list_has(keys, it->string) &&
+            !(identity && identity_key(it->string)))
+        {
+            cJSON_DeleteItemFromObjectCaseSensitive(section, it->string);
+        }
+
+        it = next;
+    }
+
+    if (!identity && section != NULL && cJSON_GetArraySize(section) == 0)
+    {
+        cJSON_DeleteItemFromObjectCaseSensitive(root, name);
+    }
+}
+
+/** The config section (from the PSRAM cache: no flash); @p caches as for
+ *  add_section. The outcome says whether it was built. */
+static hw_section_t add_config_section(cJSON *root, bool full,
+                                       char **config_cache)
+{
+    char *cfg_json = NULL;
+
+    esp_err_t cfg_err = autopid_config_json_dup(&cfg_json);
+    cJSON *cfg = (cfg_err == ESP_OK && cfg_json != NULL)
+                 ? cJSON_Parse(cfg_json) : NULL;
+
+    /* no config at all (a device without a car profile) is not a failure;
+       a config that did not parse is */
+    hw_section_t outcome = hw_section_outcome(cfg_err, cfg_json != NULL);
+
+    if (outcome == HW_SECTION_BUILT && cfg == NULL)
+    {
+        outcome = HW_SECTION_FAILED;
+    }
+
+    free(cfg_json);
+
+    if (cfg != NULL)
+    {
+        add_section(root, "config", cfg, full, config_cache, false);
+        cJSON_Delete(cfg);
+    }
+
+    return outcome;
+}
+
+char *hw_payload_build(bool full_mode, const char *reduced_keys,
+                       uint32_t reduced_s)
 {
     cJSON *root = cJSON_CreateObject();
 
@@ -291,6 +370,13 @@ char *hw_payload_build(bool full_mode)
 
     /* the configured `full` mode keeps no caches; `changed` diffs against
        the previous build */
+    bool reduced = reduced_keys != NULL;
+
+    if (reduced)
+    {
+        full_mode = true; /* the listed values, every time, no diff caches */
+    }
+
     bool full = full_mode;
     char **status_cache = full_mode ? NULL : &s_prev_status;
     char **autopid_cache = full_mode ? NULL : &s_prev_autopid;
@@ -302,7 +388,7 @@ char *hw_payload_build(bool full_mode)
        is followed by a full one, which would otherwise lose them) */
     char *gone_base = NULL;
 
-    if (s_resync)
+    if (s_resync && !reduced) /* a reduced push leaves it for the next full */
     {
         s_resync = false;
         if (s_forget_taken)
@@ -321,7 +407,7 @@ char *hw_payload_build(bool full_mode)
 
     cJSON_AddNumberToObject(root, "schema", HW_PAYLOAD_SCHEMA);
     /* whole state (full mode or a resync): a value left out has none */
-    cJSON_AddBoolToObject(root, "snapshot", full);
+    cJSON_AddBoolToObject(root, "snapshot", full && !reduced);
 
     /* status */
     /* 2026-12-24: `snapshot` is true only when every section this mode
@@ -357,10 +443,6 @@ char *hw_payload_build(bool full_mode)
 
     if (sent != NULL && status != NULL)
     {
-        static const char *IDENTITY_KEYS[] =
-        { "device_id", "fw_version", "hw_version", "fw_update_available",
-          "webhook_rev", "sleep_state", "short_wake" };
-
         for (size_t i = 0;
              i < sizeof(IDENTITY_KEYS) / sizeof(IDENTITY_KEYS[0]); i++)
         {
@@ -405,43 +487,48 @@ char *hw_payload_build(bool full_mode)
 
     free(gone_base);
 
-    /* config (from the PSRAM cache: no flash) */
-    char *cfg_json = NULL;
-
-    esp_err_t cfg_err = autopid_config_json_dup(&cfg_json);
-    cJSON *cfg = (cfg_err == ESP_OK && cfg_json != NULL)
-                 ? cJSON_Parse(cfg_json) : NULL;
-
-    /* no config at all (a device without a car profile) is not a failure;
-       a config that did not parse is */
-    outcome[2] = hw_section_outcome(cfg_err, cfg_json != NULL);
-
-    if (outcome[2] == HW_SECTION_BUILT && cfg == NULL)
-    {
-        outcome[2] = HW_SECTION_FAILED;
-    }
-
-    free(cfg_json);
-
-    if (cfg != NULL)
-    {
-        add_section(root, "config", cfg, full, config_cache, false);
-        cJSON_Delete(cfg);
-    }
+    /* config: not part of a reduced push */
+    outcome[2] = reduced ? HW_SECTION_ABSENT
+                         : add_config_section(root, full, config_cache);
 
     /* gps (contract §5.4 -> HA's device_tracker); omitted without a
        live fix */
     cJSON *gps = build_gps();
+
+    if (gps != NULL && reduced && !hw_list_has(reduced_keys, "gps"))
+    {
+        cJSON_Delete(gps); /* the location is not among the chosen values */
+        gps = NULL;
+    }
 
     if (gps != NULL)
     {
         add_gps_section(root, gps, full);
     }
 
-    if (full && !hw_snapshot_whole(full, outcome, 3))
+    if (reduced)
     {
-        (void)cJSON_ReplaceItemInObjectCaseSensitive(
-            root, "snapshot", cJSON_CreateBool(false));
+        keep_listed(root, "status", reduced_keys, true);
+        keep_listed(root, "autopid_data", reduced_keys, false);
+    }
+
+    /* `partial` (2026-12-24): "this push carries only some values by
+       design"; a push that says so never says `snapshot` */
+    bool snapshot;
+    bool partial;
+    uint32_t next_s;
+
+    hw_push_markers(reduced, full && hw_snapshot_whole(full, outcome, 3),
+                    reduced_s, &snapshot, &partial, &next_s);
+    (void)cJSON_ReplaceItemInObjectCaseSensitive(
+        root, "snapshot", cJSON_CreateBool(snapshot));
+
+    if (partial)
+    {
+        cJSON_AddBoolToObject(root, "partial", true);
+        /* 2026-12-24: the wait to the next push, for Home Assistant's
+           "device gone" limit while pushes are partial */
+        cJSON_AddNumberToObject(root, "next_s", (double)next_s);
     }
 
     char *body = cJSON_PrintUnformatted(root);

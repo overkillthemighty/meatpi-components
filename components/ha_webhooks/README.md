@@ -191,6 +191,43 @@ identical on every product built from the V6 core.
   dropdown with check boxes beside the other settings and its stats line
   reads `Waiting for <names>` while the pushes wait. The registration push
   keeps the stored list.
+- **Reduced pushes on chosen networks (2026-12-24).** A WiCAN on a
+  metered uplink (the ESPNetLink dongle's Wi-Fi, a phone hotspot, a USB
+  network adapter) should push only a few values, less often. The SD logger
+  still records everything and Home Assistant's history catch-up fills in
+  the rest when the car is back on home Wi-Fi. Three settings, added keys
+  with defaults (no version bump): `reduced_networks` (like `networks`:
+  station names separated by commas; `""` = never reduced, the default; the
+  entry `usb` = the uplink is a USB network adapter), `reduced_keys` (the
+  value names a reduced push carries: autopid_data names and status keys;
+  `gps` = the location section; `""` = only what the status section always
+  carries: `device_id`, `fw_version`, `hw_version`, `fw_update_available`,
+  `webhook_rev`, `sleep_state`, `short_wake`) and `reduced_interval_s`
+  (15..3600, default 120, used instead of `interval_s` meanwhile). Before
+  each push the poster asks `wifi_manager_sta_on_network(reduced_networks)`;
+  `networks` still applies first (a push that waits, waits). A reduced push
+  carries `"partial": true`, `"snapshot": false` and `"next_s": <the reduced
+  interval in seconds>` (Home Assistant widens its "device gone" limit by
+  it while pushes are partial; a full push never has it), the listed keys only
+  and always (not only the changed ones), a section with no listed key left
+  out, the `config` section never; it moves no diff cache. Leaving a reduced
+  network makes the next push a full resync (`snapshot: true` when the build
+  is whole), so Home Assistant drops its stale marks at once. One I line per
+  transition (`on a reduced network: ...` / `left the reduced network: full
+  pushes again`). `usb` is read from `dev_status_manager` and the default route:
+  usb_host_manager raises `DEV_STATUS_BIT_ETH_CONNECTED` while the USB
+  uplink has an address; the USB link is the uplink when that bit is set and
+  the station is not connected, or when the station is connected but the
+  default route (`esp_netif_get_default_netif()`, key `u0`..`u9`) is the USB
+  interface, which is what `prefer_usb_route` does. No dependency on
+  espnetlink_link or usb_host_manager. `GET /api/webhook` and
+  the `webhook` command show the three settings and `reduced` (true while
+  pushes are reduced); the UI's card has the settings beside `networks`
+  and its stats line reads `Reduced (partial pushes)`. The pure decisions
+  are in `ha_webhooks_reduced.c`, the radio and USB reading in
+  `ha_webhooks_reduced_net.c`. A value outside 15..3600 is refused by the
+  settings route with the Settings Manager's 400 sentence naming the field
+  and the bound (`reduced_interval_s: below minimum 15`).
 - **Settings in the reply to a push (2026-11-14).** Home Assistant can
   only register its webhook settings (the addresses, the post interval) by
   calling the device, and a car that is asleep at that moment, or on LTE
@@ -290,7 +327,14 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 23 tests; the two of 2026-12-24
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 31 tests; the eight of 2026-12-24
+  in `test_reduced.c` (the list match: empty, blanks around names, whole
+  names, case; whether pushes are reduced, with `usb`, with an empty list;
+  `gps`, a listed and an unknown key; the interval at 15 and 3600 and
+  outside; leaving reduced mode forces exactly one resync, entering none;
+  a reduced push is `partial` with `next_s` and never `snapshot`, a full
+  one has no `next_s`; the USB uplink alone, with the station connected, and
+  by default route); the two of 2026-12-24
   in `test_snapshot.c` (what a getter's answer means: built, absent for
   OK without data, INVALID_STATE or NOT_FOUND, failed for NO_MEM or FAIL;
   `snapshot` true for a full body with all sections or with the config or
@@ -412,7 +456,8 @@ identical on every product built from the V6 core.
 See `HTTP_API.md` in this directory. Routes: `GET/POST/DELETE
 /api/webhook`. Settings: `/api/settings/ha_webhooks` (version 2: `enabled`,
 `url`, `url2`, `interval_s`, `data_mode`, `gzip`, `manual_override`,
-`cert_set`, `networks`, `keep_open`, `rev`, `rev_sum`, `cli`). The two
+`cert_set`, `networks`, `keep_open`, `reduced_networks`, `reduced_keys`,
+`reduced_interval_s`, `rev`, `rev_sum`, `cli`). The two
 addresses carry
 the webhook id and are served as `""` by the settings route since
 2026-12-03 (`HTTP_API.md`, "Settings"); `GET /api/webhook` still returns

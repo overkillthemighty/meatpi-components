@@ -57,6 +57,15 @@ static const settings_field_t HW_FIELDS[] =
        1042), for an interval of HTTP_CLIENT_KEEP_PERIOD_MAX_S at most; an
        added key with a default, no version bump */
     SETTINGS_BOOL("keep_open",         true),
+    /* reduced pushes on chosen networks (2026-12-24): on the networks named
+       in reduced_networks (station names; `usb` = a USB network adapter) a
+       push carries only reduced_keys (`gps` = the location), every
+       reduced_interval_s; "" = never reduced. Added keys with defaults, no
+       version bump */
+    SETTINGS_STR ("reduced_networks",  HW_NETS_LEN - 1, ""),
+    SETTINGS_STR ("reduced_keys",      HW_KEYS_LEN - 1, ""),
+    SETTINGS_INT ("reduced_interval_s", HW_REDUCED_MIN_S, HW_REDUCED_MAX_S,
+                  HW_REDUCED_DEF_S),
     /* the revision Home Assistant gave the webhook settings above and the
        fingerprint of the settings it was given for (2026-11-14, settings in
        the push reply): written by a registration or a push reply, never by
@@ -106,6 +115,14 @@ static void config_from_json(const cJSON *s, hw_config_t *c)
     /* on unless it was switched off */
     c->keep_open = !cJSON_IsFalse(
         cJSON_GetObjectItemCaseSensitive(s, "keep_open"));
+    copy_str(c->reduced_networks, sizeof(c->reduced_networks), s,
+             "reduced_networks");
+    copy_str(c->reduced_keys, sizeof(c->reduced_keys), s, "reduced_keys");
+
+    const cJSON *rv = cJSON_GetObjectItemCaseSensitive(s, "reduced_interval_s");
+
+    c->reduced_interval_s = cJSON_IsNumber(rv) ? (uint32_t)rv->valueint
+                                               : HW_REDUCED_DEF_S;
     copy_str(c->rev, sizeof(c->rev), s, "rev");
     copy_str(c->rev_sum, sizeof(c->rev_sum), s, "rev_sum");
 }

@@ -1723,8 +1723,8 @@ const PROTECT={
       /* the switch has a say only in a firmware that checks signatures */
       const st=await tryGet("/api/ota/status");
       if(st&&st.signing){
-        if(n.developer_mode)pnote(o,1,"Developer mode is switched on.","WiCAN then installs a firmware file that MeatPi did not sign (Manual update). Such a firmware can read everything WiCAN stores. Updates from the release list are still checked.");
-        else pnote(o,0,"Developer mode is switched off.","WiCAN installs only firmware that MeatPi signed.");
+        if(n.developer_mode)pnote(o,1,"Developer mode is switched on.","WiCAN then installs a firmware file that no trusted key signed (Manual update). Such a firmware can read everything WiCAN stores. Updates from the release list are still checked.");
+        else pnote(o,0,"Developer mode is switched off.","WiCAN installs only firmware signed with a key it trusts: MeatPi's, or the release key of this fork.");
       }
     }
     if(w.enabled!==false&&n.enabled===false)pnote(o,1,"WiCAN stops checking for updates by itself.","A new version that fixes a security problem is shown only after you press Check now.");
@@ -2135,6 +2135,7 @@ const LABELS={
   "data_destinations.enabled":"Destinations","data_destinations.destinations":"Destinations",
   "ha_webhooks.url":"Webhook URL",url2:"Failover URL",interval_s:"Push interval (s)",data_mode:"Data to push",gzip:"Gzip compression",networks:"Active on",
   "ha_webhooks.keep_open":"Keep connection open",
+  reduced_networks:"Send less on",reduced_keys:"Values to send then",reduced_interval_s:"Push interval then (s)",
   manual_override:"Manual URL override",
   /* imu_manager / interface_manager */
   smd:"Significant motion detection",wom:"Wake on motion",smd_sensitivity:"Motion sensitivity",wom_threshold:"Wake threshold",
@@ -2182,11 +2183,12 @@ const LABELS={
   "config_backup.auto_copy":"Keep the copies up to date",
   /* mesh_link (research, 2026-12-10): a Meshtastic radio on the USB port */
   "mesh_link.enabled":"Use a Meshtastic radio on the USB port","mesh_link.allow":"Trusted senders",
-  "mesh_link.require_pki":"Require PKI (encrypted, signed DMs)","mesh_link.window_s":"Command time window (s)",
-  "mesh_link.open_cmds":"Commands that need no time","mesh_link.commands":"Other allowed commands",
+  "addons.auto_disable_crashes":"Disable an add-on after this many crashes in a row (0 = never)",
+  "mesh_link.require_pki":"Only accept private, verified messages (PKI)","mesh_link.window_s":"Time window for commands with a time (s)",
+  "mesh_link.open_cmds":"Commands that need no code","mesh_link.commands":"Commands that need a code",
   "mesh_link.reply_refusals":"Say why a command was refused","mesh_link.heartbeat_s":"Keep-alive to the radio (s)",
   "mesh_link.report":"Telemetry values","mesh_link.report_to":"Send telemetry to","mesh_link.report_port":"Telemetry port",
-  "mesh_link.hop_limit":"Hops","mesh_link.report_retries":"Retries when not delivered",
+  "mesh_link.hop_limit":"Hop limit","mesh_link.report_retries":"Retries when not delivered",
   "mesh_link.report_ack_s":"Wait for delivery (s)","mesh_link.report_idle_s":"Slower pace while parked (s)",
   "mesh_link.report_active":"Value that means the car is on",
 };
@@ -2194,12 +2196,16 @@ const HELP={
   cli:"Register this component's commands on the serial console.",
   /* ha_webhooks (2026-11-08): the generated row's text; the page swaps the input for the networks dropdown */
   "ha_webhooks.networks":"The WiFi networks the pushes go out on: All networks, or only the ticked ones (the list under Settings > WiFi). Home Assistant usually lives on the home network; with a VPN it is reachable from anywhere, so keep All networks then.",
+  /* reduced pushes (2026-12-24) */
+  reduced_networks:"For a connection that costs money by the megabyte (a phone hotspot, the ESPNetLink's LTE, a USB network adapter): on the ticked networks WiCAN sends only the values listed below, less often. It still records everything on the SD card, and Home Assistant fills in the rest from the card when the car is back on your home WiFi. Nothing ticked: always send everything.",
+  reduced_keys:"The values to send on those networks, separated by commas, written as they appear on the Dashboard (for example SOC, Speed). Write gps to include the location. Empty: only what Home Assistant needs to know the device is alive.",
+  reduced_interval_s:"Seconds between pushes on those networks (15 to 3600). The normal interval above applies everywhere else.",
   /* fw_update (2026-10-18) */
   "fw_update.enabled":"The device reads the MeatPi release list 90 s after it is online and then on the interval, and shows what is new here and in Home Assistant. Nothing installs by itself. Off: Check now and Update still work.",
   "fw_update.channel":"Stable is what everyone gets. Beta sees release candidates too, alfa every test build. A channel never offers a downgrade.",
   "fw_update.base_url":"Where the release list lives: an https:// address. The default is the MeatPi repository on GitHub; a test server needs a certificate set below. A plain http:// address is kept but not used: WiCAN checks for updates over https only.",
   "fw_update.cert_set":"A certificate set (System > Certificates) that signs a private release server. Empty: the built-in certificate bundle.",
-  "fw_update.developer_mode":"Accept a firmware file that MeatPi did not sign in Manual update below. For a firmware you built yourself. Updates from the release list are always checked, and a factory reset switches this off.",
+  "fw_update.developer_mode":"Accept a firmware file that no trusted key signed in Manual update below. For a firmware you built yourself. Updates from the release list are always checked, and a factory reset switches this off.",
   /* usb_acm_cli v2 (issue #978, 2026-10-11): a receiver is read by default; the console switch is the dongle's */
   "usb_acm_cli.gps":"Reads a GPS receiver plugged into the USB connector (NMEA, a u-blox for one): position, speed, heading and altitude join the vehicle data, Home Assistant and the dashboard. On by default: a receiver is read the moment it is plugged in. Off: a receiver on the connector is ignored.",
   "usb_acm_cli.gps_sources":"Which GPS WiCAN uses for its position (for Home Assistant, the GPS values and the GPX track): the first source in this list that has a fix right now. Move a source up to prefer it; untick it to never use it. Default order: USB, ESPNetLink, car. Applies after a restart.",
@@ -2309,14 +2315,15 @@ const HELP={
   security_request:"The device asks the phone to pair the moment it connects, as firmware 4.x did, so an app's first command already goes over a paired link. Switch off only for a Windows app that runs its own pairing dialog.",
   ip_mode:"Automatic (DHCP) works for almost every network.",
   sta_ip_mode:"Automatic (DHCP) works for almost every network.",
+  "addons.auto_disable_crashes":"An add-on that stops with an error starts again after 10 seconds. After this many crashes in a row it is disabled for good, until you enable it on the Add-ons page. A gap of 10 minutes without a crash starts the count again. 0: never disable it for good; an add-on that crashes 3 times within 10 minutes then stays stopped only until the next restart. Applies after a restart.",
   /* mesh_link (research, 2026-12-10) */
-  "mesh_link.enabled":"Talk to a Meshtastic node (stock firmware) plugged into the USB port, over its serial API. Commands arrive as direct messages and the device can send telemetry over the mesh. Needs USB GPS receiver or the ESPNetLink console on (either runs the USB port). Restart to apply.",
+  "mesh_link.enabled":"Talk to a Meshtastic node (stock firmware) plugged into the USB port, over its serial API. Commands arrive as direct messages and the device can send telemetry over the mesh. Needs the USB GPS receiver or the ESPNetLink console switched on (either one runs the USB port). Restart to apply.",
   "mesh_link.allow":"Up to 4 radios that may send commands, and the names you can send to. name: a short word (not \"last\" and not a node id). node: the radio's id, like !1a2b3c9c, or its number. key: the radio's 64-hex-digit public key; GET /api/mesh lists the key of each recent sender under recent. The key is checked on every command, so another radio cannot pose as this one.",
   "mesh_link.require_pki":"On (recommended): only direct messages encrypted with the sender's own key are accepted, every trusted sender needs its key, and everything sent goes out PKI-encrypted to the pinned key or not at all. Off: the channel key is enough, which everyone on the channel holds.",
-  "mesh_link.window_s":"A command other than the ones that need no time must end with the sender's clock as a Unix time (e.g. LOCK 1796871725). It is accepted only within this many seconds of the device's clock, and each time only once: a recorded message cannot be played again later.",
-  "mesh_link.open_cmds":"Comma-separated command words that work without a time, for harmless reads such as STATUS or HELP. A command raises the automation event mesh.cmd; with the standard rule it runs the script mesh_<WORD>.",
-  "mesh_link.commands":"Comma-separated words for commands that need the time, e.g. LOCK,UNLOCK. Empty: any word is accepted (each still needs its script mesh_<WORD> to do anything).",
-  "mesh_link.reply_refusals":"A trusted sender whose command was refused gets a one-line reply saying why (unknown word, wrong format, no clock yet, time in the future). Too-old and replayed messages get no reply, so a recorded packet cannot make the car transmit; senders that are not trusted or not proven never get one.",
+  "mesh_link.window_s":"For automations such as Home Assistant. A command that needs a code can also end with the sender's clock as a Unix time (e.g. LOCK 1796871725) instead of a code. It is accepted only within this many seconds of the device's clock, and each time only once, so a recorded message cannot be played again later. A person on a phone does not need this: send the command word alone, then send back the code the WiCAN replies with.",
+  "mesh_link.open_cmds":"Comma-separated command words that work with no code and no time, for harmless reads such as STATUS or HELP. A command raises the automation event mesh.cmd; with the standard rule it runs the script mesh_<WORD>.",
+  "mesh_link.commands":"Comma-separated words for commands that need a code (or the time), e.g. LOCK,UNLOCK. Empty: any word is accepted (each still needs its script mesh_<WORD> to do anything).",
+  "mesh_link.reply_refusals":"A trusted sender whose command was refused gets a one-line reply saying why (unknown word, wrong format, wrong code, no clock yet, time in the future). Too-old and replayed messages get no reply, so a recorded packet cannot make the car transmit; senders that are not trusted or not proven never get one.",
   "mesh_link.heartbeat_s":"How often the device tells the radio it is still there when nothing else is sent. The radio drops a silent client after 15 minutes, so keep this at 600 s or less.",
   "mesh_link.report":"The values to send in one telemetry packet, comma-separated as NAME/resolution, with /4 for a value that needs 4 bytes: e.g. SOC/0.1,FUEL/0.5,battery.voltage/0.01,ODOMETER/1/4. A plain name is an AutoPID parameter; a dotted name is any automation value. Home Assistant needs the same list. Empty: no telemetry.",
   "mesh_link.report_to":"Who receives the telemetry: the name of a trusted sender (e.g. ha, your Home Assistant's radio) or a node id.",
@@ -2606,7 +2613,9 @@ async function wifiNetworkNames(){
   try{const st=await tryGet("/api/wifi/status");out.current=(st&&(st.ssid||(st.sta_connected&&st.sta_attempt&&st.sta_attempt.ssid)))||"";}catch{}
   return out;
 }
-function networkPicker(value,onchange,info){
+function networkPicker(value,onchange,info,opt){
+  /* opt (2026-12-24): {none: the text of the empty choice, extra: [{value,label,tag}] entries that are not WiFi names} */
+  opt=opt||{};const noneText=opt.none||"All networks",extra=opt.extra||[];
   const nets=(info&&info.names)||[],current=(info&&info.current)||"";
   let picked=splitNets(value);
   const wrap=h("div",{class:"netdd"});
@@ -2615,15 +2624,16 @@ function networkPicker(value,onchange,info){
     document.querySelectorAll(".netdd.open").forEach(x=>{x.classList.remove("open");});wrap.classList.toggle("open",on);btn.setAttribute("aria-expanded",on?"true":"false");}},label,ic("down"));
   const pop=h("div",{class:"pop",role:"listbox",onclick:e=>e.stopPropagation()});
   const paint=()=>{
-    label.textContent=picked.length?picked.join(", "):"All networks";
+    label.textContent=picked.length?picked.map(x=>{const e=extra.find(y=>y.value===x);return e?e.label:x;}).join(", "):noneText;
     pop.replaceChildren();
-    const row=(ssid,tag,gone)=>{const inp=h("input",{type:"checkbox",checked:ssid===null?!picked.length:picked.includes(ssid),onchange:()=>{
+    const row=(ssid,tag,gone,text)=>{const inp=h("input",{type:"checkbox",checked:ssid===null?!picked.length:picked.includes(ssid),onchange:()=>{
         if(ssid===null)picked=[];else picked=inp.checked?[...picked.filter(x=>x!==ssid),ssid]:picked.filter(x=>x!==ssid);
         onchange(joinNets(picked));paint();}});
-      return h("label",{},inp,h("span",{class:gone?"gone":""},ssid===null?"All networks":ssid),tag?h("span",{class:"tag"},tag):null);};
+      return h("label",{},inp,h("span",{class:gone?"gone":""},ssid===null?noneText:(text||ssid)),tag?h("span",{class:"tag"},tag):null);};
     pop.append(row(null,"",false),h("div",{class:"sep"}));
     nets.forEach(n=>pop.append(row(n.ssid,n.role+(n.ssid===current?" · connected now":""),false)));
-    picked.filter(p=>!nets.some(n=>n.ssid===p)).forEach(p=>pop.append(row(p,"not configured any more",true)));
+    extra.forEach(e=>pop.append(row(e.value,e.tag||"",false,e.label)));
+    picked.filter(p=>!nets.some(n=>n.ssid===p)&&!extra.some(e=>e.value===p)).forEach(p=>pop.append(row(p,"not configured any more",true)));
     if(!nets.length)pop.append(h("div",{class:"help",style:"padding:6px 8px"},"No station network configured yet: Settings > WiFi."));};
   paint();
   wrap.append(btn,pop);
@@ -2635,9 +2645,10 @@ function networkPicker(value,onchange,info){
 }
 /* Swap a settingsForm `networks` text input for the dropdown (the Home
    Assistant card). Shares the form's staged values object like certSetPicker. */
-async function networksRowPicker(rows,component,values,info){
-  const row=rows.find(r=>r.dataset&&r.dataset.key==="networks");if(!row)return rows;
-  const pk=networkPicker(values.networks||"",v=>{values.networks=v;store.stage(component,values);},info||await wifiNetworkNames());
+async function networksRowPicker(rows,component,values,info,key,opt){
+  key=key||"networks";
+  const row=rows.find(r=>r.dataset&&r.dataset.key===key);if(!row)return rows;
+  const pk=networkPicker(values[key]||"",v=>{values[key]=v;store.stage(component,values);},info||await wifiNetworkNames(),opt);
   row.querySelector(".ctl").replaceChildren(pk);
   row.load=v=>pk.load(v);
   return rows;
@@ -4002,12 +4013,14 @@ PAGES.automate=async(view,sub)=>{
   /* 2. Home Assistant */
   try{
     const haVals=await api("/api/settings/ha_webhooks");
-    const haRows=await networksRowPicker(await certSetPicker(
+    /* reduced pushes (2026-12-24): the same dropdown, nothing ticked = never reduced, plus the USB adapter entry */
+    const redOpt={none:"Never (send everything)",extra:[{value:"usb",label:"USB network adapter (ESPNetLink over USB)",tag:"any USB uplink"}]};
+    const haRows=await networksRowPicker(await networksRowPicker(await certSetPicker(
       await settingsForm("ha_webhooks",null,{values:haVals,
         /* rev + rev_sum (2026-11-14): the revision Home Assistant gave the webhook settings, written by its
            registration or its reply to a push, never by a person: no row, the values ride along in the save */
         hide:["rev","rev_sum"],
-        advancedExcept:["enabled","interval_s","data_mode","gzip","networks"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames);
+        advancedExcept:["enabled","interval_s","data_mode","gzip","networks","reduced_networks","reduced_keys","reduced_interval_s"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames),"ha_webhooks",haVals,wifiNames,"reduced_networks",redOpt);
     const statsEl=h("div",{class:"rowflex",style:"flex-wrap:wrap;gap:8px;margin-top:10px"});
     const paint=async()=>{const wh=await tryGet("/api/webhook");if(!wh)return;
       const bad=wh.status&&wh.status!=="ok"&&wh.status!=="disabled";
@@ -4021,6 +4034,9 @@ PAGES.automate=async(view,sub)=>{
         /* Active on (2026-11-08): the pushes wait while the station is not on a selected network */
         ...(wh.on_network===false?[chip("Waiting for "+(splitNets(wh.networks).join(", ")||"its networks"),"warn"),
           h("span",{class:"help",style:"flex-basis:100%"},"Not on a selected network"+(wifiNames.current?" (on "+wifiNames.current+" now)":" (no WiFi network now)")+": pushes resume when WiCAN is back on one. Nothing is counted as a failure meanwhile.")]:[]),
+        /* reduced pushes (2026-12-24): on a reduced network only the chosen values go out, less often */
+        ...(wh.reduced?[chip("Reduced (partial pushes)","warn"),
+          h("span",{class:"help",style:"flex-basis:100%"},"Sending only "+(wh.reduced_keys||"the status")+" every "+wh.reduced_interval_s+" s on this network. Everything is still recorded on the SD card; Home Assistant fills in the rest when WiCAN is back on a normal network.")]:[]),
         /* --danger is the UI's red; until 2026-11-22 these two lines named --crit, which no theme defines, and
            came out in the plain text colour */
         ...(wh.status==="rejected"?[h("span",{class:"help",style:"color:var(--danger)"},"Home Assistant rejected this device's identity: pushes are paused until it re-registers.")]:[]),
@@ -8086,13 +8102,18 @@ async function appTokensFoot(){
    filed it. Read only: nothing here empties it, and the device has no route
    that would. Every text of a record is put on the page as text (a refused
    site's Origin is whatever that site sent). ---- */
-const SECLOG_WORDS={login:"Signed in",login_failed:"Wrong password",logout:"Signed out",token_refused:"App token refused",cross_site_refused:"Request from another site refused",ble_paired:"Bluetooth device paired",ble_pair_failed:"Bluetooth pairing failed",password:"Admin password",token_created:"App token made",token_revoked:"App token revoked",settings:"Settings changed",firmware_installed:"Firmware installed",firmware_refused:"Firmware refused",firmware_rollback:"Firmware went back to the one before",factory_reset:"Factory reset",backup_export:"Backup downloaded",backup_restore:"Backup restored",ble_passkey:"Bluetooth passkey changed",ble_pairing:"Bluetooth pairing opened",developer_mode:"Developer mode",setup:"First setup",data_deleted:"Trip data deleted",card_format:"SD card formatted",data_read:"Trip data downloaded",data_expired:"Trip data removed by the logger",addon_state:"Add-on disabled, enabled or removed"};
+const SECLOG_WORDS={login:"Signed in",login_failed:"Wrong password",logout:"Signed out",token_refused:"App token refused",cross_site_refused:"Request from another site refused",ble_paired:"Bluetooth device paired",ble_pair_failed:"Bluetooth pairing failed",password:"Admin password",token_created:"App token made",token_revoked:"App token revoked",settings:"Settings changed",firmware_installed:"Firmware installed",firmware_refused:"Firmware refused",firmware_rollback:"Firmware went back to the one before",factory_reset:"Factory reset",backup_export:"Backup downloaded",backup_restore:"Backup restored",ble_passkey:"Bluetooth passkey changed",ble_pairing:"Bluetooth pairing opened",developer_mode:"Developer mode",setup:"First setup",data_deleted:"Trip data deleted",card_format:"SD card formatted",data_read:"Trip data downloaded",data_expired:"Trip data removed by the logger",addon_state:"Add-on changed"};
 /* what a data record's short word means on the page; a file's name stays as it is */
 const SECLOG_DATA={export:"the logged values",track:"a GPS track","oldest file, to make room":"the oldest log file, to make room for a new one"};
 const SECLOG_WAYS={http:"over the network",ble:"over Bluetooth",console:"at the console",button:"with the button",device:"by the device itself"};
+/* an add-on record's detail is "<id> <word>" (addon_manager): said in plain words */
+const SECLOG_ADDON={disabled:"disabled by you",enabled:"enabled (starts after a restart)",auto_disabled:"disabled after crashes",uninstalled:"uninstalled","partly removed":"only partly removed",
+  "disable unsaved":"stopped, but the disable could not be saved","auto unsaved":"stopped after crashes, but the disable could not be saved"};
 function seclogWhat(e){
   const w=SECLOG_WORDS[e.event];if(!w)return "Event of a newer firmware";
   const d=e.detail||"";
+  const ad=e.event==="addon_state"&&/^(\S+) (.+)$/.exec(d);
+  if(ad&&SECLOG_ADDON[ad[2]]){const t="Add-on "+ad[1]+" "+SECLOG_ADDON[ad[2]];return e.count>1?t+", "+e.count+" times":t;}
   const s=!d?w:e.event==="settings"?w+": "+niceName(d):e.event==="password"?w+" "+d:e.event==="card_format"?w+" (found: "+d+")":e.class==="data"?w+": "+(SECLOG_DATA[d]||d):w+": "+d;
   return e.count>1?s+", "+e.count+" times":s;
 }
@@ -8111,7 +8132,7 @@ const SECLOG_EFFECT={
   backup_restore:"Every setting may be different now, the ones that protect your data included.",
   ble_passkey:"Every phone that was paired was forgotten and has to pair again with the new passkey.",
   ble_pairing:"While pairing was open, a phone in radio range that was given the passkey could pair.",
-  developer_mode:"WiCAN installs a firmware file that MeatPi did not sign (Manual update).",
+  developer_mode:"WiCAN installs a firmware file that no trusted key signed (Manual update).",
   data_deleted:"That file is gone from the SD card.",
   card_format:"Everything on the SD card was erased.",
 };
@@ -8226,7 +8247,7 @@ PAGES.allsettings=async(view)=>{
   return null;
 };
 /* ============================================================ BOOT */
-const NICE={mesh_link:"Meshtastic radio",fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
+const NICE={addons:"Add-ons",mesh_link:"Meshtastic radio",fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
 const HIDE=new Set(["main_bench"]);
 function niceName(n){return NICE[n]||n.replace(/_manager$/,"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());}
 async function boot(){
