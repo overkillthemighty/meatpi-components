@@ -2383,6 +2383,11 @@ preview, in-use marking; chunk `web/files.js`) · Logs · System Monitor
 (tasks/CPU/heap/temp, the device fault codes) · All Settings
 (every component).
 
+All Settings builds each component's form from its schema, except the
+Home Assistant section (2026-12-25): it shows the card's form
+(`haWebhookRows`), so Active on and Send less on are the network
+dropdowns there too and `rev` / `rev_sum` stay hidden.
+
 ## Connections card (Settings page: the bridge builder)
 
 **The list of CAN IDs of a row (`can_ids`, 2026-11-30; Ali chose the layout with a button).** A row with the CAN bus has a

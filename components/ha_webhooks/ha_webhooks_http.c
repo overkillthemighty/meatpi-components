@@ -266,8 +266,10 @@ static esp_err_t post_handler(httpd_req_t *req)
                                    "save");
     }
 
+    /* no address in the line: it carries the webhook id, a secret */
     ESP_LOGI(TAG, "webhook %s: %s (enabled=%d)",
-             first ? "created" : "updated", c.url, c.enabled);
+             first ? "created" : "updated",
+             c.url2[0] ? "two addresses" : "one address", c.enabled);
     return send_json(req, response_obj(), first ? "201 Created" : "200 OK");
 }
 

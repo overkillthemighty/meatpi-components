@@ -2195,6 +2195,10 @@ const LABELS={
 const HELP={
   cli:"Register this component's commands on the serial console.",
   /* ha_webhooks (2026-11-08): the generated row's text; the page swaps the input for the networks dropdown */
+  /* 2026-12-25: the address and the certificate set had no help text */
+  "ha_webhooks.url":"The address WiCAN pushes to. The WiCAN integration in Home Assistant fills it in when you add the device there; you do not need to type it. It contains the secret id of the link, so it is never shown here.",
+  "ha_webhooks.url2":"A second address, tried when the first one does not answer (for example Home Assistant's address from outside your home). Optional.",
+  "ha_webhooks.cert_set":"Only for Home Assistant on HTTPS with a certificate you made yourself: the certificate set (System > Certificates) that signs it. Empty: the built-in certificate bundle, which covers Nabu Casa and other public certificates.",
   "ha_webhooks.networks":"The WiFi networks the pushes go out on: All networks, or only the ticked ones (the list under Settings > WiFi). Home Assistant usually lives on the home network; with a VPN it is reachable from anywhere, so keep All networks then.",
   /* reduced pushes (2026-12-24) */
   reduced_networks:"For a connection that costs money by the megabyte (a phone hotspot, the ESPNetLink's LTE, a USB network adapter): on the ticked networks WiCAN sends only the values listed below, less often. It still records everything on the SD card, and Home Assistant fills in the rest from the card when the car is back on your home WiFi. Nothing ticked: always send everything.",
@@ -2652,6 +2656,27 @@ async function networksRowPicker(rows,component,values,info,key,opt){
   row.querySelector(".ctl").replaceChildren(pk);
   row.load=v=>pk.load(v);
   return rows;
+}
+/* The Home Assistant settings rows (2026-12-25): the card under Automate and the
+   section under All Settings show the same form, the networks as dropdowns and
+   rev / rev_sum hidden, so a network can be ticked in both places */
+async function haWebhookRows(haVals,wifiNames){
+  /* reduced pushes (2026-12-24): the same dropdown, nothing ticked = never reduced, plus the USB adapter entry */
+  /* the networks setting is the gate (2026-12-24): a reduced entry it does not name never takes effect, and
+     the USB adapter has no WiFi network to name; say so next to the setting, refuse nothing */
+  const redHint=h("div",{class:"help",style:"margin-top:6px;color:var(--warn)"});
+  const hintPaint=()=>{const nets=splitNets(haVals.networks),red=splitNets(haVals.reduced_networks);
+    const lost=nets.length?red.filter(x=>x==="usb"||!nets.includes(x)):[];
+    redHint.textContent=lost.length?"Active on is limited to "+nets.join(", ")+", so "+lost.map(x=>x==="usb"?"the USB network adapter":x).join(", ")+(lost.length===1?" is":" are")+" never used: nothing is sent there at all. Add it to Active on, or set Active on to All networks.":"";};
+  const redOpt={after:hintPaint,none:"Never (send everything)",extra:[{value:"usb",label:"USB network adapter (ESPNetLink over USB)",tag:"any USB uplink"}]};
+  const haRows=await networksRowPicker(await networksRowPicker(await certSetPicker(
+    await settingsForm("ha_webhooks",null,{values:haVals,
+      /* rev + rev_sum (2026-11-14): the revision Home Assistant gave the webhook settings, written by its
+         registration or its reply to a push, never by a person: no row, the values ride along in the save */
+      hide:["rev","rev_sum"],
+      advancedExcept:["enabled","interval_s","data_mode","gzip","networks","reduced_networks","reduced_keys","reduced_interval_s"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames,"networks",{after:hintPaint}),"ha_webhooks",haVals,wifiNames,"reduced_networks",redOpt);
+  {const rr=haRows.find(r=>r.dataset&&r.dataset.key==="reduced_networks");if(rr){rr.querySelector(".ctl").append(redHint);}hintPaint();}
+  return haRows;
 }
 /* The OBD chip firmware prompt (2026-11-08, Ali). On chip firmware V2.3.22
    the warm start the bring-up sends kills the chip's automatic protocol
@@ -4013,21 +4038,7 @@ PAGES.automate=async(view,sub)=>{
   /* 2. Home Assistant */
   try{
     const haVals=await api("/api/settings/ha_webhooks");
-    /* reduced pushes (2026-12-24): the same dropdown, nothing ticked = never reduced, plus the USB adapter entry */
-    /* the networks setting is the gate (2026-12-24): a reduced entry it does not name never takes effect, and
-       the USB adapter has no WiFi network to name; say so next to the setting, refuse nothing */
-    const redHint=h("div",{class:"help",style:"margin-top:6px;color:var(--warn)"});
-    const hintPaint=()=>{const nets=splitNets(haVals.networks),red=splitNets(haVals.reduced_networks);
-      const lost=nets.length?red.filter(x=>x==="usb"||!nets.includes(x)):[];
-      redHint.textContent=lost.length?"Active on is limited to "+nets.join(", ")+", so "+lost.map(x=>x==="usb"?"the USB network adapter":x).join(", ")+(lost.length===1?" is":" are")+" never used: nothing is sent there at all. Add it to Active on, or set Active on to All networks.":"";};
-    const redOpt={after:hintPaint,none:"Never (send everything)",extra:[{value:"usb",label:"USB network adapter (ESPNetLink over USB)",tag:"any USB uplink"}]};
-    const haRows=await networksRowPicker(await networksRowPicker(await certSetPicker(
-      await settingsForm("ha_webhooks",null,{values:haVals,
-        /* rev + rev_sum (2026-11-14): the revision Home Assistant gave the webhook settings, written by its
-           registration or its reply to a push, never by a person: no row, the values ride along in the save */
-        hide:["rev","rev_sum"],
-        advancedExcept:["enabled","interval_s","data_mode","gzip","networks","reduced_networks","reduced_keys","reduced_interval_s"]}),"ha_webhooks",haVals),"ha_webhooks",haVals,wifiNames,"networks",{after:hintPaint}),"ha_webhooks",haVals,wifiNames,"reduced_networks",redOpt);
-    {const rr=haRows.find(r=>r.dataset&&r.dataset.key==="reduced_networks");if(rr){rr.querySelector(".ctl").append(redHint);}hintPaint();}
+    const haRows=await haWebhookRows(haVals,wifiNames);
     const statsEl=h("div",{class:"rowflex",style:"flex-wrap:wrap;gap:8px;margin-top:10px"});
     const paint=async()=>{const wh=await tryGet("/api/webhook");if(!wh)return;
       const bad=wh.status&&wh.status!=="ok"&&wh.status!=="disabled";
@@ -8245,7 +8256,8 @@ PAGES.allsettings=async(view)=>{
         if(c.name==="security_log")foot=await securityLogFoot(); /* what the log holds: a count and a list to read */
         /* where the password is mandatory its switch has no say: not shown */
         if(c.name==="http_server_manager"&&auth.mandatory)opts.hide=["auth_enabled"];
-        const rows=await settingsForm(c.name,null,opts);body.replaceChildren(...(rows.length||foot?rows:[h("div",{class:"empty"},"no configurable fields")]));
+        const rows=c.name==="ha_webhooks"?await haWebhookRows(await api("/api/settings/ha_webhooks"),await wifiNetworkNames()) /* the card's form: networks as dropdowns, rev hidden */
+          :await settingsForm(c.name,null,opts);body.replaceChildren(...(rows.length||foot?rows:[h("div",{class:"empty"},"no configurable fields")]));
         if(foot0)body.append(foot0);if(foot)body.append(foot);if(foot2)body.append(foot2);}catch(e){body.replaceChildren(banner("crit","alert",e.message));}}}},
       h("h3",{},niceName(c.name)),c.degraded?chip("check settings","crit"):null,c.pending_reboot?chip("restart pending","warn"):null,
       h("span",{class:"grow"}),h("code",{style:"color:var(--text-3);font-size:11px"},c.name),h("span",{class:"chev",style:"color:var(--text-3)"},"▾"));

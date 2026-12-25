@@ -92,7 +92,8 @@ PAGES.__addons=async(view)=>{
       h("thead",{},h("tr",{},h("th",{},"Add-on"),h("th",{},"Version"),
         h("th",{},"State"),h("th",{},""))),
       h("tbody",{},...rows)):h("p",{class:"help"},"No add-ons are installed."),
-      h("p",{class:"help"},"A newly installed add-on shows here after a restart."))];
+      h("p",{class:"help",style:"color:var(--text-2);font-size:13px;margin-top:12px"},
+        "A newly installed add-on shows here after a restart."))];
     const left=d.leftover_settings||[];
     if(left.length)kids.push(card("Saved settings with no add-on","harddrive",
       h("p",{class:"help"},"These settings belong to an add-on that is not installed."),
