@@ -51,6 +51,29 @@ static bool        s_configured;
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_buf;
 
+/* the writers' lock (2026-12-25): held across a whole read, decide and
+   write of the settings (hw_config_write_lock), so DELETE ?id= checks the
+   id against the address it then clears; recursive, as
+   hw_config_apply_live takes it too */
+static SemaphoreHandle_t s_wlock;
+static StaticSemaphore_t s_wlock_buf;
+
+void hw_config_write_lock(void)
+{
+    if (s_wlock != NULL)
+    {
+        xSemaphoreTakeRecursive(s_wlock, portMAX_DELAY);
+    }
+}
+
+void hw_config_write_unlock(void)
+{
+    if (s_wlock != NULL)
+    {
+        xSemaphoreGiveRecursive(s_wlock);
+    }
+}
+
 static void lock(void)
 {
     if (s_lock != NULL)
@@ -278,10 +301,13 @@ esp_err_t hw_config_apply_live(const hw_config_t *cfg, bool resync)
         return ESP_ERR_INVALID_ARG;
     }
 
+    hw_config_write_lock();
+
     cJSON *doc = config_to_json(cfg);
 
     if (doc == NULL)
     {
+        hw_config_write_unlock();
         return ESP_ERR_NO_MEM;
     }
 
@@ -299,11 +325,13 @@ esp_err_t hw_config_apply_live(const hw_config_t *cfg, bool resync)
 
     if (r != ESP_OK)
     {
+        hw_config_write_unlock();
         ESP_LOGW(TAG, "persist failed: %s", err);
         return r;
     }
 
     hw_config_store(cfg);
+    hw_config_write_unlock();
     hw_payload_config_due(); /* settings from a reply or a push (2026-12-24) */
 
     if (resync)
@@ -326,6 +354,11 @@ esp_err_t ha_webhooks_init(void)
     if (s_lock == NULL)
     {
         s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+    }
+
+    if (s_wlock == NULL)
+    {
+        s_wlock = xSemaphoreCreateRecursiveMutexStatic(&s_wlock_buf);
     }
 
     strlcpy(s_stats.status, "disabled", sizeof(s_stats.status));

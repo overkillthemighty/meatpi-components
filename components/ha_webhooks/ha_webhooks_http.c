@@ -78,8 +78,8 @@ static cJSON *response_obj(void)
     /* the addresses with the webhook id hidden (2026-12-25): the id is the
        secret of the link; a caller that knows it checks it with
        DELETE ?id= instead of reading it back */
-    char m1[HW_URL_LEN];
-    char m2[HW_URL_LEN];
+    char m1[HW_MASKED_LEN];
+    char m2[HW_MASKED_LEN];
 
     hw_url_masked(c.url, m1, sizeof(m1));
     hw_url_masked(c.url2, m2, sizeof(m2));
@@ -153,6 +153,7 @@ static cJSON *response_obj(void)
         }
 
         cJSON_AddNumberToObject(f, "slot", (double)s.fails[i].slot);
+        cJSON_AddStringToObject(f, "host", s.fails[i].host); /* 2026-12-25 */
         cJSON_AddStringToObject(f, "reason", s.fails[i].reason);
         cJSON_AddStringToObject(f, "code", s.fails[i].code);
 
@@ -287,51 +288,25 @@ static esp_err_t post_handler(httpd_req_t *req)
     return send_json(req, response_obj(), first ? "201 Created" : "200 OK");
 }
 
-/* DELETE ?id=<webhook id> (2026-12-25): 0 = no id asked (a plain clear),
-   1 = the id names the webhook set here, -1 = it does not, or the query
-   cannot be read whole (never a plain clear then) */
-static int delete_id_check(httpd_req_t *req, const hw_config_t *c)
-{
-    char query[HW_URL_LEN];
-    char id[HW_URL_LEN];
-    esp_err_t q = httpd_req_get_url_query_str(req, query, sizeof(query));
-
-    if (q == ESP_ERR_NOT_FOUND)
-    {
-        return 0;
-    }
-
-    if (q != ESP_OK)
-    {
-        return -1;
-    }
-
-    esp_err_t k = httpd_query_key_value(query, "id", id, sizeof(id));
-
-    if (k == ESP_ERR_NOT_FOUND)
-    {
-        return 0;
-    }
-
-    if (k != ESP_OK)
-    {
-        return -1;
-    }
-
-    return (hw_url_names_id(c->url, id) || hw_url_names_id(c->url2, id)) ? 1
-                                                                       : -1;
-}
-
 static esp_err_t delete_handler(httpd_req_t *req)
 {
+    /* ?id=<webhook id> (2026-12-25, hw_delete_verdict): a removed Home
+       Assistant entry clears its own webhook and leaves one that another
+       entry set since; a query that cannot be read whole is refused */
+    char query[HW_URL_LEN];
+    esp_err_t q = httpd_req_get_url_query_str(req, query, sizeof(query));
     hw_config_t c = { 0 };
 
+    hw_config_write_lock(); /* the check and the clear in one go */
     (void)hw_config_get(&c);
 
-    /* a removed Home Assistant entry clears its own webhook and leaves one
-       that another entry set since */
-    if (delete_id_check(req, &c) < 0)
+    int v = (q == ESP_ERR_NOT_FOUND) ? 0
+          : (q == ESP_OK) ? hw_delete_verdict(query, c.url, c.url2)
+          : -1;
+
+    if (v < 0)
     {
+        hw_config_write_unlock();
         httpd_resp_set_status(req, "409 Conflict");
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, "{\"error\":\"the webhook set on "
@@ -343,6 +318,7 @@ static esp_err_t delete_handler(httpd_req_t *req)
     c.manual_override = false;
 
     (void)hw_config_apply_live(&c, true);
+    hw_config_write_unlock();
 
     hw_stats_t s = { 0 };
 

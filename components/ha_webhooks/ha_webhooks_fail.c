@@ -46,12 +46,14 @@ _Static_assert(HW_FAIL_CODE_LEN >= HTTP_CLIENT_FAIL_CODE_LEN,
 
 /** Why the address in @p slot (1 or 2) did not take the push: the
  *  transport's reason from http_client_manager, or the answer's status. */
-void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp_any)
+void hw_fail_note(hw_fail_t *f, int slot, const char *url, esp_err_t r,
+                  const void *resp_any)
 {
     const http_client_response_t *resp = resp_any;
 
     memset(f, 0, sizeof(*f));
     f->slot = (uint8_t)slot;
+    hw_url_host(url, f->host, sizeof(f->host));
 
     if (r != ESP_OK)
     {
@@ -80,34 +82,4 @@ void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp_any)
     }
 
     hw_format_utc(f->time);
-}
-
-/** The failures of a cycle for the log line: "1 no_answer [esp-tls 0x8006],
- *  2 tls_closed [tls -0x7280]". No address in it: it carries the webhook id. */
-void hw_fail_words(const hw_fail_t *fails, int n, const hw_config_t *c,
-                   char *out, size_t cap)
-{
-    size_t at = 0;
-
-    out[0] = '\0';
-
-    for (int i = 0; i < n && at < cap; i++)
-    {
-        bool two = fails[i].slot == 2;
-        char host[HW_HOST_LEN];
-
-        hw_url_host(two ? c->url2 : c->url, host, sizeof(host));
-
-        int w = snprintf(out + at, cap - at, "%s%s %s %s [%s]",
-                         i ? ", " : "", two ? "failover" : "main",
-                         host[0] ? host : "(none)", fails[i].reason,
-                         fails[i].code);
-
-        if (w < 0)
-        {
-            break;
-        }
-
-        at += (size_t)w;
-    }
 }

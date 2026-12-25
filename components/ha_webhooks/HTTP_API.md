@@ -150,7 +150,8 @@ Current config + runtime stats.
   device never gives it out again (the settings serve both addresses as
   `""`). `url_masked` is `true`; a client that knows the id checks it with
   `DELETE /api/webhook?id=`. Firmware before 2026-12-25 served the whole
-  address and no `url_masked`.
+  address and no `url_masked`. Each entry of `failures` also carries
+  `host`: the host of the address when it failed (never its path).
 
 ## DELETE /api/webhook
 
@@ -159,10 +160,13 @@ Clear + disable, the revision with it. `204 No Content`.
 `DELETE /api/webhook?id=<webhook id>` (2026-12-25) clears only when the
 address or the failover ends in exactly `/api/webhook/<id>`; otherwise
 `409` with `{"error":"the webhook set on this device is another one: left
-as it is"}` and nothing changes (a query too long to read is a `409` too,
-never a plain clear). A removed Home Assistant entry uses it to clear its
-own webhook without reading the id back. Without `id` it is the plain
-clear above.
+as it is"}` and nothing changes. Any query needs exactly one readable
+`id=<id>` pair (other pairs are allowed): a query without one, with two,
+with an empty or bare `id`, or too long to read is a `409` too, never a
+plain clear. The check and the clear happen under one lock, so an address
+taken from a push reply meanwhile is never cleared by the old id. A
+removed Home Assistant entry uses it to clear its own webhook without
+reading the id back. With no query at all it is the plain clear above.
 
 ## Telemetry (device → HA, outbound): the push contract
 

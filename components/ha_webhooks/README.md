@@ -305,7 +305,9 @@ identical on every product built from the V6 core.
   ha.example.com tls_closed [tls -0x7280])`. Each address is named by its
   role and host only (2026-12-25, `ha_webhooks_mask.c`), so the line says
   whether the local or the remote address failed; never its path, which
-  carries the webhook id. `last_error` keeps its text (benches and
+  carries the webhook id. The host is kept with the failure when it
+  happens (`hw_fail_t.host`, `failures[].host`), so a later change of the
+  address does not rename an old failure. `last_error` keeps its text (benches and
   people compare it). The list is the last cycle's: empty when the first
   address took the push, one entry with `status` `ok` when the failover
   delivered. The web interface's card says an entry in plain words, one
@@ -351,12 +353,15 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 42 tests; the three of 2026-12-25 in
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 46 tests; the seven of 2026-12-25 in
   `test_mask.c` (the host of an address, with its port, without
   credentials, cut to the buffer; the masked address shows the host and
-  the last 4 characters of a long id, never the rest or a password; the
-  id check is exact: a tail, a longer id, a slash or another path never
-  match); the sixteen of 2026-12-24
+  the last 4 characters of a long id, never the rest or a password, and
+  the longest address fits whole; a password with a '/' hides the host;
+  the id check is exact: a tail, a longer id, a slash or another path
+  never match; the DELETE verdict: no query clears, one matching `id=`
+  clears, anything else is refused; the failed-push words by role and
+  host); the sixteen of 2026-12-24
   in `test_reduced.c` (the list match: empty, blanks around names, whole
   names, case; whether pushes are reduced, with `usb`, with an empty list;
   `gps`, a listed and an unknown key; the interval at 15 and 3600 and

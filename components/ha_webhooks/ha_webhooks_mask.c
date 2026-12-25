@@ -27,8 +27,9 @@
  *        the link: whoever has it can post into Home Assistant. The log,
  *        the console and `GET /api/webhook` name an address by its host
  *        only (which one is meant, local or remote, stays readable), and a
- *        caller that knows the id can check it with hw_url_names_id().
- *        Pure string work: host tested.
+ *        caller that knows the id can check it with hw_url_names_id()
+ *        (DELETE ?id=, hw_delete_verdict()). Pure string work: host
+ *        tested.
  */
 
 #include <stdbool.h>
@@ -43,15 +44,24 @@
 #define HW_MASK_MIN_PART 16
 
 /* where the host starts (after "scheme://" and any "user:pass@") and how
-   long it is (up to the path, query or fragment) */
+   long it is (up to the path, query or fragment). An '@' after a '/' could
+   end a password with a '/' in it (not allowed in an address, not refused
+   either): the host is "(hidden)" then, so no part of a password shows. */
 static const char *host_span(const char *url, size_t *len)
 {
+    static const char HIDDEN[] = "(hidden)";
     const char *p = strstr(url, "://");
 
     p = (p != NULL) ? p + 3 : url;
 
     size_t n = strcspn(p, "/?#");
     const char *at = memchr(p, '@', n);
+
+    if (at == NULL && memchr(p + n, '@', strcspn(p + n, "?#")) != NULL)
+    {
+        *len = sizeof(HIDDEN) - 1;
+        return HIDDEN;
+    }
 
     if (at != NULL)
     {
@@ -61,6 +71,14 @@ static const char *host_span(const char *url, size_t *len)
 
     *len = n;
     return p;
+}
+
+/* the path that follows the host (empty for a hidden host: it is unknown
+   where the host ends then) */
+static const char *path_of(const char *url, const char *host, size_t n)
+{
+    return (host >= url && host <= url + strlen(url)) ? host + n
+                                                       : url + strlen(url);
 }
 
 void hw_url_host(const char *url, char *out, size_t cap)
@@ -100,7 +118,7 @@ void hw_url_masked(const char *url, char *out, size_t cap)
     const char *host = host_span(url, &n);
     const char *sep = strstr(url, "://");
     int scheme = (sep != NULL) ? (int)(sep - url) : 0;
-    const char *path = host + n;
+    const char *path = path_of(url, host, n);
     size_t plen = strcspn(path, "?#");
     const char *last = path + plen;
 
@@ -140,11 +158,80 @@ bool hw_url_names_id(const char *url, const char *id)
 
     size_t n = 0;
     const char *host = host_span(url, &n);
-    const char *path = host + n;
+    const char *path = path_of(url, host, n);
     size_t plen = strcspn(path, "?#");
     size_t ilen = strlen(id);
     size_t want = sizeof(PATH) - 1 + ilen;
 
     return plen == want && strncmp(path, PATH, sizeof(PATH) - 1) == 0 &&
            strncmp(path + sizeof(PATH) - 1, id, ilen) == 0;
+}
+
+int hw_delete_verdict(const char *query, const char *url, const char *url2)
+{
+    if (query == NULL || query[0] == '\0')
+    {
+        return 0;
+    }
+
+    char id[HW_URL_LEN];
+    int found = 0;
+
+    for (const char *p = query; *p != '\0';)
+    {
+        size_t n = strcspn(p, "&");
+
+        if (n >= 3 && strncmp(p, "id=", 3) == 0)
+        {
+            if (++found > 1 || n - 3 >= sizeof(id))
+            {
+                return -1;
+            }
+
+            memcpy(id, p + 3, n - 3);
+            id[n - 3] = '\0';
+        }
+        else if (n == 2 && strncmp(p, "id", 2) == 0)
+        {
+            return -1; /* "id" without a value: never a plain clear */
+        }
+
+        p += n;
+        p += (*p == '&') ? 1 : 0;
+    }
+
+    if (found != 1)
+    {
+        return -1;
+    }
+
+    return (hw_url_names_id(url, id) || hw_url_names_id(url2, id)) ? 1 : -1;
+}
+
+void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap)
+{
+    size_t at = 0;
+
+    if (cap == 0)
+    {
+        return;
+    }
+
+    out[0] = '\0';
+
+    for (int i = 0; i < n && at < cap; i++)
+    {
+        int w = snprintf(out + at, cap - at, "%s%s %s %s [%s]",
+                         i ? ", " : "",
+                         fails[i].slot == 2 ? "failover" : "main",
+                         fails[i].host[0] ? fails[i].host : "(none)",
+                         fails[i].reason, fails[i].code);
+
+        if (w < 0)
+        {
+            break;
+        }
+
+        at += (size_t)w;
+    }
 }

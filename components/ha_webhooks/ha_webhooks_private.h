@@ -57,6 +57,7 @@ extern "C" {
 #define HW_REPLY_MAX     2048  /* a longer reply body is ignored           */
 #define HW_REASON_LEN    16    /* a failure's reason: one word             */
 #define HW_HOST_LEN      64    /* a host in a log line (longer: cut)       */
+#define HW_MASKED_LEN    (HW_URL_LEN + 8) /* hw_url_masked: "/…" may be longer */
 #define HW_FAIL_CODE_LEN 48    /* its code for support (as long as
                                   http_client_manager's)                   */
 #define HW_URLS          2     /* url and url2                             */
@@ -77,6 +78,9 @@ typedef struct
     char     code[HW_FAIL_CODE_LEN];  /* for support: "tls -0x7280",
                                          "esp-tls 0x8006", "http 502"      */
     char     time[HW_TS_LEN];
+    char     host[HW_HOST_LEN];       /* the address's host when it failed
+                                         (2026-12-25, hw_url_host): never
+                                         its path, which holds the id      */
 } hw_fail_t;
 
 /** Boot-applied + live config (settings-backed, mutable by the URL push). */
@@ -305,6 +309,12 @@ void hw_config_store(const hw_config_t *cfg);
  *  Assistant, the diff goes on). Safe from a PSRAM stack: the Settings
  *  Manager's storage runs through flash_jobs. */
 esp_err_t hw_config_apply_live(const hw_config_t *cfg, bool resync);
+
+/** The writers' lock (2026-12-25, recursive; hw_config_apply_live takes it
+ *  too): hold it across reading the settings, deciding and applying, so
+ *  no other write lands in between (DELETE ?id=). */
+void hw_config_write_lock(void);
+void hw_config_write_unlock(void);
 
 /* ---- stats accessors (ha_webhooks.c) -------------------------------------- */
 
@@ -538,20 +548,21 @@ void hw_format_utc(char out[HW_TS_LEN]);
 
 /* ---- why an address failed (ha_webhooks_fail.c) --------------------------- */
 
-/** Why the address in @p slot (1 or 2) did not take the push, into @p f:
+/** Why the address in @p slot (1 or 2), @p url, did not take the push, into
+ *  @p f (its host only is kept):
  *  the transport's reason from http_client_manager for a request that
  *  returned @p r, or the answer's status. @p resp is the request's
  *  `http_client_response_t` (untyped here: this header is host tested
  *  without http_client_manager). */
-void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp);
+void hw_fail_note(hw_fail_t *f, int slot, const char *url, esp_err_t r,
+                  const void *resp);
 
 /** The failures of a cycle for the log line, each address by its role and
- *  host (2026-12-25): "main homeassistant.local:8123 no_answer [esp-tls
- *  0x8006], failover ha.example.com tls_closed [tls -0x7280]". @p c gives
- *  the addresses; only their hosts are written (the path carries the
- *  webhook id). */
-void hw_fail_words(const hw_fail_t *fails, int n, const hw_config_t *c,
-                   char *out, size_t cap);
+ *  the host kept with the failure (2026-12-25, ha_webhooks_mask.c, pure):
+ *  "main homeassistant.local:8123 no_answer [esp-tls 0x8006], failover
+ *  ha.example.com tls_closed [tls -0x7280]"; never a path, which carries
+ *  the webhook id. */
+void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap);
 
 /* ---- the address without its secret (ha_webhooks_mask.c, pure) ---------- */
 
@@ -569,6 +580,13 @@ void hw_url_masked(const char *url, char *out, size_t cap);
  *  ignored): the check a caller that knows the id makes, without the
  *  device ever giving the id out. */
 bool hw_url_names_id(const char *url, const char *id);
+
+/** What `DELETE /api/webhook` with @p query asks of the webhook set now
+ *  (2026-12-25): 0 = no query, a plain clear; 1 = the query is exactly one
+ *  readable `id=<id>` pair (other pairs allowed) and that id names @p url
+ *  or @p url2; -1 = anything else (no `id=`, two, an empty or too long
+ *  one, another id): refused, never a plain clear. */
+int hw_delete_verdict(const char *query, const char *url, const char *url2);
 
 /* ---- values that went away (ha_webhooks_gone.c, pure) -------------------- */
 

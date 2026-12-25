@@ -172,8 +172,11 @@ static hw_reply_t reply_process(const hw_config_t *sent, const char *url,
     hw_config_t cur;
     bool trusted;
 
+    hw_config_write_lock(); /* read, decide, write: no DELETE in between */
+
     if (!reply_context(sent, url, resp, &cur, &trusted))
     {
+        hw_config_write_unlock();
         return HW_REPLY_NONE;
     }
 
@@ -187,10 +190,11 @@ static hw_reply_t reply_process(const hw_config_t *sent, const char *url,
         r = HW_REPLY_FAILED;
     }
 
+    hw_config_write_unlock();
+
     if (r == HW_REPLY_APPLY)
     {
-        /* the hosts only: the path carries the webhook id */
-        char main_h[HW_HOST_LEN];
+        char main_h[HW_HOST_LEN]; /* hosts only: the path holds the id */
         char fail_h[HW_HOST_LEN];
 
         hw_url_host(next.url, main_h, sizeof(main_h));
@@ -237,8 +241,11 @@ static hw_reply_t gone_process(const hw_config_t *sent, const char *url,
     hw_config_t cur;
     bool trusted;
 
+    hw_config_write_lock(); /* as reply_process */
+
     if (!reply_context(sent, url, resp, &cur, &trusted))
     {
+        hw_config_write_unlock();
         return HW_REPLY_NONE;
     }
 
@@ -254,6 +261,8 @@ static hw_reply_t gone_process(const hw_config_t *sent, const char *url,
             r = HW_REPLY_FAILED;
         }
     }
+
+    hw_config_write_unlock();
 
     if (r == HW_REPLY_REMOVED)
     {
@@ -342,7 +351,7 @@ static bool post_failover(const hw_config_t *c, const void *body,
             return true;
         }
 
-        hw_fail_note(&fails[*fail_n], i + 1, r, &resp);
+        hw_fail_note(&fails[*fail_n], i + 1, urls[i], r, &resp);
         (*fail_n)++;
 
         if (r == ESP_OK && resp.status_code == 403)
@@ -642,7 +651,7 @@ static void poster_task(void *arg)
                 char why[HW_URLS * (HW_HOST_LEN + HW_REASON_LEN +
                                     HW_FAIL_CODE_LEN + 16)];
 
-                hw_fail_words(fails, fail_n, &c, why, sizeof(why));
+                hw_fail_words(fails, fail_n, why, sizeof(why));
                 ESP_LOGW(TAG, "webhook POST failed: %s (%s)", err, why);
             }
         }

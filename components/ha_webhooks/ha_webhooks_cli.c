@@ -50,7 +50,7 @@ static int cmd_webhook(int argc, char **argv)
 
     cmdline_printf("enabled:   %s\n", c.enabled ? "yes" : "no");
     /* the addresses with the webhook id hidden (2026-12-25) */
-    char m[HW_URL_LEN];
+    char m[HW_MASKED_LEN];
 
     hw_url_masked(c.url, m, sizeof(m));
     cmdline_printf("url:       %s\n", m[0] ? m : "(none)");
@@ -103,13 +103,11 @@ static int cmd_webhook(int argc, char **argv)
     /* why each address failed in the last push (2026-11-22) */
     for (int i = 0; i < s.fail_n && i < HW_URLS; i++)
     {
-        bool two = s.fails[i].slot == 2;   /* by role and host (2026-12-25) */
-        char host[HW_HOST_LEN];
-
-        hw_url_host(two ? c.url2 : c.url, host, sizeof(host));
+        /* by role and the host it failed at (2026-12-25) */
         cmdline_printf("failed %s %s:  %s [%s] (%s)\n",
-                       two ? "failover" : "main", host, s.fails[i].reason,
-                       s.fails[i].code, s.fails[i].time);
+                       s.fails[i].slot == 2 ? "failover" : "main",
+                       s.fails[i].host[0] ? s.fails[i].host : "(none)",
+                       s.fails[i].reason, s.fails[i].code, s.fails[i].time);
     }
 
     /* settings in the push reply (2026-11-14) */
