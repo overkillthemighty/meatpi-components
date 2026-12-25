@@ -43,13 +43,15 @@
 #define HW_MASK_TAIL     4
 #define HW_MASK_MIN_PART 16
 
+static const char HIDDEN[] = "(hidden)";
+
 /* where the host starts (after "scheme://" and any "user:pass@") and how
-   long it is (up to the path, query or fragment). An '@' after a '/' could
-   end a password with a '/' in it (not allowed in an address, not refused
-   either): the host is "(hidden)" then, so no part of a password shows. */
+   long it is (up to the path, query or fragment). An '@' anywhere after
+   that could end a password with a '/', '?' or '#' in it (not allowed in
+   an address, not refused either): the host is HIDDEN then, so no part of
+   a password shows (an '@' in a query hides a host too: the safe side). */
 static const char *host_span(const char *url, size_t *len)
 {
-    static const char HIDDEN[] = "(hidden)";
     const char *p = strstr(url, "://");
 
     p = (p != NULL) ? p + 3 : url;
@@ -57,7 +59,7 @@ static const char *host_span(const char *url, size_t *len)
     size_t n = strcspn(p, "/?#");
     const char *at = memchr(p, '@', n);
 
-    if (at == NULL && memchr(p + n, '@', strcspn(p + n, "?#")) != NULL)
+    if (at == NULL && strchr(p + n, '@') != NULL)
     {
         *len = sizeof(HIDDEN) - 1;
         return HIDDEN;
@@ -77,8 +79,7 @@ static const char *host_span(const char *url, size_t *len)
    where the host ends then) */
 static const char *path_of(const char *url, const char *host, size_t n)
 {
-    return (host >= url && host <= url + strlen(url)) ? host + n
-                                                       : url + strlen(url);
+    return (host == HIDDEN) ? url + strlen(url) : host + n;
 }
 
 void hw_url_host(const char *url, char *out, size_t cap)

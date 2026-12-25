@@ -96,6 +96,11 @@ static void test_mask_hides_an_unclear_password(void)
     TEST_ASSERT_EQUAL_STRING("https://(hidden)", m);
     TEST_ASSERT_NULL(strstr(m, "ss"));
     TEST_ASSERT_FALSE(hw_url_names_id("https://u:p/ss@h/api/webhook/" ID, ID));
+    /* the same with a '?' or a '#' in the password (second review) */
+    hw_url_host("https://user:pa?ss@ha.example.com/api/webhook/" ID, m, sizeof(m));
+    TEST_ASSERT_EQUAL_STRING("(hidden)", m);
+    hw_url_masked("https://user:pa#ss@ha.example.com/api/webhook/" ID, m, sizeof(m));
+    TEST_ASSERT_EQUAL_STRING("https://(hidden)", m);
 }
 
 /* the longest address the settings take: the masked one fits whole, the
@@ -132,6 +137,15 @@ static void test_mask_delete_verdict(void)
     TEST_ASSERT_EQUAL(-1, hw_delete_verdict("x=1", u, f));     /* no id */
     TEST_ASSERT_EQUAL(-1, hw_delete_verdict("id=" ID "&id=" ID, u, f));
     TEST_ASSERT_EQUAL(-1, hw_delete_verdict("id=" ID, "", ""));
+    TEST_ASSERT_EQUAL(-1, hw_delete_verdict("id&id=" ID, u, f)); /* bare id */
+    TEST_ASSERT_EQUAL(1, hw_delete_verdict("&&id=" ID "&", u, f)); /* empty pairs */
+
+    char longq[HW_URL_LEN + 8];                         /* an id too long */
+
+    memset(longq, 'a', sizeof(longq) - 1);
+    memcpy(longq, "id=", 3);
+    longq[sizeof(longq) - 1] = '\0';
+    TEST_ASSERT_EQUAL(-1, hw_delete_verdict(longq, u, f));
 }
 
 static void test_mask_fail_words(void)

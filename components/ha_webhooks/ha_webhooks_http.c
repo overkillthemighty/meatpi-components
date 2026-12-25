@@ -232,6 +232,9 @@ static esp_err_t post_handler(httpd_req_t *req)
     }
 
     hw_config_t cur = { 0 };
+
+    hw_config_write_lock(); /* read, decide, write: no reply in between */
+
     bool have = hw_config_get(&cur);
     bool first = !have || cur.url[0] == '\0';
 
@@ -243,6 +246,7 @@ static esp_err_t post_handler(httpd_req_t *req)
        carry manual_override */
     if (have && cur.manual_override && !has_mo)
     {
+        hw_config_write_unlock();
         cJSON_Delete(root);
         ESP_LOGI(TAG, "manual_override on; ignoring external push");
         return send_json(req, response_obj(), "200 OK");
@@ -256,6 +260,7 @@ static esp_err_t post_handler(httpd_req_t *req)
 
     if (bad != HW_REG_OK)
     {
+        hw_config_write_unlock();
         cJSON_Delete(root);
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    hw_reg_err_str(bad));
@@ -269,6 +274,8 @@ static esp_err_t post_handler(httpd_req_t *req)
     cJSON_Delete(root);
 
     esp_err_t r = hw_config_apply_live(&c, true);
+
+    hw_config_write_unlock();
 
     if (r != ESP_OK)
     {

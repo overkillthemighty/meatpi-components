@@ -357,7 +357,7 @@ identical on every product built from the V6 core.
   `test_mask.c` (the host of an address, with its port, without
   credentials, cut to the buffer; the masked address shows the host and
   the last 4 characters of a long id, never the rest or a password, and
-  the longest address fits whole; a password with a '/' hides the host;
+  the longest address fits whole; a password with a '/', '?' or '#' hides the host;
   the id check is exact: a tail, a longer id, a slash or another path
   never match; the DELETE verdict: no query clears, one matching `id=`
   clears, anything else is refused; the failed-push words by role and
