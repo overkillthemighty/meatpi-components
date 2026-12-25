@@ -37,6 +37,7 @@
  *   - config        -> autopid_config_json_dup()    (PSRAM cache, no flash)
  *   - gps           -> usb_acm_cli_gps_get()        (RAM fix cache)
  */
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,7 +73,8 @@ static char *s_prev_gps EXT_RAM_BSS_ATTR;
 static volatile bool s_resync; /* next build = full snapshot */
 /* the next reduced push carries the config tables (2026-12-24): at the
    start, on entering reduced mode, after a resync was asked for */
-static volatile bool s_red_config_due = true;
+static atomic_bool s_red_config_due = true;
+static uint32_t s_red_cfg_hash; /* of the config tables last sent (poster) */
 /* autopid_data as the last push that was TAKEN carried it (2026-12-16):
    the base of the nulls in a full push after a lost one. Poster task
    only; another task asks for it to be forgotten through the flag. */
@@ -93,12 +95,12 @@ void hw_payload_forget_taken(void)
 void hw_payload_resync(void)
 {
     s_resync = true;
-    s_red_config_due = true;
+    atomic_store(&s_red_config_due, true);
 }
 
 void hw_payload_config_due(void)
 {
-    s_red_config_due = true;
+    atomic_store(&s_red_config_due, true);
 }
 
 static void drop_prev_caches(void)
@@ -310,6 +312,51 @@ static cJSON *load_config(hw_section_t *outcome)
     return cfg;
 }
 
+/** The config tables for a reduced push, when they are due: asked for (the
+ *  start, entering reduced mode, a resync, new `reduced_keys`) or changed
+ *  since the last ones sent (a profile or config reload: autopid has no
+ *  notification, so the text is compared by its hash). The flag is cleared
+ *  only when the load is over, built or none to send; a load that failed
+ *  (autopid not loaded yet, no memory, not JSON) leaves it for the next push. */
+static cJSON *reduced_config(void)
+{
+    bool asked = atomic_exchange(&s_red_config_due, false);
+    char *json = NULL;
+    esp_err_t err = autopid_config_json_dup(&json);
+    uint32_t hash = hw_hash32(json);
+    hw_section_t outcome = hw_section_outcome(err, json != NULL);
+    cJSON *cfg = NULL;
+
+    if (!hw_config_due(asked, hash, s_red_cfg_hash))
+    {
+        free(json);
+        return NULL;
+    }
+
+    if (outcome == HW_SECTION_BUILT)
+    {
+        cfg = cJSON_Parse(json);
+
+        if (cfg == NULL)
+        {
+            outcome = HW_SECTION_FAILED;
+        }
+    }
+
+    free(json);
+
+    if (hw_config_settled(outcome))
+    {
+        s_red_cfg_hash = hash;
+    }
+    else
+    {
+        atomic_store(&s_red_config_due, true);
+    }
+
+    return cfg;
+}
+
 char *hw_payload_build(bool full_mode, const char *reduced_keys,
                        uint32_t reduced_s)
 {
@@ -451,14 +498,7 @@ char *hw_payload_build(bool full_mode, const char *reduced_keys,
     {
         /* the config tables only when due, cut to the listed values: the
            integration makes its entities from them */
-        cJSON *cfg = NULL;
-        hw_section_t unused;
-
-        if (s_red_config_due)
-        {
-            s_red_config_due = false;
-            cfg = load_config(&unused);
-        }
+        cJSON *cfg = reduced_config();
 
         hw_reduced_finish(root, reduced_keys, cfg, gps, reduced_s);
         cJSON_Delete(cfg);

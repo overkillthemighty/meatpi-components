@@ -541,8 +541,8 @@ applies first. A reduced push carries `"partial": true`,
 `"snapshot": false` and `"next_s": <reduced interval in seconds>`, the
 listed keys always (not only the changed ones), and a section with no listed
 key is left out. The `config` section is in the first reduced push after
-entering reduced mode or after a registration or resync request, cut to the
-listed parameters. The sleep entry's push is never reduced. With `networks`
+entering reduced mode, after a registration, a settings change or a resync
+request, and when the tables changed, cut to the listed parameters. The sleep entry's push is never reduced. With `networks`
 set, a `reduced_networks` entry it does not name (and `usb`) never takes
 effect. Leaving a
 reduced network makes the next push a full resync (`snapshot: true` when

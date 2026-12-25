@@ -214,9 +214,16 @@ identical on every product built from the V6 core.
   it while pushes are partial; a full push never has it), the listed keys only
   and always (not only the changed ones), a section with no listed key left
   out; it moves no diff cache and leaves a pending resync for the next full
-  push. The config tables go in the first reduced push after entering
-  reduced mode, after a registration or a resync request, cut to the
-  parameters that are listed, so the integration can make its entities.
+  push. Entering reduced mode asks for a resync too, which the first full
+  build takes (the sleep entry's push, or leaving), so the diff caches the
+  reduced pushes left behind cannot hide a value. The config tables go in
+  the first reduced push after entering reduced mode, after a registration,
+  a settings change (new `reduced_keys`, a push reply) or a resync request,
+  and whenever their text changed (autopid has no change notification, so
+  the text is compared by its hash each reduced push), cut to the
+  parameters that are listed, so the integration can make its entities. A
+  load that failed (autopid not loaded yet, no memory) is tried again at the
+  next push.
   The sleep entry's push is never reduced: it says the whole sleep state. Leaving a reduced
   network makes the next push a full resync (`snapshot: true` when the build
   is whole), so Home Assistant drops its stale marks at once. One I line per
@@ -338,11 +345,12 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 37 tests; the fourteen of 2026-12-24
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 38 tests; the fifteen of 2026-12-24
   in `test_reduced.c` (the list match: empty, blanks around names, whole
   names, case; whether pushes are reduced, with `usb`, with an empty list;
   `gps`, a listed and an unknown key; the interval at 15 and 3600 and
-  outside; leaving reduced mode forces exactly one resync, entering none;
+  outside; entering and leaving reduced mode force exactly one resync each, a quiet lap
+  none; when the config tables are due and when a load counts as over;
   a reduced push is `partial` with `next_s` and never `snapshot`, a full
   one has no `next_s`; the USB uplink needs the link up and a USB default route); the six
   of `test_filter.c` (identity, sleep and battery keys kept; an empty

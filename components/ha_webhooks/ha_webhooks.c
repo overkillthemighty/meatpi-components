@@ -145,9 +145,18 @@ void hw_stats_set(const hw_stats_t *in)
 void hw_config_store(const hw_config_t *cfg)
 {
     lock();
+
+    /* new `reduced_keys`: the config tables go out again (2026-12-24) */
+    bool keys_changed = s_configured && hw_config_keys_changed(&s_cfg, cfg);
+
     s_cfg = *cfg;
     unlock();
     s_configured = true;
+
+    if (keys_changed)
+    {
+        hw_payload_config_due();
+    }
 }
 
 /* ---- settings glue -------------------------------------------------------- */
@@ -295,6 +304,7 @@ esp_err_t hw_config_apply_live(const hw_config_t *cfg, bool resync)
     }
 
     hw_config_store(cfg);
+    hw_payload_config_due(); /* settings from a reply or a push (2026-12-24) */
 
     if (resync)
     {

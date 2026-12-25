@@ -100,6 +100,11 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
     cJSON *out = cJSON_CreateArray();
     const cJSON *entry;
 
+    if (out == NULL)
+    {
+        return NULL;
+    }
+
     cJSON_ArrayForEach(entry, list)
     {
         const cJSON *params = cJSON_GetObjectItemCaseSensitive(entry,
@@ -107,19 +112,35 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
         cJSON *kept = cJSON_CreateArray();
         const cJSON *prm;
 
+        if (kept == NULL)
+        {
+            break;
+        }
+
         cJSON_ArrayForEach(prm, params)
         {
             const cJSON *pn = cJSON_GetObjectItemCaseSensitive(prm, "name");
 
             if (cJSON_IsString(pn) && hw_list_has(keys, pn->valuestring))
             {
-                cJSON_AddItemToArray(kept, cJSON_Duplicate(prm, true));
+                cJSON *dup = cJSON_Duplicate(prm, true);
+
+                if (dup != NULL)
+                {
+                    cJSON_AddItemToArray(kept, dup);
+                }
             }
         }
 
         if (cJSON_GetArraySize(kept) > 0)
         {
             cJSON *copy = cJSON_Duplicate(entry, true);
+
+            if (copy == NULL)
+            {
+                cJSON_Delete(kept); /* out of memory: this entry is left out */
+                continue;
+            }
 
             (void)cJSON_ReplaceItemInObjectCaseSensitive(copy, "parameters",
                                                          kept);
@@ -146,6 +167,13 @@ cJSON *hw_config_filtered(const cJSON *cfg, const char *keys)
                               keys);
     cJSON *filters = filter_list(
         cJSON_GetObjectItemCaseSensitive(cfg, "filters"), keys);
+
+    if (out == NULL)
+    {
+        cJSON_Delete(pids); /* NULL-safe: out of memory */
+        cJSON_Delete(filters);
+        return NULL;
+    }
 
     if (cJSON_GetArraySize(pids) > 0)
     {

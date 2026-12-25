@@ -373,7 +373,8 @@ typedef enum
 /** Move the remembered state (@p was) to @p now and say what happened. */
 hw_red_move_t hw_reduced_step(bool *was, bool now);
 
-/** Leaving reduced mode forces one full resync; nothing else does. */
+/** Entering reduced mode and leaving it each force one full resync; a lap
+ *  that changes nothing does not. */
 bool hw_reduced_forces_resync(hw_red_move_t move);
 
 /** The body's markers: a reduced push is `partial`, never `snapshot`, and
@@ -391,6 +392,20 @@ bool hw_usb_uplink(bool eth_up, const char *default_ifkey);
 /** A lap's push is reduced when the lap decided so and it is not the sleep
  *  entry's push (@p flush): that one says the sleep state whole. */
 bool hw_reduced_applies(bool reduced, bool flush);
+
+/** FNV-1a of @p text (NULL = empty): tells that the config tables changed. */
+uint32_t hw_hash32(const char *text);
+
+/** The config tables go in this reduced push: asked for, or they differ
+ *  from the ones last sent. */
+bool hw_config_due(bool asked, uint32_t hash, uint32_t last_hash);
+
+/** The load of the config tables is over (built, or none to send); a failed
+ *  one is not, and the flag stays. */
+bool hw_config_settled(hw_section_t outcome);
+
+/** `reduced_keys` differ: the config tables must be sent again. */
+bool hw_config_keys_changed(const hw_config_t *a, const hw_config_t *b);
 
 /** A pending resync is taken by a full build only: a reduced one leaves it
  *  for the next full push. */

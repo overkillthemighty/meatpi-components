@@ -27,6 +27,8 @@
  *        `gps`, an unknown key, the interval at the range edges, one resync
  *        when reduced mode is left, and a reduced push never `snapshot`.
  */
+#include <string.h>
+
 #include "unity.h"
 
 #include "ha_webhooks_private.h"
@@ -105,7 +107,7 @@ void test_reduced_interval(void)
     TEST_ASSERT_EQUAL_UINT32(3600, hw_reduced_interval(true, 60, 3601));
 }
 
-void test_reduced_leaving_forces_exactly_one_resync(void)
+void test_reduced_each_move_forces_exactly_one_resync(void)
 {
     bool was = false;
     int resyncs = 0;
@@ -129,7 +131,7 @@ void test_reduced_leaving_forces_exactly_one_resync(void)
     }
 
     TEST_ASSERT_EQUAL_INT(2, entered);
-    TEST_ASSERT_EQUAL_INT(2, resyncs);  /* one per way out, none else */
+    TEST_ASSERT_EQUAL_INT(4, resyncs);  /* one per move, none on a quiet lap */
     TEST_ASSERT_FALSE(was);
 
     /* each move on its own */
@@ -140,7 +142,8 @@ void test_reduced_leaving_forces_exactly_one_resync(void)
     TEST_ASSERT_EQUAL(HW_RED_LEFT, hw_reduced_step(&was, false));
     TEST_ASSERT_EQUAL(HW_RED_NONE, hw_reduced_step(&was, false));
     TEST_ASSERT_FALSE(hw_reduced_forces_resync(HW_RED_NONE));
-    TEST_ASSERT_FALSE(hw_reduced_forces_resync(HW_RED_ENTERED));
+    /* entering: the diff caches are stale for the first full build */
+    TEST_ASSERT_TRUE(hw_reduced_forces_resync(HW_RED_ENTERED));
     TEST_ASSERT_TRUE(hw_reduced_forces_resync(HW_RED_LEFT));
 }
 
@@ -170,6 +173,35 @@ void test_reduced_push_never_carries_snapshot(void)
     TEST_ASSERT_FALSE(snapshot);
     TEST_ASSERT_FALSE(partial);
     TEST_ASSERT_EQUAL_UINT32(0, next_s);
+}
+
+void test_reduced_config_due_rules(void)
+{
+    hw_config_t a;
+    hw_config_t b;
+
+    /* due when asked, or when the text changed; not otherwise */
+    TEST_ASSERT_TRUE(hw_config_due(true, 5, 5));
+    TEST_ASSERT_TRUE(hw_config_due(false, 5, 6));
+    TEST_ASSERT_FALSE(hw_config_due(false, 5, 5));
+    TEST_ASSERT_EQUAL_UINT32(hw_hash32(NULL), hw_hash32(""));
+    TEST_ASSERT_NOT_EQUAL(hw_hash32("{\"pids\":[]}"),
+                          hw_hash32("{\"pids\":[1]}"));
+    TEST_ASSERT_EQUAL_UINT32(hw_hash32("abc"), hw_hash32("abc"));
+
+    /* a failed load keeps the flag (not settled); built or none is over */
+    TEST_ASSERT_TRUE(hw_config_settled(HW_SECTION_BUILT));
+    TEST_ASSERT_TRUE(hw_config_settled(HW_SECTION_ABSENT));
+    TEST_ASSERT_FALSE(hw_config_settled(HW_SECTION_FAILED));
+
+    /* new reduced_keys make the tables due again */
+    memset(&a, 0, sizeof(a));
+    b = a;
+    TEST_ASSERT_FALSE(hw_config_keys_changed(&a, &b));
+    strlcpy(b.reduced_keys, "SOC", sizeof(b.reduced_keys));
+    TEST_ASSERT_TRUE(hw_config_keys_changed(&a, &b));
+    strlcpy(a.reduced_keys, "SOC", sizeof(a.reduced_keys));
+    TEST_ASSERT_FALSE(hw_config_keys_changed(&a, &b));
 }
 
 void test_reduced_usb_uplink(void)

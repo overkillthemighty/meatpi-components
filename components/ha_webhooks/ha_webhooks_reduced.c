@@ -150,7 +150,37 @@ hw_red_move_t hw_reduced_step(bool *was, bool now)
 
 bool hw_reduced_forces_resync(hw_red_move_t move)
 {
-    return move == HW_RED_LEFT;
+    /* in: the diff caches are stale for the first full build (a sleep entry
+       push); out: Home Assistant drops its stale marks */
+    return move != HW_RED_NONE;
+}
+
+uint32_t hw_hash32(const char *text)
+{
+    uint32_t h = 2166136261u; /* FNV-1a */
+
+    for (const char *p = text; p != NULL && *p != '\0'; p++)
+    {
+        h = (h ^ (uint8_t)*p) * 16777619u;
+    }
+
+    return h;
+}
+
+bool hw_config_due(bool asked, uint32_t hash, uint32_t last_hash)
+{
+    return asked || hash != last_hash;
+}
+
+bool hw_config_settled(hw_section_t outcome)
+{
+    /* built, or none to send (no profile); a failed load is tried again */
+    return outcome == HW_SECTION_BUILT || outcome == HW_SECTION_ABSENT;
+}
+
+bool hw_config_keys_changed(const hw_config_t *a, const hw_config_t *b)
+{
+    return strcmp(a->reduced_keys, b->reduced_keys) != 0;
 }
 
 void hw_push_markers(bool reduced, bool whole, uint32_t reduced_s,

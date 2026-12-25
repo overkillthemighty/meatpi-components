@@ -47,23 +47,29 @@ static const char *TAG = "ha_webhooks";
 
 /* The key of the default netif, copied INSIDE the tcpip thread
    (esp_netif_tcpip_exec, IDF 6.1): the USB netif can be destroyed at any
-   moment (the dongle is unplugged), and esp_netif frees it from the tcpip
-   thread, so a pointer from esp_netif_get_default_netif() read on the
-   poster task may be dangling by the time esp_netif_get_ifkey() uses it.
-   Inside the callback nothing else can run in that thread: the pointer
-   is good and the key is copied out, the way esp_netif documents the
-   tcpip_exec calls for bulk lookups. */
-static esp_err_t default_key_cb(void *ctx)
+   moment (the dongle is unplugged). esp_netif_destroy() runs
+   esp_netif_destroy_api() entirely in the tcpip thread: it frees the key,
+   clears the default netif, then frees the netif. A pointer read on the
+   poster task may be freed before esp_netif_get_ifkey() uses it; read
+   in that thread, the lookup sees either a whole netif or no default one,
+   and the key is copied out before the callback returns. */
+typedef struct
 {
+    char  *out;
+    size_t cap;
+} key_ctx_t;
+
+static esp_err_t default_key_cb(void *arg)
+{
+    key_ctx_t *k = arg;
     esp_netif_t *def = esp_netif_get_default_netif();
     const char *key = (def != NULL) ? esp_netif_get_ifkey(def) : NULL;
-    char *out = ctx;
 
-    out[0] = '\0';
+    k->out[0] = '\0';
 
     if (key != NULL)
     {
-        strlcpy(out, key, 8);
+        strlcpy(k->out, key, k->cap);
     }
 
     return ESP_OK;
@@ -93,7 +99,9 @@ bool hw_reduced_eval(const hw_config_t *c)
 
     if (eth)
     {
-        (void)esp_netif_tcpip_exec(default_key_cb, key);
+        key_ctx_t ctx = { key, sizeof(key) };
+
+        (void)esp_netif_tcpip_exec(default_key_cb, &ctx);
     }
 
     bool usb = hw_usb_uplink(eth, key);
@@ -114,7 +122,11 @@ bool hw_reduced_lap(const hw_config_t *c)
 
     if (move == HW_RED_ENTERED)
     {
-        hw_payload_config_due(); /* the integration needs the tables */
+        /* the first full build (the sleep entry's push, or leaving) is a
+           whole resync: the values the reduced pushes left stale in the
+           diff caches go out again, and the first reduced push carries the
+           config tables (a resync asks for them) */
+        hw_payload_resync();
         ESP_LOGI(TAG, "on a reduced network: pushes carry %s, every %us",
                  hw_list_any(c->reduced_keys) ? "the chosen values"
                                               : "the status only",
