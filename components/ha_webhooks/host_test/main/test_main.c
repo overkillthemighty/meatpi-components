@@ -38,16 +38,13 @@ void test_filter_keeps_identity_and_battery(void);
 void test_filter_drops_an_empty_autopid_data(void);
 void test_filter_gps_gating(void);
 void test_filter_config_only_when_due(void);
+void test_filter_config_short_cut_is_reported(void);
 void test_filter_markers_in_the_body(void);
 void test_filter_resync_stays_pending_and_flush_is_whole(void);
 
-void setUp(void)
-{
-}
+void setUp(void) {}
 
-void tearDown(void)
-{
-}
+void tearDown(void) {}
 
 static hw_config_t base_config(void)
 {
@@ -694,6 +691,7 @@ void app_main(void)
     RUN_TEST(test_filter_drops_an_empty_autopid_data);
     RUN_TEST(test_filter_gps_gating);
     RUN_TEST(test_filter_config_only_when_due);
+    RUN_TEST(test_filter_config_short_cut_is_reported);
     RUN_TEST(test_filter_markers_in_the_body);
     RUN_TEST(test_filter_resync_stays_pending_and_flush_is_whole);
     UNITY_END();

@@ -425,8 +425,9 @@ void hw_keep_listed(cJSON *root, const char *name, const char *keys,
                     bool always);
 
 /** A copy of the config tables cut to the parameters @p keys lists; NULL
- *  when none is. */
-cJSON *hw_config_filtered(const cJSON *cfg, const char *keys);
+ *  when none is. @p whole (may be NULL) is set false when memory ran out
+ *  and something listed was left out. */
+cJSON *hw_config_filtered(const cJSON *cfg, const char *keys, bool *whole);
 
 /** `snapshot` (replaced in @p root) and, for a reduced push, `partial` and
  *  `next_s`, from hw_push_markers(). */
@@ -435,8 +436,9 @@ void hw_apply_markers(cJSON *root, bool reduced, bool whole,
 
 /** Cut a built @p root to a reduced push: status, autopid_data, @p gps
  *  (consumed; kept when `gps` is listed), @p cfg (NULL = not due, else its
- *  filtered copy is added) and the markers. */
-void hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
+ *  filtered copy is added) and the markers. False when @p cfg was given
+ *  but memory ran out cutting it (the tables must be sent again). */
+bool hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
                        cJSON *gps, uint32_t reduced_s);
 
 /** Whether the station is on a reduced network now, or the uplink is a USB

@@ -28,6 +28,7 @@
  *        due and cut to the listed parameters, the markers in the body, a
  *        resync left pending, and the sleep entry's push never reduced.
  */
+#include <stdlib.h>
 #include <string.h>
 
 #include "unity.h"
@@ -223,4 +224,66 @@ void test_filter_resync_stays_pending_and_flush_is_whole(void)
     TEST_ASSERT_FALSE(hw_reduced_applies(true, true));
     TEST_ASSERT_FALSE(hw_reduced_applies(false, false));
     TEST_ASSERT_FALSE(hw_reduced_applies(false, true));
+}
+
+/* an allocator that fails from the n-th call on */
+static int s_allocs_left;
+
+static void *failing_malloc(size_t n)
+{
+    if (s_allocs_left <= 0)
+    {
+        return NULL;
+    }
+
+    s_allocs_left--;
+    return malloc(n);
+}
+
+/* out of memory while cutting the tables: whenever the cut says it is
+   whole it equals the cut made with memory to spare, else it says so */
+void test_filter_config_short_cut_is_reported(void)
+{
+    cJSON *cfg = parse(CFG);
+    bool whole = false;
+    cJSON *ref = hw_config_filtered(cfg, "SOC,Speed", &whole);
+
+    TEST_ASSERT_TRUE(whole);
+    char *want = cJSON_PrintUnformatted(ref);
+    int shorts = 0;
+
+    for (int n = 0; n < 60; n++)
+    {
+        cJSON_Hooks fail = { failing_malloc, free };
+        cJSON_Hooks normal = { malloc, free };
+
+        s_allocs_left = n;
+        cJSON_InitHooks(&fail);
+        cJSON *got = hw_config_filtered(cfg, "SOC,Speed", &whole);
+        cJSON_InitHooks(&normal);
+
+        if (whole)
+        {
+            char *text = cJSON_PrintUnformatted(got);
+
+            TEST_ASSERT_EQUAL_STRING(want, text);
+            free(text);
+        }
+        else
+        {
+            shorts++;
+        }
+
+        cJSON_Delete(got);
+    }
+
+    TEST_ASSERT_TRUE(shorts > 0); /* the failures were reached */
+
+    cJSON *root = parse(BODY); /* no tables due: nothing to cut short */
+
+    TEST_ASSERT_TRUE(hw_reduced_finish(root, "SOC", NULL, NULL, 120));
+    cJSON_Delete(root);
+    free(want);
+    cJSON_Delete(ref);
+    cJSON_Delete(cfg);
 }

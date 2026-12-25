@@ -125,8 +125,8 @@ bool hw_reduced_lap(const hw_config_t *c)
         /* the first full build (the sleep entry's push, or leaving) is a
            whole resync: the values the reduced pushes left stale in the
            diff caches go out again, and the first reduced push carries the
-           config tables (a resync asks for them) */
-        hw_payload_resync();
+           config tables (a resync asks for them); the resync itself is
+           asked below, hw_reduced_forces_resync() */
         ESP_LOGI(TAG, "on a reduced network: pushes carry %s, every %us",
                  hw_list_any(c->reduced_keys) ? "the chosen values"
                                               : "the status only",

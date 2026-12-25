@@ -95,7 +95,7 @@ void hw_keep_listed(cJSON *root, const char *name, const char *keys,
 
 /* of a pids[] / filters[] list: the entries with a listed parameter, each
    cut to those parameters */
-static cJSON *filter_list(const cJSON *list, const char *keys)
+static cJSON *filter_list(const cJSON *list, const char *keys, bool *whole)
 {
     cJSON *out = cJSON_CreateArray();
     const cJSON *entry;
@@ -114,6 +114,7 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
 
         if (kept == NULL)
         {
+            *whole = false;
             break;
         }
 
@@ -129,6 +130,10 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
                 {
                     cJSON_AddItemToArray(kept, dup);
                 }
+                else
+                {
+                    *whole = false;
+                }
             }
         }
 
@@ -139,11 +144,19 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
             if (copy == NULL)
             {
                 cJSON_Delete(kept); /* out of memory: this entry is left out */
+                *whole = false;
                 continue;
             }
 
-            (void)cJSON_ReplaceItemInObjectCaseSensitive(copy, "parameters",
-                                                         kept);
+            if (!cJSON_ReplaceItemInObjectCaseSensitive(copy, "parameters",
+                                                        kept))
+            {
+                cJSON_Delete(kept); /* out of memory: this entry is left out */
+                cJSON_Delete(copy);
+                *whole = false;
+                continue;
+            }
+
             cJSON_AddItemToArray(out, copy);
         }
         else
@@ -155,42 +168,68 @@ static cJSON *filter_list(const cJSON *list, const char *keys)
     return out;
 }
 
-cJSON *hw_config_filtered(const cJSON *cfg, const char *keys)
+/* hands a non-empty list to out; one that cannot be added is short */
+static void add_list(cJSON *out, const char *name, cJSON *list, bool *whole)
 {
+    if (cJSON_GetArraySize(list) == 0)
+    {
+        cJSON_Delete(list);
+        return;
+    }
+
+    if (!cJSON_AddItemToObject(out, name, list))
+    {
+        cJSON_Delete(list); /* out of memory for the key */
+        *whole = false;
+    }
+}
+
+cJSON *hw_config_filtered(const cJSON *cfg, const char *keys, bool *whole)
+{
+    bool ok = true;
+
+    if (whole != NULL)
+    {
+        *whole = true;
+    }
+
     if (!cJSON_IsObject(cfg))
     {
         return NULL;
     }
 
     cJSON *out = cJSON_CreateObject();
-    cJSON *pids = filter_list(cJSON_GetObjectItemCaseSensitive(cfg, "pids"),
-                              keys);
-    cJSON *filters = filter_list(
-        cJSON_GetObjectItemCaseSensitive(cfg, "filters"), keys);
+    const cJSON *pl = cJSON_GetObjectItemCaseSensitive(cfg, "pids");
+    const cJSON *fl = cJSON_GetObjectItemCaseSensitive(cfg, "filters");
+    cJSON *pids = filter_list(pl, keys, &ok);
+    cJSON *filters = filter_list(fl, keys, &ok);
+
+    /* a list that was there but could not be copied at all is short too */
+    if (out == NULL || (pl != NULL && pids == NULL)
+        || (fl != NULL && filters == NULL))
+    {
+        ok = false;
+    }
 
     if (out == NULL)
     {
         cJSON_Delete(pids); /* NULL-safe: out of memory */
         cJSON_Delete(filters);
+    }
+    else
+    {
+        add_list(out, "pids", pids, &ok);
+        add_list(out, "filters", filters, &ok);
+    }
+
+    if (whole != NULL)
+    {
+        *whole = ok;
+    }
+
+    if (out == NULL)
+    {
         return NULL;
-    }
-
-    if (cJSON_GetArraySize(pids) > 0)
-    {
-        cJSON_AddItemToObject(out, "pids", pids);
-    }
-    else
-    {
-        cJSON_Delete(pids);
-    }
-
-    if (cJSON_GetArraySize(filters) > 0)
-    {
-        cJSON_AddItemToObject(out, "filters", filters);
-    }
-    else
-    {
-        cJSON_Delete(filters);
     }
 
     if (cJSON_GetArraySize(out) == 0)
@@ -220,9 +259,11 @@ void hw_apply_markers(cJSON *root, bool reduced, bool whole,
     }
 }
 
-void hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
+bool hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
                        cJSON *gps, uint32_t reduced_s)
 {
+    bool whole = true;
+
     hw_keep_listed(root, "status", keys, true);
     hw_keep_listed(root, "autopid_data", keys, false);
 
@@ -238,12 +279,14 @@ void hw_reduced_finish(cJSON *root, const char *keys, const cJSON *cfg,
         }
     }
 
-    cJSON *c = (cfg != NULL) ? hw_config_filtered(cfg, keys) : NULL;
+    cJSON *c = (cfg != NULL) ? hw_config_filtered(cfg, keys, &whole) : NULL;
 
-    if (c != NULL)
+    if (c != NULL && !cJSON_AddItemToObject(root, "config", c))
     {
-        cJSON_AddItemToObject(root, "config", c);
+        cJSON_Delete(c);
+        whole = false;
     }
 
     hw_apply_markers(root, true, false, reduced_s);
+    return whole;
 }

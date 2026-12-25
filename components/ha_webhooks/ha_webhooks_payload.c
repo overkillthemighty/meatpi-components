@@ -318,14 +318,22 @@ static cJSON *load_config(hw_section_t *outcome)
  *  notification, so the text is compared by its hash). The flag is cleared
  *  only when the load is over, built or none to send; a load that failed
  *  (autopid not loaded yet, no memory, not JSON) leaves it for the next push. */
-static cJSON *reduced_config(void)
+/* The config tables when due (NULL = not due or none to send). @p hash and
+   @p settled say what to record once the body is cut: the hash covers the
+   listed keys too, so tables cut for older keys are never taken for tables
+   cut for the keys this build uses. */
+static cJSON *reduced_config(const char *keys, uint32_t *hash_out,
+                             bool *settled)
 {
     bool asked = atomic_exchange(&s_red_config_due, false);
     char *json = NULL;
     esp_err_t err = autopid_config_json_dup(&json);
-    uint32_t hash = hw_hash32(json);
+    uint32_t hash = hw_hash32(json) ^ (hw_hash32(keys) * 31u);
     hw_section_t outcome = hw_section_outcome(err, json != NULL);
     cJSON *cfg = NULL;
+
+    *settled = false;
+    *hash_out = hash;
 
     if (!hw_config_due(asked, hash, s_red_cfg_hash))
     {
@@ -344,12 +352,9 @@ static cJSON *reduced_config(void)
     }
 
     free(json);
+    *settled = hw_config_settled(outcome);
 
-    if (hw_config_settled(outcome))
-    {
-        s_red_cfg_hash = hash;
-    }
-    else
+    if (!*settled)
     {
         atomic_store(&s_red_config_due, true);
     }
@@ -498,9 +503,21 @@ char *hw_payload_build(bool full_mode, const char *reduced_keys,
     {
         /* the config tables only when due, cut to the listed values: the
            integration makes its entities from them */
-        cJSON *cfg = reduced_config();
+        uint32_t hash = 0;
+        bool settled = false;
+        cJSON *cfg = reduced_config(reduced_keys, &hash, &settled);
+        bool whole = hw_reduced_finish(root, reduced_keys, cfg, gps,
+                                       reduced_s);
 
-        hw_reduced_finish(root, reduced_keys, cfg, gps, reduced_s);
+        if (settled && whole)
+        {
+            s_red_cfg_hash = hash; /* these tables went into this body */
+        }
+        else if (settled)
+        {
+            atomic_store(&s_red_config_due, true); /* cut short: again */
+        }
+
         cJSON_Delete(cfg);
     }
     else

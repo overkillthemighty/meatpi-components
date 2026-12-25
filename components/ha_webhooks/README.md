@@ -221,9 +221,12 @@ identical on every product built from the V6 core.
   a settings change (new `reduced_keys`, a push reply) or a resync request,
   and whenever their text changed (autopid has no change notification, so
   the text is compared by its hash each reduced push), cut to the
-  parameters that are listed, so the integration can make its entities. A
-  load that failed (autopid not loaded yet, no memory) is tried again at the
-  next push.
+  parameters that are listed, so the integration can make its entities. The
+  tables are recorded as sent only once a body carried them whole, cut for
+  the keys that body used: a load or a cut that ran out of memory, or a
+  config that did not parse, is tried again at the next reduced push; a
+  config autopid has not loaded yet goes out when it loads (its text
+  changes).
   The sleep entry's push is never reduced: it says the whole sleep state. Leaving a reduced
   network makes the next push a full resync (`snapshot: true` when the build
   is whole), so Home Assistant drops its stale marks at once. One I line per
@@ -345,17 +348,18 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 38 tests; the fifteen of 2026-12-24
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 39 tests; the sixteen of 2026-12-24
   in `test_reduced.c` (the list match: empty, blanks around names, whole
   names, case; whether pushes are reduced, with `usb`, with an empty list;
   `gps`, a listed and an unknown key; the interval at 15 and 3600 and
   outside; entering and leaving reduced mode force exactly one resync each, a quiet lap
   none; when the config tables are due and when a load counts as over;
   a reduced push is `partial` with `next_s` and never `snapshot`, a full
-  one has no `next_s`; the USB uplink needs the link up and a USB default route); the six
+  one has no `next_s`; the USB uplink needs the link up and a USB default route); the seven
   of `test_filter.c` (identity, sleep and battery keys kept; an empty
   autopid_data dropped; `gps` gated by its entry; the config tables only
-  when due and cut to the listed parameters; the markers in the body; a
+  when due and cut to the listed parameters; a cut short by memory
+  running out is reported, never taken for whole; the markers in the body; a
   resync left pending by a reduced build and the sleep entry's push never
   reduced); the two of 2026-12-24
   in `test_snapshot.c` (what a getter's answer means: built, absent for
