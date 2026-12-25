@@ -14,6 +14,7 @@ idf_component_register(
          "ha_webhooks_gzip.c"
          "ha_webhooks_flush.c"
          "ha_webhooks_fail.c"
+         "ha_webhooks_mask.c"
          "ha_webhooks_reg.c"
          "ha_webhooks_gone.c"
          "ha_webhooks_cli.c"

@@ -56,6 +56,7 @@ extern "C" {
 #define HW_REV_SUM_LEN   9     /* its fingerprint: 8 hex characters + NUL  */
 #define HW_REPLY_MAX     2048  /* a longer reply body is ignored           */
 #define HW_REASON_LEN    16    /* a failure's reason: one word             */
+#define HW_HOST_LEN      64    /* a host in a log line (longer: cut)       */
 #define HW_FAIL_CODE_LEN 48    /* its code for support (as long as
                                   http_client_manager's)                   */
 #define HW_URLS          2     /* url and url2                             */
@@ -544,10 +545,30 @@ void hw_format_utc(char out[HW_TS_LEN]);
  *  without http_client_manager). */
 void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp);
 
-/** The failures of a cycle for the log line: "1 no_answer [esp-tls 0x8006],
- *  2 tls_closed [tls -0x7280]". No address in it: it carries the webhook
- *  id. */
-void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap);
+/** The failures of a cycle for the log line, each address by its role and
+ *  host (2026-12-25): "main homeassistant.local:8123 no_answer [esp-tls
+ *  0x8006], failover ha.example.com tls_closed [tls -0x7280]". @p c gives
+ *  the addresses; only their hosts are written (the path carries the
+ *  webhook id). */
+void hw_fail_words(const hw_fail_t *fails, int n, const hw_config_t *c,
+                   char *out, size_t cap);
+
+/* ---- the address without its secret (ha_webhooks_mask.c, pure) ---------- */
+
+/** The host of @p url, with its port when the address names one
+ *  ("homeassistant.local:8123"), into @p out; "" for none. Any
+ *  "user:pass@" is left out. */
+void hw_url_host(const char *url, char *out, size_t cap);
+
+/** @p url with its path hidden, into @p out: "scheme://host[:port]/…" and
+ *  the last 4 characters of a last path part of 16 or more (a webhook id),
+ *  so two webhooks can be told apart; "" for an empty @p url. */
+void hw_url_masked(const char *url, char *out, size_t cap);
+
+/** True when @p url's path is exactly "/api/webhook/<id>" (any query
+ *  ignored): the check a caller that knows the id makes, without the
+ *  device ever giving the id out. */
+bool hw_url_names_id(const char *url, const char *id);
 
 /* ---- values that went away (ha_webhooks_gone.c, pure) -------------------- */
 

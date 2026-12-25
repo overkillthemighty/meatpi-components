@@ -9,12 +9,14 @@ idf_component_register(
          "test_snapshot.c"
          "test_reduced.c"
          "test_filter.c"
+         "test_mask.c"
          "${comp_dir}/ha_webhooks_reg.c"
          "${comp_dir}/ha_webhooks_gone.c"
          "${comp_dir}/ha_webhooks_pace.c"
          "${comp_dir}/ha_webhooks_snapshot.c"
          "${comp_dir}/ha_webhooks_reduced.c"
          "${comp_dir}/ha_webhooks_filter.c"
+         "${comp_dir}/ha_webhooks_mask.c"
     INCLUDE_DIRS "${comp_dir}"
     REQUIRES unity
 )

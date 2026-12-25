@@ -55,7 +55,7 @@ Current config + runtime stats.
 **Response 200**
 ```json
 {
-  "url": "http://ha:8123/api/webhook/<id>",
+  "url": "http://ha:8123/…WXYZ", "url_masked": true,
   "urls": ["…", "…"],
   "enabled": true, "interval": 15, "manual_override": false,
   "data_mode": "changed", "gzip": false,
@@ -143,9 +143,26 @@ Current config + runtime stats.
   in `applied`; see "Removed in Home Assistant"), `""` when no reply has
   carried a body.
 
+- **`url`**, **`urls`**, **`url_masked`** (2026-12-25): the addresses with
+  their path hidden: scheme, host and port, then `/…` and the last 4
+  characters of a last path part of 16 or more (the webhook id), so two
+  webhooks can be told apart. The id is the secret of the link and the
+  device never gives it out again (the settings serve both addresses as
+  `""`). `url_masked` is `true`; a client that knows the id checks it with
+  `DELETE /api/webhook?id=`. Firmware before 2026-12-25 served the whole
+  address and no `url_masked`.
+
 ## DELETE /api/webhook
 
 Clear + disable, the revision with it. `204 No Content`.
+
+`DELETE /api/webhook?id=<webhook id>` (2026-12-25) clears only when the
+address or the failover ends in exactly `/api/webhook/<id>`; otherwise
+`409` with `{"error":"the webhook set on this device is another one: left
+as it is"}` and nothing changes (a query too long to read is a `409` too,
+never a plain clear). A removed Home Assistant entry uses it to clear its
+own webhook without reading the id back. Without `id` it is the plain
+clear above.
 
 ## Telemetry (device → HA, outbound): the push contract
 

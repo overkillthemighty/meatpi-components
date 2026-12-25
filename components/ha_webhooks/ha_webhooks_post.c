@@ -189,11 +189,16 @@ static hw_reply_t reply_process(const hw_config_t *sent, const char *url,
 
     if (r == HW_REPLY_APPLY)
     {
-        /* no address in the line: it carries the webhook id */
+        /* the hosts only: the path carries the webhook id */
+        char main_h[HW_HOST_LEN];
+        char fail_h[HW_HOST_LEN];
+
+        hw_url_host(next.url, main_h, sizeof(main_h));
+        hw_url_host(next.url2, fail_h, sizeof(fail_h));
         ESP_LOGI(TAG, "webhook settings taken from Home Assistant's reply: "
-                      "rev %s, interval %us, %s", next.rev,
-                 (unsigned)next.interval_s,
-                 next.url2[0] ? "two addresses" : "one address");
+                      "rev %s, interval %us, main %s%s%s", next.rev,
+                 (unsigned)next.interval_s, main_h,
+                 fail_h[0] ? ", failover " : "", fail_h);
         s_said = HW_REPLY_NONE;
     }
     else if (r != HW_REPLY_NONE && r != HW_REPLY_SAME)
@@ -634,9 +639,10 @@ static void poster_task(void *arg)
 
             if (reply != HW_REPLY_REMOVED)
             {
-                char why[2 * (HW_REASON_LEN + HW_FAIL_CODE_LEN + 8)];
+                char why[HW_URLS * (HW_HOST_LEN + HW_REASON_LEN +
+                                    HW_FAIL_CODE_LEN + 16)];
 
-                hw_fail_words(fails, fail_n, why, sizeof(why));
+                hw_fail_words(fails, fail_n, &c, why, sizeof(why));
                 ESP_LOGW(TAG, "webhook POST failed: %s (%s)", err, why);
             }
         }

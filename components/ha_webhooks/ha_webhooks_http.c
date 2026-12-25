@@ -75,14 +75,23 @@ static cJSON *response_obj(void)
         return NULL;
     }
 
-    cJSON_AddStringToObject(o, "url", c.url);
+    /* the addresses with the webhook id hidden (2026-12-25): the id is the
+       secret of the link; a caller that knows it checks it with
+       DELETE ?id= instead of reading it back */
+    char m1[HW_URL_LEN];
+    char m2[HW_URL_LEN];
+
+    hw_url_masked(c.url, m1, sizeof(m1));
+    hw_url_masked(c.url2, m2, sizeof(m2));
+    cJSON_AddStringToObject(o, "url", m1);
+    cJSON_AddBoolToObject(o, "url_masked", true);
 
     if (c.url2[0] != '\0')
     {
         cJSON *urls = cJSON_AddArrayToObject(o, "urls");
 
-        cJSON_AddItemToArray(urls, cJSON_CreateString(c.url));
-        cJSON_AddItemToArray(urls, cJSON_CreateString(c.url2));
+        cJSON_AddItemToArray(urls, cJSON_CreateString(m1));
+        cJSON_AddItemToArray(urls, cJSON_CreateString(m2));
     }
 
     cJSON_AddBoolToObject(o, "enabled", c.enabled);
@@ -266,11 +275,51 @@ static esp_err_t post_handler(httpd_req_t *req)
                                    "save");
     }
 
-    /* no address in the line: it carries the webhook id, a secret */
-    ESP_LOGI(TAG, "webhook %s: %s (enabled=%d)",
-             first ? "created" : "updated",
-             c.url2[0] ? "two addresses" : "one address", c.enabled);
+    /* the hosts only: the path carries the webhook id, a secret */
+    char main_h[HW_HOST_LEN];
+    char fail_h[HW_HOST_LEN];
+
+    hw_url_host(c.url, main_h, sizeof(main_h));
+    hw_url_host(c.url2, fail_h, sizeof(fail_h));
+    ESP_LOGI(TAG, "webhook %s: main %s%s%s (enabled=%d)",
+             first ? "created" : "updated", main_h[0] ? main_h : "(none)",
+             fail_h[0] ? ", failover " : "", fail_h, c.enabled);
     return send_json(req, response_obj(), first ? "201 Created" : "200 OK");
+}
+
+/* DELETE ?id=<webhook id> (2026-12-25): 0 = no id asked (a plain clear),
+   1 = the id names the webhook set here, -1 = it does not, or the query
+   cannot be read whole (never a plain clear then) */
+static int delete_id_check(httpd_req_t *req, const hw_config_t *c)
+{
+    char query[HW_URL_LEN];
+    char id[HW_URL_LEN];
+    esp_err_t q = httpd_req_get_url_query_str(req, query, sizeof(query));
+
+    if (q == ESP_ERR_NOT_FOUND)
+    {
+        return 0;
+    }
+
+    if (q != ESP_OK)
+    {
+        return -1;
+    }
+
+    esp_err_t k = httpd_query_key_value(query, "id", id, sizeof(id));
+
+    if (k == ESP_ERR_NOT_FOUND)
+    {
+        return 0;
+    }
+
+    if (k != ESP_OK)
+    {
+        return -1;
+    }
+
+    return (hw_url_names_id(c->url, id) || hw_url_names_id(c->url2, id)) ? 1
+                                                                       : -1;
 }
 
 static esp_err_t delete_handler(httpd_req_t *req)
@@ -278,6 +327,18 @@ static esp_err_t delete_handler(httpd_req_t *req)
     hw_config_t c = { 0 };
 
     (void)hw_config_get(&c);
+
+    /* a removed Home Assistant entry clears its own webhook and leaves one
+       that another entry set since */
+    if (delete_id_check(req, &c) < 0)
+    {
+        httpd_resp_set_status(req, "409 Conflict");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"error\":\"the webhook set on "
+                                       "this device is another one: left "
+                                       "as it is\"}");
+    }
+
     hw_config_unregister(&c);
     c.manual_override = false;
 

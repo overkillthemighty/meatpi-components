@@ -41,6 +41,7 @@ void test_filter_config_only_when_due(void);
 void test_filter_config_short_cut_is_reported(void);
 void test_filter_markers_in_the_body(void);
 void test_filter_resync_stays_pending_and_flush_is_whole(void);
+void run_mask_tests(void); /* test_mask.c */
 
 void setUp(void) {}
 
@@ -694,5 +695,6 @@ void app_main(void)
     RUN_TEST(test_filter_config_short_cut_is_reported);
     RUN_TEST(test_filter_markers_in_the_body);
     RUN_TEST(test_filter_resync_stays_pending_and_flush_is_whole);
+    run_mask_tests();
     UNITY_END();
 }

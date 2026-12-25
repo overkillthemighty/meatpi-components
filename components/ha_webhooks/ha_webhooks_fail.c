@@ -84,7 +84,8 @@ void hw_fail_note(hw_fail_t *f, int slot, esp_err_t r, const void *resp_any)
 
 /** The failures of a cycle for the log line: "1 no_answer [esp-tls 0x8006],
  *  2 tls_closed [tls -0x7280]". No address in it: it carries the webhook id. */
-void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap)
+void hw_fail_words(const hw_fail_t *fails, int n, const hw_config_t *c,
+                   char *out, size_t cap)
 {
     size_t at = 0;
 
@@ -92,8 +93,14 @@ void hw_fail_words(const hw_fail_t *fails, int n, char *out, size_t cap)
 
     for (int i = 0; i < n && at < cap; i++)
     {
-        int w = snprintf(out + at, cap - at, "%s%u %s [%s]", i ? ", " : "",
-                         (unsigned)fails[i].slot, fails[i].reason,
+        bool two = fails[i].slot == 2;
+        char host[HW_HOST_LEN];
+
+        hw_url_host(two ? c->url2 : c->url, host, sizeof(host));
+
+        int w = snprintf(out + at, cap - at, "%s%s %s %s [%s]",
+                         i ? ", " : "", two ? "failover" : "main",
+                         host[0] ? host : "(none)", fails[i].reason,
                          fails[i].code);
 
         if (w < 0)
