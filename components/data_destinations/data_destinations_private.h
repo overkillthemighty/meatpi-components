@@ -68,6 +68,11 @@ extern "C" {
    DD_ABRP_MIN_GAP_MS apart, a fifth of the limit whatever the table says */
 #define DD_ABRP_MIN_PERIOD_S  5
 #define DD_ABRP_MIN_GAP_MS    2500
+/* a connection that stays open between two sends (2026-12-16) */
+#define DD_KEEP_MAX           2    /* rows that get one                     */
+#define DD_KEEP_PERIOD_MAX_S  60   /* a longer period is not worth one      */
+#define DD_LAP_MS             1000 /* the poster's lap                      */
+#define DD_LAP_MIN_MS         20   /* ... at least, for a row that is due   */
 
 typedef enum
 {
@@ -110,6 +115,13 @@ typedef struct
                                                "" = every network, else the
                                                WiFi networks' names, comma-
                                                separated                    */
+    bool      only_car_online;              /* "when to send" (2026-12-14):
+                                               only while the car answers   */
+    bool      only_on_change;               /* ... and only when a value
+                                               changed since the last send  */
+    bool      keep_open;                    /* http(s): the connection stays
+                                               open between two sends
+                                               (2026-12-16)                 */
 } dd_dest_t;
 
 /** The applied table. */
@@ -128,6 +140,13 @@ typedef struct
     uint32_t skipped_offline;   /* due laps skipped: link/broker down     */
     uint32_t skipped_network;   /* due laps skipped: not on a selected
                                    network (2026-11-08)                   */
+    uint32_t skipped_car;       /* due laps skipped: the car is silent
+                                   (only_car_online, 2026-12-14)          */
+    uint32_t skipped_same;      /* due laps skipped: no value changed
+                                   (only_on_change, 2026-12-14)           */
+    uint64_t sent_print;        /* dd_data_print() of the last delivery   */
+    bool     have_print;        /* false = the next lap sends whatever
+                                   the values are (start, a link outage)  */
     uint32_t consec_failures;
     uint32_t backoff_ms;        /* 0 = none                               */
     int64_t  next_due_us;       /* 0 = due now                            */
@@ -201,6 +220,53 @@ void dd_sched_skip(dd_state_t *st, uint32_t period_s, int64_t now_us);
  *  no backoff, like a down link. */
 void dd_sched_skip_network(dd_state_t *st, uint32_t period_s,
                            int64_t now_us);
+
+/* ---- PURE "when to send" rules (data_destinations_gate.c, 2026-12-14) ----- */
+
+/** What the two rules of a row say about a lap that is due. */
+typedef enum
+{
+    DD_GATE_SEND = 0,     /* deliver                                        */
+    DD_GATE_CAR_SILENT,   /* only_car_online and the car does not answer    */
+    DD_GATE_UNCHANGED,    /* only_on_change and no value changed            */
+} dd_gate_t;
+
+/**
+ * The print of a snapshot's values: FNV-1a (64 bit) over the JSON text of
+ * the autopid snapshot BEFORE `timestamp` is added, so the time never counts
+ * as a change. NULL reads as the empty text.
+ */
+uint64_t dd_data_print(const char *snapshot_json);
+
+/**
+ * Decide a due lap of @p d. @p car_online is `autopid_ecu_online()`, @p print
+ * the dd_data_print() of the values now (both read only for the rule that
+ * needs them). The car rule comes first: a silent car is never "unchanged".
+ * With both rules off the answer is always DD_GATE_SEND.
+ */
+dd_gate_t dd_gate(const dd_dest_t *d, const dd_state_t *st, bool car_online,
+                  uint64_t print);
+
+/** Book a lap held back by a rule: its counter, the next lap a period away,
+ *  no failure and no backoff. DD_GATE_SEND books nothing. */
+void dd_sched_skip_gate(dd_state_t *st, dd_gate_t gate, uint32_t period_s,
+                        int64_t now_us);
+
+/* ---- PURE: a connection that stays open (data_destinations_keep.c) --------- */
+
+/** Row @p i's connection, 0 to DD_KEEP_MAX - 1: the first enabled http and
+ *  https rows with `keep_open` and a period of DD_KEEP_PERIOD_MAX_S at most.
+ *  -1 = the row connects for each send. */
+int dd_keep_slot(const dd_config_t *cfg, size_t i);
+
+/** Where the next period of a row with an open connection counts from: when
+ *  this send was due, so the few ms a lap comes late do not add up; @p now_us
+ *  for one that was not due, or is late by half a period or more. */
+int64_t dd_keep_from(const dd_state_t *st, uint32_t period_s, int64_t now_us);
+
+/** How long the poster may wait when a row with an open connection is due at
+ *  @p due_us: DD_LAP_MS at most, DD_LAP_MIN_MS at least. */
+uint32_t dd_keep_lap_ms(int64_t due_us, int64_t now_us);
 
 /** RFC 3986 percent-encoding (unreserved chars pass). false when @p out
  *  is too small. */
@@ -277,8 +343,52 @@ int dd_config_find(const char *name);
 /** Copy destination @p i's runtime state (~250 B). */
 bool dd_state_get(size_t i, dd_state_t *out);
 
+/** Destination @p i's runtime state in place, for the status document
+ *  (data_destinations_status.c): valid while the config lock is held only,
+ *  NULL when out of range. */
+const dd_state_t *dd_state_peek(size_t i);
+
 /** UTC ISO8601 into a DD_TS_LEN buffer. */
 void dd_format_utc(char out[DD_TS_LEN]);
+
+/** True while the poster task runs. */
+bool dd_poster_running(void);
+
+/** The device-wide ABRP pacer's counters, for the status document:
+ *  @p last_start_us 0 = no ABRP request yet. */
+void dd_abrp_pacer_get(int64_t *last_start_us, uint32_t *waits,
+                       uint32_t *waited_ms);
+
+/* ---- connections that stay open (data_destinations_conn.c) ----------------- */
+
+struct http_client_keep;
+
+/** Give the rows of a new table their connections. */
+void dd_conn_config(const dd_config_t *cfg);
+
+/** Row @p i's, for a request's `keep`; NULL = none. The poster's, like all
+ *  of these but dd_conn_json(). */
+struct http_client_keep *dd_conn_of(size_t i);
+
+/** Close row @p i's (it waits: no link, another network). */
+void dd_conn_close(size_t i);
+
+/** Once a lap: close what is of no more use, and all of them when the table
+ *  is off (@p sending false) or the device goes to sleep. */
+void dd_conn_lap(bool sending);
+
+/** Where row @p i's next period counts from (dd_keep_from() for a row with
+ *  a connection its server keeps open, @p now_us for the others). */
+int64_t dd_conn_from(size_t i, const dd_state_t *st, uint32_t period_s,
+                     int64_t now_us);
+
+/** The wait until the next lap: DD_LAP_MS, less when a row with such a
+ *  connection is due sooner. */
+uint32_t dd_conn_wait_ms(int64_t now_us);
+
+/** Row @p i's for the status document: {open, opened, reused, resent}; NULL
+ *  for a row without one. Any task. */
+cJSON *dd_conn_json(size_t i);
 
 /* ---- transports (data_destinations_post.c) -------------------------------- */
 
@@ -288,10 +398,12 @@ char *dd_build_data_json(void);
 /**
  * Deliver @p d once: builds the payload, does the MQTT publish / HTTP
  * POST / ABRP form POST. @p st->settings_sent decides the HTTP body
- * shape and is set on success. Fills @p out (status/error/elapsed).
- * Returns @p out->ok.
+ * shape and is set on success. @p keep = the row's connection that stays
+ * open, NULL = one for this send (http(s) only, never ABRP). Fills @p out
+ * (status/error/elapsed). Returns @p out->ok.
  */
 bool dd_post_one(const dd_dest_t *d, dd_state_t *st,
+                 struct http_client_keep *keep,
                  data_destinations_result_t *out);
 
 #ifdef __cplusplus

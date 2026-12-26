@@ -24,10 +24,11 @@
  * @file http_client_manager.c
  * @brief The request engine: per-request esp_http_client instances (the
  *        thread-safety model, no shared client), the concurrency
- *        limiter, capped PSRAM responses, cert_set TLS, redirects followed
- *        by hand (2026-10-18: the manager never calls perform, so IDF's
- *        own handling is inert), the streamed GET with a sink, and the
- *        atomic download path (see include/http_client_manager.h).
+ *        limiter, cert_set TLS, redirects followed by hand (2026-10-18: the
+ *        manager never calls perform, so IDF's own handling is inert) and
+ *        the streamed GET with a sink (see include/http_client_manager.h).
+ *        The request with its capped PSRAM response is
+ *        http_client_manager_request.c.
  */
 #include "http_client_manager.h"
 
@@ -37,9 +38,11 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 
 #include "cert_manager.h"
 #include "log_manager.h"
@@ -49,8 +52,6 @@
 
 static const char *TAG = "http_client_manager";
 
-#define HC_DEFAULT_TIMEOUT_MS 10000
-#define HC_READ_CHUNK         2048
 #define HC_STREAM_CHUNK       4096
 /* a GitHub release asset answers 302 with a 1.2 KB signed Location: the
    request line of the hop and the header must fit the client's buffers */
@@ -249,9 +250,30 @@ static esp_err_t apply_auth_headers(esp_http_client_handle_t client,
     return ESP_OK;
 }
 
+/** A request goes out in pieces (the end of the handshake, the head, the
+ *  body). TCP holds a small one back until the far end has acknowledged the
+ *  one before, a round trip each time: nothing at home, a second over LTE
+ *  (2026-12-17, issue 1042). The socket only exists from here on. */
+static void send_at_once(esp_http_client_handle_t client)
+{
+    int fd = esp_http_client_get_socket(client);
+    int on = 1;
+
+    if (fd < 0 ||
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) != 0)
+    {
+        ESP_LOGD(TAG, "TCP_NODELAY not set (socket %d)", fd);
+    }
+}
+
 static esp_err_t on_http_event(esp_http_client_event_t *ev)
 {
     hdr_capture_t *cap = ev->user_data;
+
+    if (ev->event_id == HTTP_EVENT_ON_CONNECTED)
+    {
+        send_at_once(ev->client);
+    }
 
     if (ev->event_id == HTTP_EVENT_ON_HEADER && cap != NULL &&
         cap->etag != NULL && ev->header_key != NULL &&
@@ -289,6 +311,8 @@ esp_err_t hc_open_and_fetch(esp_http_client_handle_t client,
             return err;
         }
 
+        int64_t sent_us = esp_timer_get_time();
+
         if (*hops == 0 && req->body_len > 0)
         {
             int w = esp_http_client_write(client, req->body,
@@ -308,6 +332,12 @@ esp_err_t hc_open_and_fetch(esp_http_client_handle_t client,
         }
 
         *status = esp_http_client_get_status_code(client);
+
+        if (!is_get && req->keep != NULL)
+        {
+            hc_keep_note_reply(req->keep,
+                               (esp_timer_get_time() - sent_us) / 1000);
+        }
 
         if (!hc_redirect_follow(*status, is_get, *hops, HC_MAX_REDIRECTS))
         {
@@ -393,170 +423,7 @@ esp_http_client_handle_t hc_client_for(const http_client_request_t *req,
     return client;
 }
 
-/** Open the connection, send the body, read up to @p cap bytes into
- *  @p buf. Runs entirely on the caller's task under the limiter. A failed
- *  request leaves why in @p fail. */
-static esp_err_t do_request(const http_client_request_t *req,
-                            uint8_t *buf, size_t cap, size_t *out_len,
-                            int *out_status, bool *out_truncated,
-                            hc_conn_t *conn, http_client_fail_t *fail)
-{
-    esp_http_client_handle_t client = hc_client_for(req, NULL);
-
-    if (client == NULL)
-    {
-        return ESP_FAIL;
-    }
-
-    int64_t total = -1;
-    int hops = 0;
-    esp_err_t err = hc_open_and_fetch(client, req, out_status, &total, &hops);
-    size_t got = 0;
-
-    *out_truncated = false;
-
-    if (err == ESP_OK)
-    {
-        hc_conn_read(client, conn); /* while the socket is certainly open */
-    }
-
-    while (err == ESP_OK && got < cap)
-    {
-        size_t want = cap - got;
-
-        if (want > HC_READ_CHUNK)
-        {
-            want = HC_READ_CHUNK;
-        }
-
-        int r = esp_http_client_read(client, (char *)buf + got, (int)want);
-
-        if (r < 0)
-        {
-            err = ESP_FAIL;
-            break;
-        }
-
-        if (r == 0)
-        {
-            break; /* body complete */
-        }
-
-        got += (size_t)r;
-    }
-
-    if (err == ESP_OK && got >= cap)
-    {
-        *out_truncated = !esp_http_client_is_complete_data_received(client);
-    }
-
-    if (err != ESP_OK)
-    {
-        hc_fail_read(client, err, fail); /* the cleanup takes it away */
-    }
-
-    esp_http_client_cleanup(client);
-    *out_len = got;
-    s_stats.bytes_rx += got;
-
-    if (err == ESP_OK)
-    {
-        s_stats.requests++;
-    }
-    else
-    {
-        s_stats.failures++;
-    }
-
-    return err;
-}
-
 /* ---- public API --------------------------------------------------------------- */
-
-esp_err_t http_client_manager_request(const http_client_request_t *req,
-                                      http_client_response_t *out)
-{
-    if (req == NULL || out == NULL || !hc_url_valid(req->url))
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    memset(out, 0, sizeof(*out));
-    out->status_code = -1;
-
-    size_t cap = (req->max_response > 0) ? req->max_response
-                                         : HTTP_CLIENT_MANAGER_DEFAULT_RESP;
-
-    if (cap > HTTP_CLIENT_MANAGER_MAX_RESP || !s_inited)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    uint8_t *buf = heap_caps_malloc(cap + 1,
-                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-
-    if (buf == NULL)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-
-    xSemaphoreTake(s_limiter, portMAX_DELAY);
-
-    size_t len = 0;
-    int status = -1;
-    bool truncated = false;
-    hc_conn_t conn = { 0 };
-    http_client_fail_t fail = { 0 };
-    esp_err_t err = do_request(req, buf, cap, &len, &status, &truncated,
-                               &conn, &fail);
-
-    xSemaphoreGive(s_limiter);
-
-    if (err != ESP_OK)
-    {
-        heap_caps_free(buf);
-        out->fail = fail;
-        ESP_LOGD(TAG, "%s failed: %s (%s)", req->url, esp_err_to_name(err),
-                 http_client_manager_fail_reason_str(
-                     http_client_manager_fail_reason(err, &fail)));
-        return err;
-    }
-
-    buf[len] = '\0';
-    out->data = (char *)buf;
-    out->len = len;
-    out->status_code = status;
-    out->truncated = truncated;
-    out->conn_known = conn.known;
-    out->peer_private = conn.peer_private;
-    out->local_ip4 = conn.local_ip4;
-    return ESP_OK;
-}
-
-esp_err_t http_client_manager_get(const char *url,
-                                  http_client_response_t *out)
-{
-    http_client_request_t req = { .url = url };
-
-    return http_client_manager_request(&req, out);
-}
-
-esp_err_t http_client_manager_post(const char *url, const void *body,
-                                   size_t body_len,
-                                   const char *content_type,
-                                   http_client_response_t *out)
-{
-    http_client_request_t req =
-    {
-        .url = url,
-        .method = HTTP_CLIENT_POST,
-        .body = body,
-        .body_len = body_len,
-        .content_type = content_type,
-    };
-
-    return http_client_manager_request(&req, out);
-}
 
 esp_err_t http_client_manager_stream(const http_client_request_t *req,
                                      const http_client_stream_cb_t *cb,
@@ -671,16 +538,6 @@ esp_err_t http_client_manager_stream(const http_client_request_t *req,
     }
 
     return err;
-}
-
-void http_client_manager_free(http_client_response_t *resp)
-{
-    if (resp != NULL)
-    {
-        heap_caps_free(resp->data);
-        resp->data = NULL;
-        resp->len = 0;
-    }
 }
 
 esp_err_t http_client_manager_stats(http_client_stats_t *out)
