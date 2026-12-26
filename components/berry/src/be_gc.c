@@ -15,6 +15,7 @@
 #include "be_list.h"
 #include "be_func.h"
 #include "be_map.h"
+#include "be_byteslib.h"
 #include "be_module.h"
 #include "be_exec.h"
 #include "be_debug.h"
@@ -490,7 +491,11 @@ static void destruct_object(bvm *vm, bgcobject *obj)
         /* does not GC when creating the string "deinit". */
         type = be_instance_member_simple(vm, ins, str_literal(vm, "deinit"), vm->top);
         be_incrtop(vm);
-        if (basetype(type) == BE_FUNCTION) {
+        /* WiCAN: a sandboxed VM runs bytes' own destructor only (it frees the
+           buffer): any other could run add-on code in the middle of a native
+           method that holds a buffer's address */
+        if (basetype(type) == BE_FUNCTION
+                && (!vm->sandboxed || be_bytes_deinit_allowed(vm, ins, vm->top - 1))) {
             var_setinstance(vm->top, ins);  /* push instance on stack as arg 1 */
             be_incrtop(vm);
             be_dofunc(vm, vm->top - 2, 1);  /* warning, there shoudln't be any exception raised here, or the gc stops */

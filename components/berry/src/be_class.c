@@ -277,6 +277,8 @@ int be_instance_member(bvm *vm, binstance *instance, bstring *name, bvalue *dst)
         if (strcmp(str(name), "init") == 0) {
             var_setntvfunc(dst, be_default_init_native_function);
             return var_primetype(dst);
+        } else if (vm->sandboxed && str(name)[0] == '.') {
+            return BE_NONE;     /* WiCAN: no hook supplies a private member */
         } else {
             /* get method 'member' */
             obj = instance_member(vm, instance, str_literal(vm, "member"), vm->top);
@@ -325,6 +327,8 @@ bbool be_instance_setmember(bvm *vm, binstance *o, bstring *name, bvalue *src)
     if (obj && var_istype(&v, MT_VARIABLE)) {
         obj->members[var_toint(&v)] = *src;
         return btrue;
+    } else if (vm->sandboxed && str(name)[0] == '.') {
+        return bfalse;          /* WiCAN: no hook receives a private member */
     } else {
         obj = instance_member(vm, o, str_literal(vm, "setmember"), &v);
         if (obj && var_type(&v) == MT_VARIABLE) {

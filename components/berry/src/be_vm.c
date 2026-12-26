@@ -182,6 +182,17 @@ static void attribute_error(bvm *vm, const char *t, bvalue *b, bvalue *c)
         "'%s' value has no %s '%s'", be_vtype2str(b), t, attr);
 }
 
+/* WiCAN: in a sandboxed VM a member whose name starts with '.' is out of
+   Berry code's reach (obj.(".len") = n would let it read and write past a
+   bytes buffer) */
+static void check_private_member(bvm *vm, bvalue *c)
+{
+    if (vm->sandboxed && var_isstr(c) && str(var_tostr(c))[0] == '.') {
+        vm_error(vm, "attribute_error",
+            "member '%s' is private (its name starts with '.')", str(var_tostr(c)));
+    }
+}
+
 static void binop_error(bvm *vm, const char *op, bvalue *a, bvalue *b)
 {
     vm_error(vm, "type_error",
@@ -518,6 +529,7 @@ BERRY_API bvm* be_vm_new(void)
     be_loadlibs(vm);
     vm->compopt = 0;
     vm->bytesmaxsize = BE_BYTES_MAX_SIZE;
+    vm->sandboxed = bfalse;
     vm->obshook = NULL;
     vm->ctypefunc = NULL;
 #if BE_USE_PERF_COUNTERS
@@ -924,6 +936,7 @@ newframe: /* a new call frame */
 #endif
             bvalue result;  /* copy result to a temp variable because the stack may be relocated in virtual member calls */
             bvalue *b = RKB(), *c = RKC();
+            check_private_member(vm, c);
             if (var_isinstance(b) && var_isstr(c)) {
                 obj_attribute(vm, b, var_tostr(c), &result);
                 reg = vm->reg;
@@ -947,6 +960,7 @@ newframe: /* a new call frame */
 #endif
             bvalue result;  /* copy result to a temp variable because the stack may be relocated in virtual member calls */
             bvalue *b = RKB(), *c = RKC();
+            check_private_member(vm, c);
             if (var_isinstance(b) && var_isstr(c)) {
                 binstance *obj = var_toobj(b);
                 int type = obj_attribute(vm, b, var_tostr(c), &result);
@@ -998,6 +1012,7 @@ newframe: /* a new call frame */
             vm->counter_set++;
 #endif
             bvalue *a = RA(), *b = RKB(), *c = RKC();
+            check_private_member(vm, b);
             if (var_isinstance(a) && var_isstr(b)) {
                 binstance *obj = var_toobj(a);
                 bstring *attr = var_tostr(b);

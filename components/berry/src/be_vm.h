@@ -111,6 +111,13 @@ struct bvm {
     bctypefunc ctypefunc; /* handler to ctype_func */
     bbyte compopt; /* compilation options */
     size_t bytesmaxsize; /* max allowed size for bytes() object, default 32kb but can be increased */
+    /* WiCAN: set for an untrusted VM (every add-on). Then Berry code cannot
+       get, set or call a member whose name starts with '.' (bytes keeps its
+       buffer's address and size there), no member/setmember hook is asked
+       for such a name, a bytes method refuses a self that is not a bytes,
+       and bytes hands out and takes no raw address (mapped bytes,
+       _buffer, _change_buffer, a second init). Native code is not limited. */
+    bbool sandboxed;
     bobshook obshook;
 #if BE_USE_PERF_COUNTERS
     uint32_t counter_ins; /* instructions counter */

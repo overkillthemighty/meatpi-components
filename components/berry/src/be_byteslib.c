@@ -12,6 +12,7 @@
 #include "be_func.h"
 #include "be_exec.h"
 #include "be_vm.h"
+#include "be_class.h"
 #include "be_mem.h"
 #include "be_constobj.h"
 #include <string.h>
@@ -321,6 +322,13 @@ static size_t buf_add_raw(buf_impl* attr, const void* buf_raw, int32_t len)
     return attr->len;
 }
 
+/* WiCAN: n bytes at offset are inside the buffer. Done in size_t so a large
+   offset cannot wrap round to pass (offset + n overflowed in int32_t). */
+static bbool buf_in(const buf_impl* attr, size_t offset, size_t n)
+{
+    return attr->len >= 0 && (size_t)attr->len >= n && offset <= (size_t)attr->len - n;
+}
+
 static uint8_t buf_get1(buf_impl* attr, int offset)
 {
     if ((offset >= 0) && (offset < attr->len)) {
@@ -331,14 +339,14 @@ static uint8_t buf_get1(buf_impl* attr, int offset)
 
 static void buf_set1(buf_impl* attr, size_t offset, uint8_t data)
 {
-    if ((int32_t)offset < attr->len) {
+    if (buf_in(attr, offset, 1)) {
         attr->bufptr[offset] = data;
     }
 }
 
 static void buf_set2_le(buf_impl* attr, size_t offset, uint16_t data)
 {
-    if ((int32_t)offset + 1 < attr->len) {
+    if (buf_in(attr, offset, 2)) {
         attr->bufptr[offset] = data & 0xFF;
         attr->bufptr[offset+1] = data >> 8;
     }
@@ -346,7 +354,7 @@ static void buf_set2_le(buf_impl* attr, size_t offset, uint16_t data)
 
 static void buf_set2_be(buf_impl* attr, size_t offset, uint16_t data)
 {
-    if ((int32_t)offset + 1 < attr->len) {
+    if (buf_in(attr, offset, 2)) {
         attr->bufptr[offset+1] = data & 0xFF;
         attr->bufptr[offset] = data >> 8;
     }
@@ -354,7 +362,7 @@ static void buf_set2_be(buf_impl* attr, size_t offset, uint16_t data)
 
 static uint16_t buf_get2_le(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 1 < attr->len) {
+    if (buf_in(attr, offset, 2)) {
         return attr->bufptr[offset] | (attr->bufptr[offset+1] << 8);
     }
     return 0;
@@ -362,7 +370,7 @@ static uint16_t buf_get2_le(buf_impl* attr, size_t offset)
 
 static uint16_t buf_get2_be(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 1 < attr->len) {
+    if (buf_in(attr, offset, 2)) {
         return attr->bufptr[offset+1] | (attr->bufptr[offset] << 8);
     }
     return 0;
@@ -370,7 +378,7 @@ static uint16_t buf_get2_be(buf_impl* attr, size_t offset)
 
 static uint32_t buf_get3_le(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 2 < attr->len) {
+    if (buf_in(attr, offset, 3)) {
         return attr->bufptr[offset] | (attr->bufptr[offset+1] << 8) | (attr->bufptr[offset+2] << 16);
     }
     return 0;
@@ -378,7 +386,7 @@ static uint32_t buf_get3_le(buf_impl* attr, size_t offset)
 
 static uint32_t buf_get3_be(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 2 < attr->len) {
+    if (buf_in(attr, offset, 3)) {
         return attr->bufptr[offset+2] | (attr->bufptr[offset+1] << 8) | (attr->bufptr[offset] << 16);
     }
     return 0;
@@ -386,7 +394,7 @@ static uint32_t buf_get3_be(buf_impl* attr, size_t offset)
 
 static void buf_set3_le(buf_impl* attr, size_t offset, uint32_t data)
 {
-    if ((int32_t)offset + 2 < attr->len) {
+    if (buf_in(attr, offset, 3)) {
         attr->bufptr[offset] = data & 0xFF;
         attr->bufptr[offset+1] = (data >> 8) & 0xFF;
         attr->bufptr[offset+2] = (data >> 16) & 0xFF;
@@ -395,7 +403,7 @@ static void buf_set3_le(buf_impl* attr, size_t offset, uint32_t data)
 
 static void buf_set3_be(buf_impl* attr, size_t offset, uint32_t data)
 {
-    if ((int32_t)offset + 2 < attr->len) {
+    if (buf_in(attr, offset, 3)) {
         attr->bufptr[offset+2] = data & 0xFF;
         attr->bufptr[offset+1] = (data >> 8) & 0xFF;
         attr->bufptr[offset] = (data >> 16) & 0xFF;
@@ -404,7 +412,7 @@ static void buf_set3_be(buf_impl* attr, size_t offset, uint32_t data)
 
 static void buf_set4_le(buf_impl* attr, size_t offset, uint32_t data)
 {
-    if ((int32_t)offset + 3 < attr->len) {
+    if (buf_in(attr, offset, 4)) {
         attr->bufptr[offset] = data & 0xFF;
         attr->bufptr[offset+1] = (data >> 8) & 0xFF;
         attr->bufptr[offset+2] = (data >> 16) & 0xFF;
@@ -414,7 +422,7 @@ static void buf_set4_le(buf_impl* attr, size_t offset, uint32_t data)
 
 static void buf_set4_be(buf_impl* attr, size_t offset, uint32_t data)
 {
-    if ((int32_t)offset + 3 < attr->len) {
+    if (buf_in(attr, offset, 4)) {
         attr->bufptr[offset+3] = data & 0xFF;
         attr->bufptr[offset+2] = (data >> 8) & 0xFF;
         attr->bufptr[offset+1] = (data >> 16) & 0xFF;
@@ -424,7 +432,7 @@ static void buf_set4_be(buf_impl* attr, size_t offset, uint32_t data)
 
 static uint32_t buf_get4_le(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 3 < attr->len) {
+    if (buf_in(attr, offset, 4)) {
         return attr->bufptr[offset] | (attr->bufptr[offset+1] << 8) |
             (attr->bufptr[offset+2] << 16) | (attr->bufptr[offset+3] << 24);
     }
@@ -433,7 +441,7 @@ static uint32_t buf_get4_le(buf_impl* attr, size_t offset)
 
 static uint32_t buf_get4_be(buf_impl* attr, size_t offset)
 {
-    if ((int32_t)offset + 3 < attr->len) {
+    if (buf_in(attr, offset, 4)) {
         return attr->bufptr[offset+3] | (attr->bufptr[offset+2] << 8) |
             (attr->bufptr[offset+1] << 16) | (attr->bufptr[offset] << 24);
     }
@@ -499,9 +507,43 @@ static void check_ptr_modifiable(bvm *vm, const buf_impl* attr) {
 
 /* load instance attribute into a single structure, and store 'previous' values in order to later update only the changed ones */
 /* stack item 1 must contain the instance */
+/* WiCAN: in a sandboxed VM, only a real bytes (or a subclass) may be self:
+   another object could supply forged .p/.len/.size */
+static void check_sandbox_self(bvm *vm, int idx)
+{
+    if (vm->sandboxed && !be_isbytes(vm, idx)) {
+        be_raise(vm, "type_error", "not a bytes object");
+    }
+}
+
+/* WiCAN: in a sandboxed VM an argument read after the buffer's address must
+   not run add-on code (an instance's tobool() could free or move the
+   buffer before it is used) */
+static bbool arg_tobool(bvm *vm, int idx)
+{
+    if (vm->sandboxed && be_isinstance(vm, idx)) {
+        be_raise(vm, "type_error", "expected a bool");
+    }
+    return be_tobool(vm, idx);
+}
+
+/* WiCAN: the builtin range only (a class merely named "range" could run add-on
+   code from its member() hook while the buffer's address is held) */
+static bbool is_range(bvm *vm, int idx)
+{
+    if (!vm->sandboxed) {
+        return !strcmp(be_classname(vm, idx), "range");
+    }
+    be_getbuiltin(vm, "range");
+    bbool ok = be_isderived(vm, idx);
+    be_pop(vm, 1);
+    return ok;
+}
+
 buf_impl m_read_attributes(bvm *vm, int idx)
 {
     buf_impl attr;
+    check_sandbox_self(vm, idx);
     be_getmember(vm, idx, ".p");
     attr.bufptr = attr.prev_bufptr = be_tocomptr(vm, -1);
     be_pop(vm, 1);
@@ -617,6 +659,19 @@ static int m_init(bvm *vm)
     /* size cannot be 0, len cannot be negative */
     const char * hex_in = NULL;
 
+    if (vm->sandboxed) {    /* WiCAN: no raw address in, no second init */
+        check_sandbox_self(vm, 1);
+        if (argc > 1 && be_iscomptr(vm, 2)) {
+            be_raise(vm, "type_error", "a mapped bytes is not allowed here");
+        }
+        be_getmember(vm, 1, ".p");
+        bbool done = !be_isnil(vm, -1);
+        be_pop(vm, 1);
+        if (done) {
+            be_raise(vm, "type_error", "this bytes object is already initialised");
+        }
+    }
+
     int32_t size_arg = 0;
     if (argc > 1 && be_isint(vm, 2)) {
         size_arg = be_toint(vm, 2);  /* raw size arg, can be positive or negative */
@@ -699,6 +754,26 @@ static int m_deinit(bvm *vm)
     be_return_nil(vm);
 }
 
+/* WiCAN: see be_byteslib.h. Only m_deinit itself (a native function stored
+   in any other way, str for one, could run add-on code inside the GC), and
+   only on a real bytes (m_deinit on anything else would raise in the GC) */
+bbool be_bytes_deinit_allowed(bvm *vm, binstance *ins, bvalue *deinit)
+{
+    if (var_primetype(deinit) != BE_NTVFUNC || var_tontvfunc(deinit) != m_deinit) {
+        return bfalse;
+    }
+    be_getbuiltin(vm, "bytes");
+    bvalue *cv = be_indexof(vm, -1);
+    void *cls = var_isclass(cv) ? var_toobj(cv) : NULL;
+    be_pop(vm, 1);
+    for (binstance *b = ins; b != NULL; b = be_instance_super(b)) {
+        if ((void *)be_instance_class(b) == cls) {
+            return btrue;
+        }
+    }
+    return bfalse;
+}
+
 /* grow or shrink to the exact value */
 /* stack item 1 must contain the instance */
 void _bytes_resize(bvm *vm, buf_impl * attr, size_t new_size) {
@@ -706,6 +781,14 @@ void _bytes_resize(bvm *vm, buf_impl * attr, size_t new_size) {
     if (!attr->bufptr) {
         be_throw(vm, BE_MALLOC_FAIL);
     }
+    /* WiCAN: the old buffer is gone. Write the new one back now, so an error
+       raised later in the method cannot leave .p on the freed block (a use
+       after free, then a double free at deinit) */
+    m_write_attributes(vm, 1, attr);
+    attr->prev_bufptr = attr->bufptr;
+    attr->prev_len = attr->len;
+    attr->prev_size = attr->mapped ? BYTES_SIZE_MAPPED
+                    : (attr->fixed ? BYTES_SIZE_FIXED : attr->size);
 }
 
 /* grow if needed but don't shrink */
@@ -956,7 +1039,7 @@ static int m_getfloat(bvm *vm)
         if (idx >= 0) {
             bbool be = bfalse;             /* little endian? */
             if (argc >= 3) {
-                be = be_tobool(vm, 3);
+                be = arg_tobool(vm, 3);
             }
             int32_t ret_i = be ? buf_get4_be(&attr, idx) : buf_get4_le(&attr, idx);
             ret_f = *(float*) &ret_i;
@@ -1052,7 +1135,7 @@ static int m_setfloat(bvm *vm)
             int32_t* val_i = (int32_t*) &val_f;
             bbool be = bfalse;
             if (argc >= 4) {
-                be = be_tobool(vm, 4);
+                be = arg_tobool(vm, 4);
             }
             if (be) { buf_set4_be(&attr, idx, *val_i); } else { buf_set4_le(&attr, idx, *val_i); }
             be_pop(vm, argc - 1);
@@ -1080,7 +1163,7 @@ static int m_addfloat(bvm *vm)
         int32_t* val_i = (int32_t*) &val_f;
         bbool be = bfalse;
         if (argc >= 3) {
-            be = be_tobool(vm, 3);
+            be = arg_tobool(vm, 3);
         }
         if (be) { buf_add4_be(&attr, *val_i); } else { buf_add4_le(&attr, *val_i); }
         be_pop(vm, argc - 1);
@@ -1125,9 +1208,13 @@ static int m_setbytes(bvm *vm)
         if (argc >= 5 && be_isint(vm, 5)) {
             from_len = be_toint(vm, 5);
             if (from_len < 0) { from_len = 0; }
-            if (from_len >= (int32_t)from_len_total) { from_len = from_len_total; }
+            /* WiCAN: at most what is left after from_byte (was: the whole
+               source, so the copy read past its end) */
+            if (from_len > (int32_t)from_len_total - from_byte) {
+                from_len = (int32_t)from_len_total - from_byte;
+            }
         }
-        if (idx + from_len >= attr.len) { from_len = attr.len - idx; }
+        if (from_len > attr.len - idx) { from_len = attr.len - idx; }    /* WiCAN: no overflow */
 
         // all parameters ok
         if (from_len > 0) {
@@ -1168,7 +1255,7 @@ static int m_reverse(bvm *vm)
         len = be_toint(vm, 3);
         if (len < 0) { len = attr.len - idx; }  /* negative len means */
     }
-    if (idx + len >= attr.len) { len = attr.len - idx; }
+    if (len > attr.len - idx) { len = attr.len - idx; }    /* WiCAN: idx + len overflowed */
 
     // truncate len to multiple of grouplen
     if (argc >= 4 && be_isint(vm, 4)) {
@@ -1237,8 +1324,7 @@ static int m_item(bvm *vm)
         }
     }
     if (argc >= 2 && be_isinstance(vm, 2)) {
-        const char *cname = be_classname(vm, 2);
-        if (!strcmp(cname, "range")) {
+        if (is_range(vm, 2)) {
             bint lower, upper;
             bint size = attr.len;
             /* get index range */
@@ -1385,7 +1471,9 @@ static int m_connect(bvm *vm)
         } else {
             buf_impl attr2 = m_read_attributes(vm, 2);
             check_ptr(vm, &attr2);
+            uint8_t *old = attr.bufptr;
             bytes_resize(vm, &attr, attr.len + attr2.len); /* resize buf1 for total size */
+            if (attr2.bufptr == old) { attr2.bufptr = attr.bufptr; }    /* WiCAN: b .. b */
             buf_add_buf(&attr, &attr2);
             m_write_attributes(vm, 1, &attr);  /* update instance */
         }
@@ -1405,7 +1493,9 @@ static int m_appendhex(bvm *vm)
     if (argc >= 2 && be_isbytes(vm, 2)) {
         buf_impl attr2 = m_read_attributes(vm, 2);
         check_ptr(vm, &attr2);
+        uint8_t *old = attr.bufptr;
         bytes_resize(vm, &attr, attr.len + attr2.len * 2); /* resize */
+        if (attr2.bufptr == old) { attr2.bufptr = attr.bufptr; }    /* WiCAN: b.appendhex(b) */
         
         for (const uint8_t * pin = attr2.bufptr; pin < attr2.bufptr + attr2.len; pin++) {
             buf_add1(&attr, hex[((*pin)>>4) & 0xF]);
@@ -1440,10 +1530,16 @@ static int m_appendb64(bvm *vm)
                 len = be_toint(vm, 4);
                 if (len < 0) { len = 0; }
             }
-            if (idx + len >= attr2.len) { len = attr2.len - idx; }
+            if (len > attr2.len - idx) { len = attr2.len - idx; }  /* WiCAN: idx + len overflowed */
         }
         if (len > 0) {                              /* only if there is something to encode */
+            uint8_t *old = attr.bufptr;
             bytes_resize(vm, &attr, attr.len + encode_base64_length(len) + 1); /* resize */
+            if (attr2.bufptr == old) { attr2.bufptr = attr.bufptr; }    /* WiCAN: b.appendb64(b) */
+            /* WiCAN: the resize is capped at bytesmaxsize; never write past it */
+            if ((size_t)attr.len + encode_base64_length(len) + 1 > (size_t)attr.size) {
+                be_raise(vm, "memory_error", "cannot allocate buffer");
+            }
         
             size_t converted = encode_base64(attr2.bufptr + idx, len, (unsigned char*)(attr.bufptr + attr.len));
             attr.len += converted;
@@ -1595,6 +1691,9 @@ static int m_fromhex(bvm *vm)
  */
 static int m_buffer(bvm *vm)
 {
+    if (vm->sandboxed) {    /* WiCAN: no raw address out */
+        be_raise(vm, "type_error", "_buffer() is not allowed here");
+    }
     buf_impl attr = m_read_attributes(vm, 1);
     be_pushcomptr(vm, attr.bufptr);
     be_return(vm);
@@ -1637,6 +1736,9 @@ static int m_is_readonly(bvm *vm)
  */
 static int m_change_buffer(bvm *vm)
 {
+    if (vm->sandboxed) {    /* WiCAN: no raw address in */
+        be_raise(vm, "type_error", "_change_buffer() is not allowed here");
+    }
     int argc = be_top(vm);
     if (argc >= 2 && be_iscomptr(vm, 2)) {
         buf_impl attr = m_read_attributes(vm, 1);

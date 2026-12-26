@@ -37,6 +37,10 @@ typedef struct buf_impl {
 
 size_t be_bytes_tohex(char * out, size_t outsz, const uint8_t * in, size_t insz);
 
+/* WiCAN: in a sandboxed VM, whether the GC may run this destructor: only
+   bytes' own native deinit, on an instance derived from the builtin bytes */
+bbool be_bytes_deinit_allowed(bvm *vm, binstance *ins, bvalue *deinit);
+
 #if BE_USE_PRECOMPILED_OBJECT
 #include "../generate/be_const_bytes.h"
 #endif
