@@ -197,7 +197,7 @@ static int b_on_action(bvm *vm)
     be_getglobal(vm, ADDON_ACT_MAP);
     be_pushstring(vm, s->man.hooks.action[i].name);
     be_pushvalue(vm, 2);
-    be_data_insert(vm, -3);
+    be_setindex(vm, -3);                /* a second call replaces the handler */
     be_pop(vm, 3);
 
     addon_lock();

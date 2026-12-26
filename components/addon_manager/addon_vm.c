@@ -43,13 +43,19 @@
 #include "berry.h"
 #include "berry_port.h"
 /* Berry's own headers: the module cache and the GC's status */
+#include "be_byteslib.h"
+#include "be_class.h"
+#include "be_exec.h"
 #include "be_gc.h"
+#include "be_mem.h"
 #include "be_module.h"
 #include "be_string.h"
 #include "be_vm.h"
 
-/* be_gc.c's GC_ALLOC (private there): while set, no destructor runs */
+/* be_gc.c's GC_ALLOC and GC_HALT (private there): while GC_ALLOC is set no
+   destructor runs; while GC_HALT is set no collection runs */
 #define ADDON_GC_ALLOC (1 << 2)
+#define ADDON_GC_HALT  (1 << 1)
 
 /* PSRAM an add-on's start leaves free for the firmware, beyond its cap */
 #define ADDON_PSRAM_RESERVE (256 * 1024)
@@ -334,6 +340,7 @@ addon_reason_t addon_vm_start(addon_slot_t *s, const char *src, size_t len)
     /* outside a protected call a refused block would abort the device:
        the VM itself is charged but never refused */
     s->vm = be_vm_new();
+    s->vm->sandboxed = btrue;           /* untrusted code: see be_vm.h */
     s->mem.enforce = true;
 
     if (s->mem.used > cap)
@@ -466,12 +473,67 @@ addon_reason_t addon_vm_call(addon_slot_t *s, addon_vm_fn fn, void *arg)
 
 /* ---- the end ------------------------------------------------------------ */
 
+/* The buffers of the bytes objects still alive. bytes frees its buffer in
+   its deinit, and no deinit runs at the deletion (below), so each stop
+   would leak them. Freed here in C, as bytes' own deinit does, without
+   running any of the add-on's code: an instance whose class is the
+   builtin bytes (a subclass's bytes part is an instance of its own in the
+   GC list). A mapped buffer is not the VM's, and a solidified one is in
+   flash: both are left alone. Nothing here can raise. */
+static void free_bytes_buffers(bvm *vm)
+{
+    /* no collection and no destructor from here on, even if a name below
+       ever had to be allocated (they are constant strings today) */
+    vm->gc.status |= ADDON_GC_HALT | ADDON_GC_ALLOC;
+    be_stack_require(vm, 5);
+    be_getbuiltin(vm, "bytes");
+    bvalue *cv = be_indexof(vm, -1);
+    const void *cls = var_isclass(cv) ? var_toobj(cv) : NULL;
+    be_pop(vm, 1);
+
+    if (cls == NULL)
+    {
+        return;
+    }
+
+    for (bgcobject *o = vm->gc.list; o != NULL; o = o->next)
+    {
+        if (o->type != BE_INSTANCE || (const void *)((binstance *)o)->_class != cls)
+        {
+            continue;
+        }
+
+        var_setinstance(vm->top, (binstance *)o);
+        be_incrtop(vm);
+        be_getmember(vm, -1, ".p");
+        void *buf = be_tocomptr(vm, -1);
+        be_getmember(vm, -2, ".len");
+        int32_t len = be_toint(vm, -1);
+        be_getmember(vm, -3, ".size");
+        int32_t size = be_toint(vm, -1);
+        be_pop(vm, 3);
+
+        bool mapped = (size == BYTES_SIZE_MAPPED || size == BYTES_SIZE_SOLIDIFIED);
+
+        if (buf != NULL && !mapped)
+        {
+            be_realloc(vm, buf, (size_t)((size < 0) ? len : size), 0);
+            be_pushcomptr(vm, NULL);
+            be_setmember(vm, -2, ".p");
+            be_pop(vm, 1);
+        }
+
+        be_pop(vm, 1);
+    }
+}
+
 size_t addon_vm_stop(addon_slot_t *s)
 {
     if (s->vm != NULL)
     {
         s_cur = s;
         s->mem.enforce = false;
+        free_bytes_buffers(s->vm);
         /* No deinit() runs at the deletion: it would run outside any
            protected call and without a deadline (an error in it aborts
            the device, a loop in it hangs the task). Berry skips the

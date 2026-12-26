@@ -357,7 +357,7 @@ void addon_serial_handler(bvm *vm, const char *key, int arg)
         be_pushnil(vm);
     }
 
-    be_data_insert(vm, -3);
+    be_setindex(vm, -3);                /* replaces: be_data_insert never does */
     be_pop(vm, 3);
 }
 

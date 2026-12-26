@@ -177,9 +177,33 @@ except four, which `import` answers with nil: `introspect` (with
 `bytes()` it reads and writes any address), `global` (the engine's own
 globals), `debug` and `solidify` (they write through the console port
 script_engine captures). Files are not there either (`be_fopen` opens
-nothing). An add-on's `deinit()` methods do not run when the engine
-deletes its VM: there they would run outside the protected call and
-without a deadline.
+nothing).
+
+Every add-on VM is **sandboxed**: Berry's `sandboxed` VM flag, set by the
+engine, keeps an add-on inside its own memory. Scripts' VMs are not
+sandboxed. `bytes` keeps its buffer's address and size in members named
+`.p`, `.len` and `.size`. Before the sandbox, an add-on could change them
+and so read and write outside the buffer. In a sandboxed VM:
+- a member whose name starts with `.` cannot be read, set or called
+  (`obj.(".len")` raises `attribute_error`), and no `member`/`setmember`
+  method of a class is asked for one;
+- a `bytes` method called on something that is not a `bytes` (or a
+  subclass) raises `type_error`;
+- `bytes` neither gives out nor accepts a raw address: `_buffer()`,
+  `_change_buffer()`, a mapped `bytes(address, size)` and a second
+  `init()` on the same object raise `type_error`;
+- no add-on code runs while a `bytes` method holds its buffer's address:
+  - the endianness argument of `getfloat`/`setfloat`/`addfloat` is read
+    as true or false, and an object there raises `type_error`;
+  - only the builtin `range` can slice;
+  - the garbage collector runs only `bytes`' own destructor, which frees
+    the buffer. An add-on's `deinit()` methods, and native functions
+    stored as one, never run.
+
+They do not run when the engine deletes the VM either: there they would
+run outside the protected call and without a deadline. Instead the engine
+frees the buffers of the add-on's `bytes()` objects in C just before it
+deletes the VM. (Before this fix, these buffers leaked at every stop.)
 
 An add-on's events can be seen in `GET /api/events/log`. A rule matches
 declared events only: the manifest's `events`.
@@ -287,9 +311,9 @@ one add-on at a time:
 | `serial.open([opts])` → port or nil | `opts`: `vid` and `pid` (a filter, both or neither, within the permission), `baud` 115200 (300 to 4,000,000), `bits` 8, `parity` `"n"` (`n o e m s`), `stop` 1 (1, 2, 15 for 1.5), `dtr` true, `rts` true (set in one request), `idle_ms` 0 (the quiet that marks a gap; 0: none, 60000 at most). nil and `serial.error()` says why: `no_device`, `owned:<owner>` (`owned:addon:<id>` for an add-on; `owned:mesh_link` while this fork's Meshtastic link runs), `console_on` (the ESPNetLink console switch is on), `not_permitted` (the device or the filter is outside the permission), `filter`, `no_memory`, `line` |
 | `serial.error()` → text or nil | why this add-on's last `open()` or `write()` failed |
 | `serial.info()` → map | `present`, `vid`, `pid`, `kind` (`"cdc"`, or `"cp210x"` for this fork's CP210x bridge), `owner` (nil when free), `attaches` |
-| `serial.on_attach(fn)` | `fn(info)` when a device it may open is bound (reopen here). Told to the add-ons running then; one that starts later looks at `serial.info()` |
-| `port.on_data(fn)` → bool | `fn(data, info)`: `data` bytes, 1 KB at most a call; empty with `gap` true for a quiet line (once per quiet period). `info`: `gap` (idle_ms of quiet before these bytes, measured as they arrived in the USB RX task), `dropped` (bytes lost since the last call), `t_ms` (the first byte's arrival, ms since boot) |
-| `port.on_close(fn)` → bool | `fn(reason)`: `detached` (the device went: the port is closed, reopen from `on_attach`) or `released` (`close()`) |
+| `serial.on_attach(fn)` | `fn(info)` when a device it may open is bound (reopen here). A second call replaces the handler. It is told to the add-ons running then; one that starts later looks at `serial.info()` |
+| `port.on_data(fn)` → bool | `fn(data, info)`: `data` bytes, 1 KB at most a call; empty with `gap` true for a quiet line (once per quiet period). `info`: `gap` (idle_ms of quiet before these bytes, measured as they arrived in the USB RX task), `dropped` (bytes lost since the last call), `t_ms` (the first byte's arrival, ms since boot). A second call replaces the handler |
+| `port.on_close(fn)` → bool | `fn(reason)`: `detached` (the device went: the port is closed, reopen from `on_attach`) or `released` (`close()`). A second call replaces the handler |
 | `port.write(b)` → bytes written or nil | 512 bytes at most a call, 100 ms at most, 4 KB a second (bursts of 4 KB); nil and `serial.error()` `timeout`, `rate` or `closed` |
 | `port.line(baud [, dtr, rts])` → bool | a new speed (bits, parity and stop kept), DTR and RTS in the same request |
 | `port.close()` | gives the port back; its `on_close("released")` runs at once |
