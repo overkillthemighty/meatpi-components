@@ -78,11 +78,12 @@ That is how a stored secret is removed: there is no other way to send
 `changed:false` = byte-identical to what is persisted (no flash write; the
 submit endpoint uses this to skip the reboot).
 
-`defaulted` (2026-12-26, only when there are any): the keys the body left
-out that took their defaults, so their stored value changed, for example
-`{"changed": true, "defaulted": ["data_mode", "gzip"]}` after a PUT of only
-the `reduced_*` keys. The save still happens, and one W line names them.
-To change a few keys, GET the section, edit it, and PUT the whole object.
+`defaulted` (since 2026-12-26) is present only when the body left out keys
+whose stored value then changed back to the default (a PUT replaces the
+whole section). Example after a PUT with only the `reduced_*` keys:
+`{"changed": true, "defaulted": ["data_mode", "gzip"]}`. The save still
+happens, and one warning in the log names the keys. To change only a few
+keys, GET the section, edit it, and PUT the whole object.
 
 **Errors**
 | Code | Body | When |

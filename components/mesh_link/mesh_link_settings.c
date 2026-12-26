@@ -132,8 +132,8 @@ static esp_err_t parse_sender(const cJSON *item, bool require_pki,
     {
         if (!ml_parse_key(key, out->key))
         {
-            snprintf(err, err_len, "allow '%s': key must be the public key "
-                     "from Meshtastic (Security > Public Key) or 64 hex digits",
+            snprintf(err, err_len, "allow \"%s\": key not recognised; paste the "
+                     "Public Key from Meshtastic (Security > Public Key) or 64 hex",
                      name);
             return ESP_ERR_INVALID_ARG;
         }

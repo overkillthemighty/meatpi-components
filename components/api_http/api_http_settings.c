@@ -62,8 +62,9 @@ cJSON *api_settings_defaulted(const char *name, cJSON *before,
             }
         }
 
-        ESP_LOGW(TAG, "settings '%s': the PUT left out %s, set to the "
-                 "default (a PUT replaces the whole section)", name, msg);
+        ESP_LOGW(TAG, "settings '%s': the PUT did not include %s, so they were "
+                 "reset to their defaults (a PUT replaces the whole section)",
+                 name, msg);
     }
 
     cJSON_Delete(after);
