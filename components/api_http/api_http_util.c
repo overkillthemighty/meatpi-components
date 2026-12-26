@@ -338,3 +338,46 @@ const char *api_util_bridge_for(const cJSON *bridges, const char *jack)
 
     return NULL;
 }
+
+/* PUT /api/settings/<name> replaces the whole section, so a key the body
+   left out takes its default (2026-12-26). The keys of @p before that the
+   body left out and whose value is now different, or NULL when none. */
+cJSON *api_util_defaulted_keys(const cJSON *before, const cJSON *in,
+                               const cJSON *after)
+{
+    cJSON *list = NULL;
+    const cJSON *it;
+
+    if (!cJSON_IsObject(before) || !cJSON_IsObject(in))
+    {
+        return NULL;
+    }
+
+    cJSON_ArrayForEach(it, before)
+    {
+        if (it->string == NULL ||
+            cJSON_GetObjectItemCaseSensitive(in, it->string) != NULL)
+        {
+            continue;
+        }
+
+        const cJSON *now = cJSON_GetObjectItemCaseSensitive(after, it->string);
+
+        if (now != NULL && cJSON_Compare(it, now, true))
+        {
+            continue;
+        }
+
+        if (list == NULL)
+        {
+            list = cJSON_CreateArray();
+        }
+
+        if (list != NULL)
+        {
+            cJSON_AddItemToArray(list, cJSON_CreateString(it->string));
+        }
+    }
+
+    return list;
+}

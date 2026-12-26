@@ -314,7 +314,6 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
     }
 
     api_util_unredact(name, in, stored);
-    cJSON_Delete(stored);
 
     /* strip the transport's own synthetic GET keys so a UI echoing the GET
        body back never persists them */
@@ -325,6 +324,7 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
     bool changed = false;
     esp_err_t err = settings_manager_set(name, in, errbuf, sizeof(errbuf),
                                          &changed);
+    cJSON *defaulted = api_settings_defaulted(name, stored, err == ESP_OK ? in : NULL);
 
     cJSON_Delete(in);
 
@@ -344,6 +344,7 @@ static esp_err_t settings_put_handler(httpd_req_t *req)
     cJSON *resp = cJSON_CreateObject();
 
     cJSON_AddBoolToObject(resp, "changed", changed);
+    cJSON_AddItemToObject(resp, "defaulted", defaulted);    /* NULL: none */
     return api_send_json(req, resp);
 }
 

@@ -5,7 +5,7 @@ esp_http_server dependency) on the IDF **linux** target. Runs on the bench
 Pi via `.\test.ps1 host` (or manually: `idf.py --preview set-target linux &&
 idf.py build && ./build/api_http_host_test.elf`).
 
-## What is covered (18 tests)
+## What is covered (20 tests)
 
 - Password redaction: every `*_password` string key → `""`; non-suffix keys
   (`password_hint`) and non-password fields untouched.
@@ -34,11 +34,14 @@ idf.py build && ./build/api_http_host_test.elf`).
   for the data-path routes (`test_bridge_for_jack`: either side matches,
   the first enabled bridge wins, a parked bridge and one without
   `enabled` do not count).
+- The keys a settings PUT left out that took their defaults (two tests,
+  2026-12-26): those whose value changed are named in the stored order;
+  one already at its default, a whole body and bad inputs name nothing.
 
 ## Expected result
 
 ```
-18 Tests 0 Failures 0 Ignored
+20 Tests 0 Failures 0 Ignored
 OK
 ```
 

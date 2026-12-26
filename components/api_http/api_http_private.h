@@ -65,6 +65,23 @@ void api_util_unredact(const char *component, cJSON *in,
                        const cJSON *stored);
 
 /**
+ * @brief The keys of @p before (the stored section) that the PUT body @p in
+ * left out and whose value in @p after (the section once saved) differs:
+ * they took their defaults. A JSON array of names, or NULL when there are
+ * none. Nothing is freed.
+ */
+cJSON *api_util_defaulted_keys(const cJSON *before, const cJSON *in,
+                               const cJSON *after);
+
+/**
+ * @brief The same for a PUT that was just saved: reads the section again,
+ * logs one WARN naming the keys, and frees @p before. NULL when none, or
+ * when @p in is NULL (a refused PUT). api_http_settings.c.
+ */
+cJSON *api_settings_defaulted(const char *name, cJSON *before,
+                              const cJSON *in);
+
+/**
  * Parse "/api/settings/<name>" or "/api/settings/<name>/schema".
  * @return ESP_OK with @p name filled and @p is_schema set;
  *         ESP_ERR_INVALID_ARG on empty name / extra segments / overflow.

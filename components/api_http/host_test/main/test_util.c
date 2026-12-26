@@ -421,6 +421,42 @@ static void test_bridge_for_jack(void)
     cJSON_Delete(bridges);
 }
 
+/* a PUT that leaves keys out: those whose value changed are named, in the
+   stored order; one left out but already at its default is not (2026-12-26) */
+static void test_defaulted_keys(void)
+{
+    cJSON *before = cJSON_Parse("{\"data_mode\":\"full\",\"gzip\":true,"
+                                "\"interval\":15,\"url\":\"x\"}");
+    cJSON *in = cJSON_Parse("{\"url\":\"x\"}");
+    cJSON *after = cJSON_Parse("{\"data_mode\":\"changed\",\"gzip\":false,"
+                               "\"interval\":15,\"url\":\"x\"}");
+    cJSON *list = api_util_defaulted_keys(before, in, after);
+
+    TEST_ASSERT_NOT_NULL(list);
+    char *txt = cJSON_PrintUnformatted(list);
+    TEST_ASSERT_EQUAL_STRING("[\"data_mode\",\"gzip\"]", txt);
+    cJSON_free(txt);
+    cJSON_Delete(list);
+    cJSON_Delete(before);
+    cJSON_Delete(in);
+    cJSON_Delete(after);
+}
+
+/* a whole body, a key sent with a new value, bad inputs: nothing named */
+static void test_defaulted_keys_none(void)
+{
+    cJSON *before = cJSON_Parse("{\"a\":1,\"b\":2}");
+    cJSON *in = cJSON_Parse("{\"a\":1,\"b\":3}");
+    cJSON *after = cJSON_Parse("{\"a\":1,\"b\":3}");
+
+    TEST_ASSERT_NULL(api_util_defaulted_keys(before, in, after));
+    TEST_ASSERT_NULL(api_util_defaulted_keys(NULL, in, after));
+    TEST_ASSERT_NULL(api_util_defaulted_keys(before, NULL, after));
+    cJSON_Delete(before);
+    cJSON_Delete(in);
+    cJSON_Delete(after);
+}
+
 void run_util_tests(void)
 {
     RUN_TEST(test_redact_passwords);
@@ -441,4 +477,6 @@ void run_util_tests(void)
     RUN_TEST(test_path_rejects_bad);
     RUN_TEST(test_level_mapping);
     RUN_TEST(test_bridge_for_jack);
+    RUN_TEST(test_defaulted_keys);
+    RUN_TEST(test_defaulted_keys_none);
 }
