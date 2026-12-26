@@ -141,10 +141,18 @@ static esp_err_t fetch_doc(const fwu_config_t *cfg, const char *url,
     {
         sink.len = 0;
         sink.overflow = false;
+        memset(&info, 0, sizeof(info));
         err = http_client_manager_stream(&req, &cb, &sink, &info);
 
-        if (err == ESP_OK || err == ESP_ERR_INVALID_RESPONSE ||
-            err == ESP_ERR_INVALID_SIZE)
+        /* 2026-12-26: retry a 5xx once, like a failed connection.
+           raw.githubusercontent.com sometimes answers "503 Backend.max_conn
+           reached" while the file is not in its cache; a second request a
+           few seconds later succeeds */
+        bool server_busy = err == ESP_OK && info.status_code >= 500 &&
+                           info.status_code <= 599;
+
+        if ((err == ESP_OK && !server_busy) ||
+            err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_SIZE)
         {
             break; /* an answer, or a document too big: no retry helps */
         }

@@ -32,7 +32,9 @@ The snapshot. Never mutates, never fetches.
 
 - `last_check` is `null` before the first check (then `next_in_s` sits at
   the top level); `error` is a code: `fetch_failed`, `not_found`,
-  `http_<status>`, `truncated`, `too_large`, `manifest_invalid`,
+  `http_<status>` (a 5xx answer is retried once after 5 s, like a failed
+  connection, so this code means both tries failed; 2026-12-26),
+  `truncated`, `too_large`, `manifest_invalid`,
   `manifest_wrong_device`, `manifest_empty`, `etag_without_view`, and
   `not_https` (2026-12-04: the setting `base_url` is plain http. The value
   is kept as stored and nothing is asked over it: an update goes over
