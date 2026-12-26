@@ -185,16 +185,88 @@ static int hexval(char c)
     return -1;
 }
 
-bool ml_parse_key(const char *hex, uint8_t out[32])
+static int b64val(char c)
 {
-    if (hex == NULL || strlen(hex) != 64)
+    if (c >= 'A' && c <= 'Z')
+    {
+        return c - 'A';
+    }
+    if (c >= 'a' && c <= 'z')
+    {
+        return c - 'a' + 26;
+    }
+    if (c >= '0' && c <= '9')
+    {
+        return c - '0' + 52;
+    }
+    if (c == '+' || c == '-')
+    {
+        return 62;
+    }
+    if (c == '/' || c == '_')
+    {
+        return 63;
+    }
+    return -1;
+}
+
+/* the Meshtastic app's form: 32 bytes in base64 are 43 characters and one
+   '=' (or none); 2026-12-26 */
+static bool parse_key_b64(const char *s, size_t n, uint8_t out[32])
+{
+    if (n == 44 && s[43] == '=')
+    {
+        n = 43;
+    }
+    if (n != 43)
     {
         return false;
     }
+    uint32_t acc = 0;
+    int bits = 0;
+    int o = 0;
+    for (size_t i = 0; i < n; i++)
+    {
+        int v = b64val(s[i]);
+        if (v < 0)
+        {
+            return false;
+        }
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8)
+        {
+            bits -= 8;
+            out[o++] = (uint8_t)(acc >> bits);
+        }
+    }
+    /* 43 x 6 = 258 bits: the last 2 must be zero (one canonical spelling) */
+    return o == 32 && (acc & ((1u << bits) - 1)) == 0;
+}
+
+bool ml_parse_key(const char *key, uint8_t out[32])
+{
+    if (key == NULL)
+    {
+        return false;
+    }
+    while (*key == ' ')                 /* pasted text often brings spaces */
+    {
+        key++;
+    }
+    size_t n = strlen(key);
+    while (n > 0 && key[n - 1] == ' ')
+    {
+        n--;
+    }
+    if (n != 64)
+    {
+        return parse_key_b64(key, n, out);
+    }
     for (int i = 0; i < 32; i++)
     {
-        int hi = hexval(hex[2 * i]);
-        int lo = hexval(hex[2 * i + 1]);
+        int hi = hexval(key[2 * i]);
+        int lo = hexval(key[2 * i + 1]);
         if (hi < 0 || lo < 0)
         {
             return false;

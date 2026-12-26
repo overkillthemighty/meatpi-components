@@ -65,7 +65,7 @@ static void test_key_rule_sentence_is_exact(void)
 
     TEST_ASSERT_TRUE(ml_pki_key_refused(true, "ha", "", err, sizeof(err)));
     TEST_ASSERT_EQUAL_STRING("allow \"ha\": key required while require_pki is on "
-                             "(64 hex; see GET /api/mesh recent)", err);
+                             "(Security > Public Key in Meshtastic)", err);
 
     TEST_ASSERT_TRUE(ml_pki_key_refused(true, "ha", NULL, err, sizeof(err)));
 
@@ -83,7 +83,7 @@ static void test_key_rule_sentence_is_exact(void)
     TEST_ASSERT_TRUE(ml_pki_key_refused(true, "abcdefghijklmno", "", err128,
                                         sizeof(err128)));
     TEST_ASSERT_EQUAL_STRING("allow \"abcdefghijklmno\": key required while "
-                             "require_pki is on (64 hex; see GET /api/mesh recent)",
+                             "require_pki is on (Security > Public Key in Meshtastic)",
                              err128);
     TEST_ASSERT_TRUE(strlen(err128) < 110);
 

@@ -141,8 +141,10 @@ const char *ml_verdict_word(ml_verdict_t v);
 /** "!1a2b3c9c" or "439041180" -> node number. false = not a node id. */
 bool ml_parse_node(const char *s, uint32_t *out);
 
-/** 64 hex digits -> 32 bytes. false = wrong length or not hex. */
-bool ml_parse_key(const char *hex, uint8_t out[32]);
+/** A public key -> 32 bytes: 64 hex digits, or base64 as the Meshtastic app
+ *  shows it (Security > Public Key: 43 characters and '='). Spaces around
+ *  it are ignored. false = neither form. */
+bool ml_parse_key(const char *key, uint8_t out[32]);
 
 /** "!1a2b3c9c" (buf >= 10). */
 void ml_node_str(uint32_t node, char *buf, size_t cap);

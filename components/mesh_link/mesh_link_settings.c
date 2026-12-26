@@ -24,8 +24,9 @@
  * @file mesh_link_settings.c
  * @brief The "mesh_link" settings (standard section 4.1), version 1.
  *
- * `allow` items: {name, node ("!1a2b3c9c" or decimal), key (64 hex digits
- * of the sender's public key; "" = any key only while require_pki is off)}.
+ * `allow` items: {name, node ("!1a2b3c9c" or decimal), key (the sender's
+ * public key: base64 as the Meshtastic app shows it, or 64 hex digits;
+ * "" = any key only while require_pki is off)}.
  * Off by default and with an empty allow-list: nothing is ever accepted
  * until a sender is named.
  */
@@ -131,8 +132,9 @@ static esp_err_t parse_sender(const cJSON *item, bool require_pki,
     {
         if (!ml_parse_key(key, out->key))
         {
-            snprintf(err, err_len, "allow '%s': key must be 64 hex digits "
-                     "(the sender's public key) or empty", name);
+            snprintf(err, err_len, "allow '%s': key must be the public key "
+                     "from Meshtastic (Security > Public Key) or 64 hex digits",
+                     name);
             return ESP_ERR_INVALID_ARG;
         }
         out->key_set = true;

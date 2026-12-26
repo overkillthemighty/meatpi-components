@@ -61,7 +61,7 @@ bool ml_pki_key_refused(bool require_pki, const char *name, const char *key,
     }
     /* worst case (15-char name) must fit SM_ERR_LEN (128) whole */
     snprintf(err, err_len, "allow \"%s\": key required while require_pki is on "
-             "(64 hex; see GET /api/mesh recent)", name);
+             "(Security > Public Key in Meshtastic)", name);
     return true;
 }
 

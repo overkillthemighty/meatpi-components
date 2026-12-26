@@ -295,6 +295,30 @@ static void test_parse_node_key_and_words(void)
     TEST_ASSERT_FALSE(ml_parse_key("zzac9535640a60525a03e3a12e4f6e7f"
                                    "0912a3b4c5d6e7f8091a2b3c4d5e6f0a", k));
 
+    /* the same key as the Meshtastic app shows it (base64), 2026-12-26 */
+    uint8_t h[32];
+    TEST_ASSERT_TRUE(ml_parse_key("5e1f2a7c3b9d4e608172a3b4c5d6e7f8"
+                                  "0912a3b4c5d6e7f8091a2b3c4d5e6f0a", h));
+    memset(k, 0, sizeof(k));
+    TEST_ASSERT_TRUE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn+AkSo7TF1uf4CRorPE1ebwo=", k));
+    TEST_ASSERT_EQUAL_MEMORY(h, k, 32);
+    memset(k, 0, sizeof(k));
+    TEST_ASSERT_TRUE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn+AkSo7TF1uf4CRorPE1ebwo", k));
+    TEST_ASSERT_EQUAL_MEMORY(h, k, 32);          /* without the '=' */
+    memset(k, 0, sizeof(k));
+    TEST_ASSERT_TRUE(ml_parse_key(" Xh8qfDudTmCBcqO0xdbn-AkSo7TF1uf4CRorPE1ebwo= ", k));
+    TEST_ASSERT_EQUAL_MEMORY(h, k, 32);          /* spaces, URL-safe '-' */
+    TEST_ASSERT_TRUE(ml_parse_key(" 5e1f2a7c3b9d4e608172a3b4c5d6e7f8"
+                                  "0912a3b4c5d6e7f8091a2b3c4d5e6f0a ", k));
+    TEST_ASSERT_EQUAL_MEMORY(h, k, 32);          /* hex with spaces */
+    /* wrong length, a bad character, non-zero padding bits, '=' elsewhere */
+    TEST_ASSERT_FALSE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn+AkSo7TF1uf4CRorPE1ebw=", k));
+    TEST_ASSERT_FALSE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn*AkSo7TF1uf4CRorPE1ebwo=", k));
+    TEST_ASSERT_FALSE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn+AkSo7TF1uf4CRorPE1ebwp=", k));
+    TEST_ASSERT_FALSE(ml_parse_key("Xh8qfDudTmCBcqO0xdbn+AkSo7TF1uf4CRorPE1eb=o=", k));
+    TEST_ASSERT_FALSE(ml_parse_key("", k));
+    TEST_ASSERT_FALSE(ml_parse_key("   ", k));
+
     char b[12];
     ml_node_str(USER, b, sizeof(b));
     TEST_ASSERT_EQUAL_STRING("!1a2b3c9c", b);
