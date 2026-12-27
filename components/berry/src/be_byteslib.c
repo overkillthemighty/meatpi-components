@@ -774,6 +774,36 @@ bbool be_bytes_deinit_allowed(bvm *vm, binstance *ins, bvalue *deinit)
     return bfalse;
 }
 
+/* WiCAN: see be_byteslib.h. Only an instance of the builtin bytes itself: a
+   subclass's bytes part is an instance of its own in the GC list. The member
+   names are constant strings (precompiled), so looking them up allocates
+   nothing. A mapped buffer is not the VM's, a solidified one is in flash: both
+   are left alone, as m_deinit does. .p is cleared, so a second call (a later
+   collection, the deletion) frees nothing. */
+extern const bclass be_class_bytes;
+
+void be_bytes_free_dead(bvm *vm, binstance *ins)
+{
+    bvalue p, len, size;
+
+    if (be_instance_class(ins) != &be_class_bytes) {
+        return;
+    }
+    if (be_instance_member_simple(vm, ins, str_literal(vm, ".p"), &p) != BE_COMPTR
+            || be_instance_member_simple(vm, ins, str_literal(vm, ".len"), &len) != BE_INT
+            || be_instance_member_simple(vm, ins, str_literal(vm, ".size"), &size) != BE_INT
+            || var_toobj(&p) == NULL) {
+        return;
+    }
+    bint sz = var_toint(&size);
+    if (sz == BYTES_SIZE_MAPPED || sz == BYTES_SIZE_SOLIDIFIED) {
+        return;
+    }
+    be_realloc(vm, var_toobj(&p), (size_t)((sz < 0) ? var_toint(&len) : sz), 0);
+    var_setcomptr(&p, NULL);
+    be_instance_setmember(vm, ins, str_literal(vm, ".p"), &p);
+}
+
 /* grow or shrink to the exact value */
 /* stack item 1 must contain the instance */
 void _bytes_resize(bvm *vm, buf_impl * attr, size_t new_size) {

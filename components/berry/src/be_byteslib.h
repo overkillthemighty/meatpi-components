@@ -41,6 +41,11 @@ size_t be_bytes_tohex(char * out, size_t outsz, const uint8_t * in, size_t insz)
    bytes' own native deinit, on an instance derived from the builtin bytes */
 bbool be_bytes_deinit_allowed(bvm *vm, binstance *ins, bvalue *deinit);
 
+/* WiCAN: for a collection that runs no destructor (one forced by a refused
+   allocation, or the VM's deletion): frees the buffer of a dead builtin
+   bytes as its deinit would. No stack, no allocation, nothing can raise. */
+void be_bytes_free_dead(bvm *vm, binstance *ins);
+
 #if BE_USE_PRECOMPILED_OBJECT
 #include "../generate/be_const_bytes.h"
 #endif

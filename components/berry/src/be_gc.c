@@ -483,7 +483,12 @@ static void mark_unscanned(bvm *vm)
 static void destruct_object(bvm *vm, bgcobject *obj)
 {
     if (vm->gc.status & GC_ALLOC) {
-        return; /* no destructor is called during the allocation. */
+        /* no destructor is called during the allocation. WiCAN: but a dead
+           bytes' buffer is freed in C as its deinit would, or it leaks */
+        if (obj->type == BE_INSTANCE) {
+            be_bytes_free_dead(vm, cast_instance(obj));
+        }
+        return;
     }
     if (obj->type == BE_INSTANCE) {
         int type;
