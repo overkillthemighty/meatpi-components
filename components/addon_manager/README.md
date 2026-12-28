@@ -350,6 +350,17 @@ the serial port moves the callback's deadline on by its wait and is not
 charged to the CPU share for it, 500 ms a call at most: past that the
 deadline holds, so a loop of waits cannot keep `addon_run`.
 
+**Own time, not wall time.** A call is charged the smaller of its wall
+time less the credited waits, and `addon_run`'s own run time (FreeRTOS
+run time stats, brought up to date by a yield) plus the waits past the
+credit: time other tasks took the processor away is left out
+(`addon_cpu_busy()`). At its deadline a callback gets what is left of its
+limit in that time, but at most `ADDON_PREEMPT_GRACE_US` (250 ms) more
+wall time (`addon_deadline_more()`); a main file gets none, so it still
+ends within the 3 s a stop waits. A call stopped with time left logs `it
+could not finish within N ms: other work had the processor`. Without run
+time stats on esp_timer the engine logs a warning and charges wall time.
+
 ### How the hooks reach the add-on
 
 The readers never enter a VM. A status, a value and the settings are C
@@ -390,9 +401,9 @@ caches start empty.
 | Limit | How | Then |
 |---|---|---|
 | PSRAM | every block of the VM is charged to the add-on (Berry's heap hook, `berry_port.h`); past `psram_kb` the block is refused, Berry collects garbage and tries once more, then raises a memory error inside the protected call | stopped, `oom` |
-| a callback's time | Berry's observability hook every 4096 instructions (under 1 ms); past the deadline it ends the call with `be_exit()`, which Berry's `except` cannot catch (a raised `timeout_error` can be: a loop that catches every error kept going) | stopped, `timeout` |
+| a callback's time | its own time (above); Berry's observability hook every 4096 instructions (under 1 ms); past the deadline it ends the call with `be_exit()`, which Berry's `except` cannot catch (a raised `timeout_error` can be: a loop that catches every error kept going) | stopped, `timeout` |
 | the main file's time | 2 s | stopped, `timeout` |
-| CPU share | the callbacks' time in a 10 s window, judged at each callback | stopped, `cpu` |
+| CPU share | the callbacks' own time (above) in a 10 s window, judged at each callback | stopped, `cpu` |
 | an error the add-on did not catch | | stopped, `exception`, with Berry's message |
 | memory left behind | the meter after the VM is deleted | a W line; the meter starts at 0 again |
 | PSRAM free at its start | its cap plus 256 KB must be free | stopped, `oom` |
