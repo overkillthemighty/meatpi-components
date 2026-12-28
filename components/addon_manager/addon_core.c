@@ -123,9 +123,9 @@ uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t waits_us,
 }
 
 int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
-                            int64_t used_us)
+                            int64_t used_us, int64_t grace_us)
 {
-    int64_t cap = limit_us + io_us + ADDON_PREEMPT_GRACE_US;
+    int64_t cap = limit_us + io_us + grace_us;
 
     if (used_us >= limit_us || wall_us >= cap)
     {

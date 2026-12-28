@@ -79,6 +79,7 @@ static bool s_starved EXT_RAM_BSS_ATTR;           /* stopped at the grace */
 static int64_t s_t0_us EXT_RAM_BSS_ATTR;          /* this call's start   */
 static int64_t s_run0_us EXT_RAM_BSS_ATTR;        /* own run time then   */
 static int64_t s_limit_us EXT_RAM_BSS_ATTR;       /* this call's limit   */
+static int64_t s_grace_us EXT_RAM_BSS_ATTR;       /* for other tasks     */
 static addon_vm_fn s_fn EXT_RAM_BSS_ATTR;
 static void *s_fn_arg EXT_RAM_BSS_ATTR;
 
@@ -211,7 +212,7 @@ static void obs_hook(bvm *vm, int event, ...)
         int64_t now = esp_timer_get_time();
         int64_t used = call_used_us(now, run);
         int64_t more = addon_deadline_more(s_limit_us, now - s_t0_us, s_io_us,
-                                           used);
+                                           used, s_grace_us);
 
         if (more > 0)
         {
@@ -310,6 +311,7 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
 
     s_t0_us = t0;
     s_limit_us = (int64_t)limit_ms * 1000;
+    s_grace_us = (charge) ? ADDON_PREEMPT_GRACE_US : 0;  /* main file: none */
     s_deadline_us = t0 + s_limit_us;
     be_pushntvfunction(vm, body_native);
 

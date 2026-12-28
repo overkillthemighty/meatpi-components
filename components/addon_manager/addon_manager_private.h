@@ -252,9 +252,9 @@ typedef struct
 bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
                       uint16_t limit_permille);
 
-/** The most wall time a call gets past its limit (and its I/O waits) for
- *  the time other tasks took the processor away from it: a main file
- *  still ends within ADDON_STOP_WAIT_MS (addon_manager.c). */
+/** The most wall time a callback gets past its limit (and its I/O waits)
+ *  for the time other tasks took the processor away from it. A main file
+ *  gets none: it must end within ADDON_STOP_WAIT_MS (addon_manager.c). */
 #define ADDON_PREEMPT_GRACE_US (250 * 1000)
 
 /**
@@ -271,10 +271,10 @@ uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t waits_us,
  * A call passed its deadline: how much more wall time it gets, or 0 to
  * stop it. @p used_us: its time so far (addon_cpu_busy). It gets what is
  * left of @p limit_us, while its wall time stays within the limit, the
- * I/O waits @p io_us and ADDON_PREEMPT_GRACE_US.
+ * I/O waits @p io_us and @p grace_us (ADDON_PREEMPT_GRACE_US or 0).
  */
 int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
-                            int64_t used_us);
+                            int64_t used_us, int64_t grace_us);
 
 /** The duty to report, in permille: the last full window's, or the
  *  current one's share so far before the first window closed. */

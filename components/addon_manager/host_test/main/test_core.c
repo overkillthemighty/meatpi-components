@@ -110,6 +110,9 @@ void test_cpu_busy_own_time(void)
        5 ms of run time: 105 ms */
     TEST_ASSERT_EQUAL(105000, addon_cpu_busy(605000, 500000, 600000, 5000));
 
+    /* the same, and 195 ms taken by other tasks: still 105 ms */
+    TEST_ASSERT_EQUAL(105000, addon_cpu_busy(800000, 500000, 600000, 5000));
+
     /* never more than the wall time less the credited waits */
     TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 20000, 45000));
     TEST_ASSERT_EQUAL(0, addon_cpu_busy(50000, 0, 0, 0));
@@ -118,21 +121,24 @@ void test_cpu_busy_own_time(void)
 
 void test_deadline_more(void)
 {
+    const int64_t g = ADDON_PREEMPT_GRACE_US;
+
     /* a 50 ms limit, all of it used: stop */
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 50000, 0, 50000));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 60000, 0, 51000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 50000, 0, 50000, g));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 60000, 0, 51000, g));
 
     /* 30 ms of the 50 taken by other tasks: 30 ms more */
-    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000, 0, 20000));
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000, 0, 20000, g));
 
     /* but at most 250 ms past the limit and the I/O waits */
-    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 290000, 0, 1000));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 300000, 0, 1000));
-    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 300000, 30000, 1000));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 330000, 30000, 1000));
+    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 290000, 0, 1000, g));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 300000, 0, 1000, g));
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 300000, 30000, 1000, g));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 330000, 30000, 1000, g));
 
-    /* a main file (2 s) ends within the 3 s a stop waits */
-    TEST_ASSERT_TRUE(2000000 + 500000 + ADDON_PREEMPT_GRACE_US < 3000000);
+    /* no grace (a main file): stopped at its limit plus its I/O waits */
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(2000000, 2000000, 0, 10000, 0));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(2000000, 2500000, 500000, 10000, 0));
 }
 
 void test_crash_limit(void)
