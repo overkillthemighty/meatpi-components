@@ -144,8 +144,8 @@ typedef struct
     uint16_t          cpu_permille;     /* duty over the last 10 s        */
     uint16_t          crashes;          /* since boot                     */
     uint32_t          emits_dropped;    /* events over its rate, since boot */
-    uint32_t          actions_dropped;  /* rule actions that did not reach
-                                           it: no handler, a full queue, or
+    uint32_t          actions_dropped;  /* rule actions or script action()
+                                           calls that did not reach it: no handler, a full queue, or
                                            its run ended while the action
                                            waited; since boot. One that
                                            arrives while it does not run is

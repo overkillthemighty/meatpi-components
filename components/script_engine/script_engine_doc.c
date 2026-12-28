@@ -183,8 +183,9 @@ static const se_bind_doc_t BIND_DOCS[] =
       "Run an action of the event manager now, as a rule would: a Meshtastic reply, "
       "for one. Only actions that allow it can be called (an add-on's do); args is "
       "a map of texts, numbers and bools, else type_error. nil, and one warning "
-      "line, when there is no such action, it is not callable from a script or it "
-      "failed.",
+      "line, when there is no such action or add-on handler, it is not callable "
+      "from a script, its add-on does not run, the queue is full, or it failed. "
+      "At most 4 calls a second (all scripts together): more return nil.",
       "action('meshtastic.send', {'to': evt_from, 'text': 'SOC 71%'})" },
 
     { "obd_file_size", "obd_file_size(path)", "file", "byte count, or nil",

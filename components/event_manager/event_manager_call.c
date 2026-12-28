@@ -28,8 +28,9 @@
  *
  * Thread-safety of the lookup: em_find_action() reads s_actions[] and
  * s_n_actions with no lock. Both are written by event_manager_register_
- * action() at boot only (the array is fixed, never moved or freed), so a
- * caller after boot reads whole, unchanging entries.
+ * action() at boot only (the array is fixed, never moved or freed); the
+ * count is raised after the entry is written (release) and read first
+ * (acquire), so a caller reads whole entries even during a registration.
  *
  * The counters `fired`/`action_errors` are not touched: they belong to the
  * dispatcher and its workers (stat_bump is private to event_manager.c).

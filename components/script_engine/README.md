@@ -111,7 +111,7 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 61 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 63 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
 its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
@@ -119,7 +119,7 @@ each refusal with its sentence); since 2026-12-16 the `setvalue()` ttl rule (`te
 86400 as given, above 86400 clamped, a negative refused with its sentence;
 the `autopid.` prefix parse and the `value_age_s()` age arithmetic: 0, ms steps, a stamp ahead
 of the clock, never sampled); since 2026-12-28 the warning lines of `action()` (`test_action.c`: no such
-action, not callable from a script, failed with the error name, cut to the buffer; the binding itself
+action, not callable from a script, an add-on not running, a full queue, failed with the error name, cut to the buffer; the rate limit of 4 calls a second, all scripts together: 4 pass, the 5th refused, a new window passes, the millisecond wrap; the binding itself
 needs the Berry VM and the event manager and is not hosted).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)

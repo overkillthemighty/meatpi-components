@@ -37,7 +37,13 @@ void test_action_warnings(void)
     char line[96];
 
     se_action_warning("meshtastic.send", ESP_ERR_NOT_FOUND, line, sizeof(line));
-    TEST_ASSERT_EQUAL_STRING("action(meshtastic.send): no such action", line);
+    TEST_ASSERT_EQUAL_STRING("action(meshtastic.send): no such action, or its "
+                             "add-on has no handler for it", line);
+    se_action_warning("a.b", ESP_ERR_INVALID_STATE, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("action(a.b): its add-on is not running", line);
+    se_action_warning("a.b", ESP_ERR_NO_MEM, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("action(a.b): the action queue is full, or out of "
+                             "memory", line);
     se_action_warning("obd.request", ESP_ERR_NOT_SUPPORTED, line, sizeof(line));
     TEST_ASSERT_EQUAL_STRING("action(obd.request): not callable from a script", line);
     se_action_warning("a.b", ESP_ERR_TIMEOUT, line, sizeof(line));
@@ -53,4 +59,40 @@ void test_action_warning_is_cut_to_the_buffer(void)
     se_action_warning("meshtastic.send", ESP_ERR_NOT_FOUND, line, sizeof(line));
     TEST_ASSERT_EQUAL_STRING("action(mesh", line);
     se_action_warning("x", ESP_FAIL, NULL, 0);          /* no crash */
+}
+
+void test_action_rate_limit(void)
+{
+    se_action_rate_t st = { 0 };
+    char line[96];
+
+    /* 4 pass in a window, the 5th and 6th are refused */
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, 5000));
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, 5100));
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, 5200));
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, 5999));
+    TEST_ASSERT_FALSE(se_action_rate_ok(&st, 5999));
+    TEST_ASSERT_FALSE(se_action_rate_ok(&st, 5999));
+
+    /* the window is 1000 ms from its first call: a new one passes again */
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, 6000));
+    TEST_ASSERT_EQUAL(1, st.n);
+
+    se_action_limit_warning("meshtastic.send", line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("action(meshtastic.send): too many calls (4 a "
+                             "second)", line);
+}
+
+void test_action_rate_limit_millis_wrap(void)
+{
+    se_action_rate_t st = { 0 };
+    uint32_t t = 0xFFFFFF00u;       /* the counter wraps within the window */
+
+    for (int i = 0; i < 4; i++)
+    {
+        TEST_ASSERT_TRUE(se_action_rate_ok(&st, t + (uint32_t)i * 100));
+    }
+
+    TEST_ASSERT_FALSE(se_action_rate_ok(&st, t + 400));  /* past 0: same window */
+    TEST_ASSERT_TRUE(se_action_rate_ok(&st, t + 1000));
 }

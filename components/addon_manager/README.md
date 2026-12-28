@@ -379,7 +379,8 @@ The action never waits: it answers
   stopping, stopped, crashed, disabled), so the rule's log line says why;
 - `ESP_ERR_NOT_FOUND` before `on_action()` named a handler, and
   `ESP_ERR_NO_MEM` when the queue is full: both dropped and counted
-  (`actions_dropped` in `GET /api/addons`), as is an action queued for a
+  (`actions_dropped` in `GET /api/addons`; rule actions and script `action()`
+  calls alike), as is an action queued for a
   run of the add-on that ended before it ran (dropped when `addon_run`
   takes it).
 
@@ -402,7 +403,9 @@ event_manager's `any_task`): the call only queues, under the same lock, so
 it is safe from the script's task. The text rules above apply (a reply of
 200 bytes arrives whole); the answer is true once queued, and nil with
 one warning line when the add-on does not run, has no handler or the queue
-is full.
+is full. A script may call `action()` 4 times a second at most, all
+scripts together (a fifth is refused with `too many calls (4 a second)`),
+so it cannot crowd the rules out of the queue of 16.
 
 `addon_run` looks at a stop between two calls, never at an action's
 wake-up: a stream of actions does not hold back the starts, the timers

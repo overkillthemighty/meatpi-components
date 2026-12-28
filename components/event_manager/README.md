@@ -59,7 +59,8 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
   `ESP_ERR_INVALID_ARG` (NULL `with` = an empty object). `run()` is called on
   the caller's task with a zeroed trigger whose source is "script"; `with` is
   not freed. The `fired` / `action_errors` counters are not touched. The
-  registry is written at boot only, so the lookup needs no lock. Only the
+  registry is written at boot only and the count is published after the
+  entry (release/acquire), so the lookup needs no lock. Only the
   add-on engine's actions set it.
 - `em_action_t.undoable` (2026-09-17): the action reverses itself when run
   with `"undo":true` in `with` (a while-rule ending); `blocking` = worker lane.

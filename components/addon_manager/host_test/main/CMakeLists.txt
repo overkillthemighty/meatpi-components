@@ -13,7 +13,6 @@ idf_component_register(
          "test_hooks_manifest.c"
          "test_hooks_core.c"
          "test_hooks_text.c"
-         "test_hooks_text.c"
          "test_hooks_live.c"
          "test_lib.c"
          "test_wire.c"

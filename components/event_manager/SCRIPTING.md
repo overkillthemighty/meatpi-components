@@ -157,7 +157,8 @@ surfaces, that's a design smell to raise first.
   where can_tx reaches WiCAN's own CAN controller alone; + 2026-12-28:
   action(name[, args]), runs an action that allows it (`any_task`; an add-on's,
   e.g. `action('meshtastic.send', {'to': evt_from, 'text': 'SOC 71%'})`);
-  args are texts, numbers and bools, a text of 255 bytes at most); budget + kill.
+  args are texts, numbers and bools, a text of 255 bytes at most; at most 4
+  calls a second, all scripts together: more return nil with one warning); budget + kill.
   GET /api/scripts (list),
   POST /api/scripts/run {src|name}, POST /api/scripts/stop, `script run`.
 - Event wiring: `script.run {name}` action + the `{"script":"name"}` rule

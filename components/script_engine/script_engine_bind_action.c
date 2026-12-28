@@ -39,11 +39,15 @@
 #include "berry.h"
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "event_manager.h"
 
 #include "script_engine_action_core.h"
 #include "script_engine_private.h"
+
+/* The script runner is one task, so one counter serves all scripts. */
+static se_action_rate_t s_rate;
 
 /* One member of the map at the top of the stack (key at -2, value at -1)
    into @p obj. NULL: added; else the refusal. */
@@ -83,7 +87,12 @@ static const char *add_member(bvm *vm, cJSON *obj)
         return "action: out of memory";
     }
 
-    cJSON_AddItemToObject(obj, key, item);
+    if (!cJSON_AddItemToObject(obj, key, item))
+    {
+        cJSON_Delete(item);
+        return "action: out of memory";
+    }
+
     return NULL;
 }
 
@@ -102,6 +111,22 @@ int se_b_action(bvm *vm)
     {
         be_raise(vm, "type_error", "action: the args are a map");
     }
+
+    const char *name = be_tostring(vm, 1);
+
+    if (!se_action_rate_ok(&s_rate, (uint32_t)(esp_timer_get_time() / 1000)))
+    {
+        char limit[96];
+
+        se_action_limit_warning(name, limit, sizeof(limit));
+        ESP_LOGW("script_engine", "%s", limit);
+        be_return_nil(vm);
+    }
+
+    /* Berry raises when the stack must grow: reserve what the walk below
+       pushes (the map's data, the iterator, a key and a value) before the
+       cJSON exists, so nothing after the allocation can raise */
+    be_stack_require(vm, 16);
 
     cJSON *with = cJSON_CreateObject();
     const char *why = (with == NULL) ? "action: out of memory" : NULL;
@@ -124,10 +149,9 @@ int se_b_action(bvm *vm)
     if (why != NULL)
     {
         cJSON_Delete(with);             /* before the raise leaves this call */
-        be_raise(vm, "type_error", why);
+        be_raise(vm, "type_error", why);    /* nothing here pushes: no leak */
     }
 
-    const char *name = be_tostring(vm, 1);
     esp_err_t err = event_manager_call_action(name, with);
 
     cJSON_Delete(with);

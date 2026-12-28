@@ -55,6 +55,8 @@ void test_value_age_never_sampled(void);
 /* test_action.c: action()'s warning lines (2026-12-28) */
 void test_action_warnings(void);
 void test_action_warning_is_cut_to_the_buffer(void);
+void test_action_rate_limit(void);
+void test_action_rate_limit_millis_wrap(void);
 
 /* test_flash.c: ISO-TP frames, the flash lock, the checksums */
 void test_tp_single_frame_padded(void);
@@ -213,6 +215,8 @@ void app_main(void)
     RUN_TEST(test_value_age_never_sampled);
     RUN_TEST(test_action_warnings);
     RUN_TEST(test_action_warning_is_cut_to_the_buffer);
+    RUN_TEST(test_action_rate_limit);
+    RUN_TEST(test_action_rate_limit_millis_wrap);
 
     UNITY_END();
 }

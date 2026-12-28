@@ -113,7 +113,10 @@ esp_err_t event_manager_register_action(const em_action_t *action)
         return ESP_ERR_NO_MEM;
     }
 
-    s_actions[s_n_actions++] = *action;
+    /* the entry is whole before the count shows it: event_manager_call_
+       action() reads the registry from another task (2026-12-28) */
+    s_actions[s_n_actions] = *action;
+    __atomic_store_n(&s_n_actions, s_n_actions + 1, __ATOMIC_RELEASE);
     return ESP_OK;
 }
 
@@ -230,7 +233,9 @@ esp_err_t em_value_age(const char *name, uint32_t *age_ms)
 
 const em_action_t *em_find_action(const char *name)
 {
-    for (int i = 0; i < s_n_actions; i++)
+    int n = __atomic_load_n(&s_n_actions, __ATOMIC_ACQUIRE);
+
+    for (int i = 0; i < n; i++)
     {
         if (strcmp(s_actions[i].name, name) == 0)
         {
