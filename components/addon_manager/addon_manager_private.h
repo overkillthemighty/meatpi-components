@@ -252,23 +252,26 @@ typedef struct
 bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
                       uint16_t limit_permille);
 
-/** A call may run this many times its limit in wall time, when other
- *  tasks take the processor away from it (I/O waits come on top). */
-#define ADDON_WALL_FACTOR 4
+/** The most wall time a call gets past its limit (and its I/O waits) for
+ *  the time other tasks took the processor away from it: a main file
+ *  still ends within ADDON_STOP_WAIT_MS (addon_manager.c). */
+#define ADDON_PREEMPT_GRACE_US (250 * 1000)
 
 /**
- * The CPU time a call is charged: its wall time @p wall_us less the I/O
- * waits credited @p io_us, but never more than the addon_run task's own
- * run time in the call @p run_us, so time other tasks took the processor
- * away is not the add-on's. @p run_us < 0: not known, the first alone.
+ * The time a call is charged: its wall time @p wall_us less the I/O waits
+ * credited @p io_us. With the addon_run task's own run time in the call
+ * @p run_us (< 0: not known), never more than that plus the waits past
+ * the credit (@p waits_us: all waits), so only time other tasks took the
+ * processor away is left out.
  */
-uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t run_us);
+uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t waits_us,
+                        int64_t run_us);
 
 /**
  * A call passed its deadline: how much more wall time it gets, or 0 to
- * stop it. @p used_us: its CPU time so far (addon_cpu_busy). It gets what
- * is left of @p limit_us, but its wall time stays below ADDON_WALL_FACTOR
- * times the limit plus the I/O waits @p io_us.
+ * stop it. @p used_us: its time so far (addon_cpu_busy). It gets what is
+ * left of @p limit_us, while its wall time stays within the limit, the
+ * I/O waits @p io_us and ADDON_PREEMPT_GRACE_US.
  */
 int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
                             int64_t used_us);

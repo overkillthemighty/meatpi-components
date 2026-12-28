@@ -100,13 +100,18 @@ bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
     return c->busy_us > (uint64_t)limit_permille * ADDON_CPU_WINDOW_MS;
 }
 
-uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t run_us)
+uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t waits_us,
+                        int64_t run_us)
 {
     int64_t busy = wall_us - io_us;
 
-    if (run_us >= 0 && run_us < busy)
+    /* a blocked task's run time stops, so the waits past the credit are
+       added back: only time other tasks had the processor is left out */
+    int64_t own = run_us + ((waits_us > io_us) ? waits_us - io_us : 0);
+
+    if (run_us >= 0 && own < busy)
     {
-        busy = run_us;  /* other tasks had the processor for the rest */
+        busy = own;
     }
 
     if (busy < 0)
@@ -120,7 +125,7 @@ uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t run_us)
 int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
                             int64_t used_us)
 {
-    int64_t cap = limit_us * ADDON_WALL_FACTOR + io_us;
+    int64_t cap = limit_us + io_us + ADDON_PREEMPT_GRACE_US;
 
     if (used_us >= limit_us || wall_us >= cap)
     {

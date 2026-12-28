@@ -95,21 +95,25 @@ void test_cpu_limits_and_window(void)
 
 void test_cpu_busy_own_time(void)
 {
-    /* no own run time known: the wall time less the I/O waits */
-    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, -1));
-    TEST_ASSERT_EQUAL(0, addon_cpu_busy(10000, 20000, -1));
+    /* no own run time known: the wall time less the I/O waits credited */
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 20000, -1));
+    TEST_ASSERT_EQUAL(0, addon_cpu_busy(10000, 20000, 20000, -1));
 
     /* other tasks had the processor for 40 of the 50 ms: 10 ms charged */
-    TEST_ASSERT_EQUAL(10000, addon_cpu_busy(50000, 0, 10000));
+    TEST_ASSERT_EQUAL(10000, addon_cpu_busy(50000, 0, 0, 10000));
 
     /* blocked on I/O: the run time leaves the wait out already, and the
        credit is not taken off it again */
-    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 30000));
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 20000, 30000));
 
-    /* never more than the wall time less the I/O waits */
-    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 45000));
-    TEST_ASSERT_EQUAL(0, addon_cpu_busy(50000, 0, 0));
-    TEST_ASSERT_EQUAL(UINT32_MAX, addon_cpu_busy(INT64_MAX / 2, 0, -1));
+    /* waits past the credit are charged: 600 ms of waits, 500 credited,
+       5 ms of run time: 105 ms */
+    TEST_ASSERT_EQUAL(105000, addon_cpu_busy(605000, 500000, 600000, 5000));
+
+    /* never more than the wall time less the credited waits */
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 20000, 45000));
+    TEST_ASSERT_EQUAL(0, addon_cpu_busy(50000, 0, 0, 0));
+    TEST_ASSERT_EQUAL(UINT32_MAX, addon_cpu_busy(INT64_MAX / 2, 0, 0, -1));
 }
 
 void test_deadline_more(void)
@@ -121,11 +125,14 @@ void test_deadline_more(void)
     /* 30 ms of the 50 taken by other tasks: 30 ms more */
     TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000, 0, 20000));
 
-    /* but the wall time stays under 4 x 50 ms (plus I/O waits) */
-    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 190000, 0, 1000));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 200000, 0, 1000));
-    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 200000, 30000, 1000));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 230000, 30000, 1000));
+    /* but at most 250 ms past the limit and the I/O waits */
+    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 290000, 0, 1000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 300000, 0, 1000));
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 300000, 30000, 1000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 330000, 30000, 1000));
+
+    /* a main file (2 s) ends within the 3 s a stop waits */
+    TEST_ASSERT_TRUE(2000000 + 500000 + ADDON_PREEMPT_GRACE_US < 3000000);
 }
 
 void test_crash_limit(void)

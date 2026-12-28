@@ -36,6 +36,7 @@
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -73,11 +74,15 @@ static size_t s_src_len EXT_RAM_BSS_ATTR;
 static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
 static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
+static int64_t s_waits_us EXT_RAM_BSS_ATTR;       /* all its I/O waits   */
+static bool s_starved EXT_RAM_BSS_ATTR;           /* stopped at the grace */
 static int64_t s_t0_us EXT_RAM_BSS_ATTR;          /* this call's start   */
 static int64_t s_run0_us EXT_RAM_BSS_ATTR;        /* own run time then   */
 static int64_t s_limit_us EXT_RAM_BSS_ATTR;       /* this call's limit   */
 static addon_vm_fn s_fn EXT_RAM_BSS_ATTR;
 static void *s_fn_arg EXT_RAM_BSS_ATTR;
+
+static int64_t own_run_us(void);
 
 /* ---- the heap hook: charges the add-on whose VM runs ------------------- */
 
@@ -116,6 +121,12 @@ void addon_vm_install_hooks(void *task)
 {
     s_task = (TaskHandle_t)task;
     berry_port_set_heap_hook(&HEAP_HOOK);
+
+    if (own_run_us() < 0)
+    {
+        ESP_LOGW("addon_manager", "no FreeRTOS run time stats: add-ons are "
+                 "charged wall time, other tasks' time included");
+    }
 }
 
 addon_slot_t *addon_vm_current(void)
@@ -126,6 +137,11 @@ addon_slot_t *addon_vm_current(void)
 void addon_vm_io(int64_t us)
 {
     int64_t room = ADDON_IO_CREDIT_US - s_io_us;
+
+    if (s_cur != NULL && us > 0)
+    {
+        s_waits_us += us;   /* charged past the credit (addon_cpu_busy) */
+    }
 
     if (s_cur == NULL || us <= 0 || room <= 0)
     {
@@ -167,7 +183,7 @@ static int64_t call_used_us(int64_t now_us, int64_t run_us)
 {
     int64_t run = (run_us >= 0 && s_run0_us >= 0) ? run_us - s_run0_us : -1;
 
-    return addon_cpu_busy(now_us - s_t0_us, s_io_us, run);
+    return addon_cpu_busy(now_us - s_t0_us, s_io_us, s_waits_us, run);
 }
 
 /* ---- the observability hook: the deadline and the memory error -------- */
@@ -193,14 +209,17 @@ static void obs_hook(bvm *vm, int event, ...)
         /* the wall time is up: time other tasks took does not count */
         int64_t run = own_run_us();
         int64_t now = esp_timer_get_time();
+        int64_t used = call_used_us(now, run);
         int64_t more = addon_deadline_more(s_limit_us, now - s_t0_us, s_io_us,
-                                           call_used_us(now, run));
+                                           used);
 
         if (more > 0)
         {
             s_deadline_us = now + more;
             return;
         }
+
+        s_starved = (used < s_limit_us);
 
         /* be_exit, not be_raise: Berry's except catches BE_EXCEPTION only,
            so a loop that catches every error still ends here (a raised
@@ -236,6 +255,13 @@ static addon_reason_t verdict(addon_slot_t *s, int r, uint32_t refused,
         }
 
         return ADDON_REASON_OOM;
+    }
+
+    if (s->over_time && s_starved)
+    {
+        snprintf(s->detail, sizeof(s->detail), "it could not finish within "
+                 "%u ms: other work had the processor", (unsigned)limit_ms);
+        return ADDON_REASON_TIMEOUT;
     }
 
     if (s->over_time)
@@ -275,6 +301,8 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     s->oom = false;
     s_body = body;
     s_io_us = 0;
+    s_waits_us = 0;
+    s_starved = false;
 
     s_run0_us = own_run_us();
 
