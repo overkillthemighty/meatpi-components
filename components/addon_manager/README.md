@@ -669,7 +669,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (86 tests, under AddressSanitizer and
+`host_test/` (88 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -699,7 +699,9 @@ told once, and the same on two threads at once: 3 MB in random chunks,
 every byte kept or told lost, no delivery torn), the write rate, the names (ids, file names,
 event names, states, reasons), the PSRAM meter (the VM's creation never
 refused, the cap, the peak, never below 0), the CPU window (the two
-classes, a burst judged before the window ends, the reported duty), the
+classes, a burst judged before the window ends, the reported duty; a
+call's own time with other tasks' time and waits past the credit, and the
+deadline's grace and its cap, none for a main file), the
 crash limit (three in 10 minutes, spread out), the event-key pool
 (shared keys, each add-on's 16), the emit rate, the timer wheel (order
 and ties, the periodic beat with no catch-up burst, cancel by its owner
