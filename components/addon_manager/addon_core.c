@@ -100,6 +100,38 @@ bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
     return c->busy_us > (uint64_t)limit_permille * ADDON_CPU_WINDOW_MS;
 }
 
+uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t run_us)
+{
+    int64_t busy = wall_us - io_us;
+
+    if (run_us >= 0 && run_us < busy)
+    {
+        busy = run_us;  /* other tasks had the processor for the rest */
+    }
+
+    if (busy < 0)
+    {
+        return 0;
+    }
+
+    return (busy > (int64_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)busy;
+}
+
+int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
+                            int64_t used_us)
+{
+    int64_t cap = limit_us * ADDON_WALL_FACTOR + io_us;
+
+    if (used_us >= limit_us || wall_us >= cap)
+    {
+        return 0;
+    }
+
+    int64_t more = limit_us - used_us;
+
+    return (wall_us + more > cap) ? cap - wall_us : more;
+}
+
 uint16_t addon_cpu_duty(const addon_cpu_t *c, int64_t now_ms)
 {
     if (c->window_ms == 0)

@@ -41,6 +41,8 @@ void test_manifest_permissions(void);
 void test_names(void);
 void test_mem_meter(void);
 void test_cpu_limits_and_window(void);
+void test_cpu_busy_own_time(void);
+void test_deadline_more(void);
 void test_crash_limit(void);
 void test_key_pool(void);
 void test_emit_rate(void);
@@ -139,6 +141,8 @@ void app_main(void)
     RUN_TEST(test_names);
     RUN_TEST(test_mem_meter);
     RUN_TEST(test_cpu_limits_and_window);
+    RUN_TEST(test_cpu_busy_own_time);
+    RUN_TEST(test_deadline_more);
     RUN_TEST(test_crash_limit);
     RUN_TEST(test_key_pool);
     RUN_TEST(test_emit_rate);

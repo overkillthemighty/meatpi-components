@@ -25,6 +25,7 @@
  * @brief The PSRAM meter, the CPU window, the crash limit, the event-key
  *        pool and the timer wheel.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -90,6 +91,41 @@ void test_cpu_limits_and_window(void)
 
     /* a window without charges still reports its share */
     TEST_ASSERT_EQUAL(25, addon_cpu_duty(&c, 31000));
+}
+
+void test_cpu_busy_own_time(void)
+{
+    /* no own run time known: the wall time less the I/O waits */
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, -1));
+    TEST_ASSERT_EQUAL(0, addon_cpu_busy(10000, 20000, -1));
+
+    /* other tasks had the processor for 40 of the 50 ms: 10 ms charged */
+    TEST_ASSERT_EQUAL(10000, addon_cpu_busy(50000, 0, 10000));
+
+    /* blocked on I/O: the run time leaves the wait out already, and the
+       credit is not taken off it again */
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 30000));
+
+    /* never more than the wall time less the I/O waits */
+    TEST_ASSERT_EQUAL(30000, addon_cpu_busy(50000, 20000, 45000));
+    TEST_ASSERT_EQUAL(0, addon_cpu_busy(50000, 0, 0));
+    TEST_ASSERT_EQUAL(UINT32_MAX, addon_cpu_busy(INT64_MAX / 2, 0, -1));
+}
+
+void test_deadline_more(void)
+{
+    /* a 50 ms limit, all of it used: stop */
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 50000, 0, 50000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 60000, 0, 51000));
+
+    /* 30 ms of the 50 taken by other tasks: 30 ms more */
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000, 0, 20000));
+
+    /* but the wall time stays under 4 x 50 ms (plus I/O waits) */
+    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 190000, 0, 1000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 200000, 0, 1000));
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 200000, 30000, 1000));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 230000, 30000, 1000));
 }
 
 void test_crash_limit(void)

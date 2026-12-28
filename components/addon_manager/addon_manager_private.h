@@ -252,6 +252,27 @@ typedef struct
 bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
                       uint16_t limit_permille);
 
+/** A call may run this many times its limit in wall time, when other
+ *  tasks take the processor away from it (I/O waits come on top). */
+#define ADDON_WALL_FACTOR 4
+
+/**
+ * The CPU time a call is charged: its wall time @p wall_us less the I/O
+ * waits credited @p io_us, but never more than the addon_run task's own
+ * run time in the call @p run_us, so time other tasks took the processor
+ * away is not the add-on's. @p run_us < 0: not known, the first alone.
+ */
+uint32_t addon_cpu_busy(int64_t wall_us, int64_t io_us, int64_t run_us);
+
+/**
+ * A call passed its deadline: how much more wall time it gets, or 0 to
+ * stop it. @p used_us: its CPU time so far (addon_cpu_busy). It gets what
+ * is left of @p limit_us, but its wall time stays below ADDON_WALL_FACTOR
+ * times the limit plus the I/O waits @p io_us.
+ */
+int64_t addon_deadline_more(int64_t limit_us, int64_t wall_us, int64_t io_us,
+                            int64_t used_us);
+
 /** The duty to report, in permille: the last full window's, or the
  *  current one's share so far before the first window closed. */
 uint16_t addon_cpu_duty(const addon_cpu_t *c, int64_t now_ms);

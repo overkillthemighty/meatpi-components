@@ -73,6 +73,9 @@ static size_t s_src_len EXT_RAM_BSS_ATTR;
 static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
 static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
+static int64_t s_t0_us EXT_RAM_BSS_ATTR;          /* this call's start   */
+static int64_t s_run0_us EXT_RAM_BSS_ATTR;        /* own run time then   */
+static int64_t s_limit_us EXT_RAM_BSS_ATTR;       /* this call's limit   */
 static addon_vm_fn s_fn EXT_RAM_BSS_ATTR;
 static void *s_fn_arg EXT_RAM_BSS_ATTR;
 
@@ -138,6 +141,35 @@ void addon_vm_io(int64_t us)
     }
 }
 
+/* ---- the call's own CPU time --------------------------------------------- */
+
+/** The addon_run task's run time so far in us, or -1 without FreeRTOS run
+ *  time stats on esp_timer. The scheduler adds a task's time at a context
+ *  switch, so a yield first brings it up to now. */
+static int64_t own_run_us(void)
+{
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS && \
+    CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER && \
+    CONFIG_FREERTOS_USE_TRACE_FACILITY
+    TaskStatus_t st;
+
+    taskYIELD();
+    vTaskGetInfo(NULL, &st, pdFALSE, eRunning);
+    return (int64_t)st.ulRunTimeCounter;
+#else
+    return -1;
+#endif
+}
+
+/** The CPU time this call has used up to @p now_us, and @p run_us of own
+ *  run time then (-1: not known). */
+static int64_t call_used_us(int64_t now_us, int64_t run_us)
+{
+    int64_t run = (run_us >= 0 && s_run0_us >= 0) ? run_us - s_run0_us : -1;
+
+    return addon_cpu_busy(now_us - s_t0_us, s_io_us, run);
+}
+
 /* ---- the observability hook: the deadline and the memory error -------- */
 
 static void obs_hook(bvm *vm, int event, ...)
@@ -158,6 +190,18 @@ static void obs_hook(bvm *vm, int event, ...)
     if (event == BE_OBS_VM_HEARTBEAT && s_deadline_us != 0 &&
         esp_timer_get_time() > s_deadline_us)
     {
+        /* the wall time is up: time other tasks took does not count */
+        int64_t run = own_run_us();
+        int64_t now = esp_timer_get_time();
+        int64_t more = addon_deadline_more(s_limit_us, now - s_t0_us, s_io_us,
+                                           call_used_us(now, run));
+
+        if (more > 0)
+        {
+            s_deadline_us = now + more;
+            return;
+        }
+
         /* be_exit, not be_raise: Berry's except catches BE_EXCEPTION only,
            so a loop that catches every error still ends here (a raised
            error landed inside such a loop's try and kept it going) */
@@ -232,15 +276,21 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     s_body = body;
     s_io_us = 0;
 
+    s_run0_us = own_run_us();
+
     int64_t t0 = esp_timer_get_time();
 
-    s_deadline_us = t0 + (int64_t)limit_ms * 1000;
+    s_t0_us = t0;
+    s_limit_us = (int64_t)limit_ms * 1000;
+    s_deadline_us = t0 + s_limit_us;
     be_pushntvfunction(vm, body_native);
 
     int r = be_pcall(vm, 0);
     int64_t t1 = esp_timer_get_time();
 
     s_deadline_us = 0;
+
+    int64_t busy = (charge) ? call_used_us(t1, own_run_us()) : 0;
 
     addon_reason_t why = verdict(s, r, refused, limit_ms);
 
@@ -250,10 +300,8 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     {
         addon_cpu_limits_t lim = addon_cpu_limits(s->man.cpu);
 
-        int64_t busy = t1 - t0 - s_io_us;   /* waits on I/O not charged */
-
-        if (addon_cpu_charge(&s->cpu, t1 / 1000,
-                             (uint32_t)((busy > 0) ? busy : 0),
+        /* waits on I/O and time other tasks took are not charged */
+        if (addon_cpu_charge(&s->cpu, t1 / 1000, (uint32_t)busy,
                              lim.duty_permille))
         {
             snprintf(s->detail, sizeof(s->detail), "it used more than %u %% "
