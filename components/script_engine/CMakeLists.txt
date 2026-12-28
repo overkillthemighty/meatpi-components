@@ -18,6 +18,8 @@ idf_component_register(
          "script_engine_tp_core.c"
          "script_engine_tp.c"
          "script_engine_flash_core.c"
+         "script_engine_bind_action.c"
+         "script_engine_action_core.c"
          "script_engine_flash.c"
          "script_engine_flash_record.c"
          "script_engine_flash_bind.c"

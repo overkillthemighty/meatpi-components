@@ -923,6 +923,7 @@ static const struct
     { "digitalWrite",      se_b_digital_write },
     { "digitalPWM",        se_b_digital_pwm },
     { "emit",              b_emit },
+    { "action",            se_b_action },
     { "dtc_scan",          b_dtc_scan },
     { "dtc_clear",         b_dtc_clear },
     { "dtc_desc",          b_dtc_desc },

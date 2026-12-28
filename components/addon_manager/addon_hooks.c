@@ -157,9 +157,30 @@ esp_err_t addon_val_render(const addon_val_t *v, char *out, size_t len)
 
 /* ---- a rule's `with` --------------------------------------------------------- */
 
-size_t addon_args_from_json(const cJSON *with, addon_arg_t *out, size_t max)
+/* The bytes of @p s to keep in @p room (NUL not counted): whole UTF-8
+   characters only. */
+static size_t utf8_cut(const char *s, size_t room)
+{
+    size_t len = strlen(s);
+
+    if (len <= room)
+    {
+        return len;
+    }
+
+    while (room > 0 && ((unsigned char)s[room] & 0xC0) == 0x80)
+    {
+        room--;                         /* s[room] continues a character */
+    }
+
+    return room;
+}
+
+size_t addon_args_from_json(const cJSON *with, addon_arg_t *out, size_t max,
+                            char *pool, size_t pool_len)
 {
     size_t n = 0;
+    size_t used = 0;
     const cJSON *it = NULL;
 
     if (!cJSON_IsObject(with))
@@ -185,13 +206,30 @@ size_t addon_args_from_json(const cJSON *with, addon_arg_t *out, size_t max)
 
         if (cJSON_IsString(it) && it->valuestring != NULL)
         {
-            a->val.type = ADDON_VAL_STR;
-            snprintf(a->val.v.s, sizeof(a->val.v.s), "%s", it->valuestring);
+            if (used >= pool_len)
+            {
+                continue;               /* no room, not even a NUL */
+            }
+
+            size_t room = pool_len - used - 1;
+
+            if (room > ADDON_ARG_TEXT_MAX)
+            {
+                room = ADDON_ARG_TEXT_MAX;
+            }
+
+            size_t keep = utf8_cut(it->valuestring, room);
+
+            memcpy(pool + used, it->valuestring, keep);
+            pool[used + keep] = '\0';
+            a->type = ADDON_VAL_STR;
+            a->v.off = (uint16_t)used;
+            used += keep + 1;
         }
         else if (cJSON_IsBool(it))
         {
-            a->val.type = ADDON_VAL_BOOL;
-            a->val.v.b = cJSON_IsTrue(it);
+            a->type = ADDON_VAL_BOOL;
+            a->v.b = cJSON_IsTrue(it);
         }
         else if (cJSON_IsNumber(it))
         {
@@ -200,13 +238,13 @@ size_t addon_args_from_json(const cJSON *with, addon_arg_t *out, size_t max)
             /* within +-2^53 a whole number is exact as an integer */
             if (d == floor(d) && fabs(d) <= 9007199254740992.0)
             {
-                a->val.type = ADDON_VAL_INT;
-                a->val.v.i = (int64_t)d;
+                a->type = ADDON_VAL_INT;
+                a->v.i = (int64_t)d;
             }
             else
             {
-                a->val.type = ADDON_VAL_REAL;
-                a->val.v.f = d;
+                a->type = ADDON_VAL_REAL;
+                a->v.f = d;
             }
         }
         else

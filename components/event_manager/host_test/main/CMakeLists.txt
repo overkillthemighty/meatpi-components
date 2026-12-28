@@ -18,6 +18,8 @@ idf_component_register(
          "test_status.c"
          "test_asleep.c"
          "test_registry.c"
+         "test_call.c"
+         "${comp_dir}/event_manager_call.c"
          "${comp_dir}/event_manager_registry.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity esp_timer freertos

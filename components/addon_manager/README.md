@@ -158,7 +158,7 @@ for each but statuses, where both are 8.
 | `cancel(id)` → bool | stops a timer of the add-on's own |
 | `emit(name [, {key: value}])` → bool | publishes an event whose source is the add-on's id, whatever it asks for; `name` 1 to 15 of `a-z 0-9 _ .`; up to 6 values (numbers, bools, texts of 47 characters); 10 events a second, bursts of 20 (past that the event is dropped and counted, never queued, so the firmware's own events keep their place); false while the event manager does not run (the main file runs before it starts) |
 | `set_status(id, on)` → bool | sets a status of its manifest; the LED and rules see it within half a second (`event_manager_status_changed()`). false and a W line for an id its manifest does not declare |
-| `on_action(name, fn)` | `fn(args)` runs when a rule runs `<id>.<name>`; `args` is a map of the rule's rendered `with` (texts of 47 characters at most, numbers, bools; a template such as `"${n}"` arrives as a text, `int(args["n"])`; lists, objects and null are left out; 8 keys at most). One handler an action: a second call replaces it. A name its manifest does not declare raises `value_error` |
+| `on_action(name, fn)` | `fn(args)` runs when a rule runs `<id>.<name>`; `args` is a map of the rule's rendered `with` (texts of 255 bytes at most each and 512 together, cut at a character boundary; numbers, bools; a template such as `"${n}"` arrives as a text, `int(args["n"])`; lists, objects and null are left out; 8 keys at most). One handler an action: a second call replaces it. A name its manifest does not declare raises `value_error` |
 | `set_value(name, v)` → bool | sets a value of its manifest (a finite number, a bool, a text of 47 characters at most): readers see it at once. false and a W line when undeclared or of another type |
 | `clear_value(name)` → bool | the value goes missing (a template or `when` sees it as not found) |
 | `settings()` → map | its saved settings, the defaults filled in (a change is applied at the next boot, as every setting of the firmware's; settings_manager has no live hook) |
@@ -382,6 +382,27 @@ The action never waits: it answers
   (`actions_dropped` in `GET /api/addons`), as is an action queued for a
   run of the add-on that ended before it ran (dropped when `addon_run`
   takes it).
+
+**Texts in an action's arguments (2026-12-28).** A rule's `with` text, or a
+script's, goes into a pool of the queued message, not into each argument:
+255 bytes at most for one text and 512 for all the texts of one action
+together (each NUL included). A longer text, or one longer than the room
+left in the pool, is cut to fit at a UTF-8 character boundary, never in the
+middle of a character; when the pool has no room at all (not even for an
+empty text) the argument is left out like any unsupported member. The
+handler's map has the whole (cut) text. Numbers and bools take no room in
+the pool. Values set by `set_value()` keep 47 characters. PSRAM: a queued
+message grows from about 590 to about 780 bytes, so the queue of 16 and
+the copy `addon_run` keeps take about 3 KB more (computed from the
+structs, not measured).
+
+**From a script (2026-12-28).** The actions an add-on registers can be run
+from a Berry script with `action("<id>.<name>", {args})` (script_engine,
+event_manager's `any_task`): the call only queues, under the same lock, so
+it is safe from the script's task. The text rules above apply (a reply of
+200 bytes arrives whole); the answer is true once queued, and nil with
+one warning line when the add-on does not run, has no handler or the queue
+is full.
 
 `addon_run` looks at a stop between two calls, never at an action's
 wake-up: a stream of actions does not hold back the starts, the timers
@@ -669,7 +690,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (88 tests, under AddressSanitizer and
+`host_test/` (92 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -713,8 +734,12 @@ room), what fits (each registry's sentence, the room the smaller of the
 registry's and the engine's), the names (`<id>.<name>`, status ids, a
 value's index from its full name), the value cache as a reader sees it
 (missing, each type, cut to the reader's room, cleared), a rule's `with`
-as the handler's arguments (types, what is left out, the 47-character
-text, at most 8), the settings' defaults and their text block, the
+as the handler's arguments (types, what is left out, at most 8), and
+since 2026-12-28 their texts (`test_hooks_text.c`: 200 bytes whole, 300 cut to 255, a cut that
+would split a 2- or 3-byte character stopping before it, two 255-byte texts
+filling the pool so a third is left out, 255 + 200 leaving 54 bytes for a
+third, an empty text taking its NUL, a pool of no room, numbers and bools
+alongside), the settings' defaults and their text block, the
 settings' JSON at worst against a save's body (five strings of 600 fit,
 six are refused), the action queue (an entry claimed and still filled is
 not taken, the wake asked by the oldest's commit, one taken at a time

@@ -147,7 +147,8 @@ esp_err_t addon_reg_action(uint8_t k, const cJSON *with)
     /* the entry is FILLING: this task's alone until it is committed */
     addon_act_msg_t *m = &s_actq.q[idx];
 
-    m->n = (uint8_t)addon_args_from_json(with, m->args, ADDON_ARGS_MAX);
+    m->n = (uint8_t)addon_args_from_json(with, m->args, ADDON_ARGS_MAX, m->text,
+                                         sizeof(m->text));
 
     addon_lock();
 
@@ -407,6 +408,7 @@ static void register_actions(addon_slot_t *s)
             .name = s->act_name[i],
             .params_schema = "{\"type\":\"object\"}",
             .run = addon_tramp_action(k),
+            .any_task = true,   /* run() only queues, under addon_lock */
         };
 
         if (event_manager_register_action(&a) != ESP_OK)

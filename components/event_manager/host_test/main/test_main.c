@@ -974,6 +974,8 @@ void run_hold_tests(void);
 void run_boot_tests(void);
 /* test_registry.c: event_manager_room() and _name_used() (2026-12-17) */
 void run_registry_tests(void);
+/* test_call.c: event_manager_call_action() (2026-12-28) */
+void run_call_tests(void);
 
 void app_main(void)
 {
@@ -1010,6 +1012,7 @@ void app_main(void)
     em_asleep_tests(); /* rules while the unit sleeps (test_asleep.c) */
     run_hold_tests();
     run_boot_tests();
+    run_call_tests(); /* before the registry tests fill the registry */
     run_registry_tests();
 
     UNITY_END();

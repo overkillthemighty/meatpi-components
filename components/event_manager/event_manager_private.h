@@ -494,6 +494,10 @@ void em_status_declare(void);
 esp_err_t em_eval_when(const cJSON *when, em_tpl_resolver_t res, bool *out,
                        char *err, size_t err_len);
 
+/** The registered action named @p name, or NULL. Any task after boot (the
+ *  registry is written at boot only). */
+const em_action_t *em_find_action(const char *name);
+
 #ifndef EM_HOST_TEST
 /* ---- asleep half (event_manager_asleep.c): the mode, the store of kept
         actions and their delivery after a wake ------------------------------- */
@@ -544,7 +548,6 @@ int em_jobs_active(void);       /* blocking actions queued or running */
         ring, the JSON builders. The engine half (event_manager.c) owns
         the queue/dispatcher/rules/settings/timers. ----------------------- */
 
-const em_action_t *em_find_action(const char *name);
 esp_err_t em_value_resolve(const char *name, char *out, size_t out_len);
 /** A live value's age (its provider's age reader), for a rule's fresh_ms */
 esp_err_t em_value_age(const char *name, uint32_t *age_ms);

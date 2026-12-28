@@ -165,6 +165,10 @@ typedef struct
        before an action that was kept across a wake is run, and (OFF only)
        before one is kept. NULL = always ready. Any task, no blocking. */
     em_out_t  (*output)(void);
+    /* run() may be called from any task, outside a rule (no trigger
+       fields, no undo); default false. Only such an action can be run by
+       event_manager_call_action(). 2026-12-28 */
+    bool        any_task;
 } em_action_t;
 
 /* ---- lifecycle ---------------------------------------------------------------- */
@@ -239,6 +243,19 @@ esp_err_t event_manager_declare_source(const em_source_decl_t *decl);
  *  is written at boot only. */
 bool event_manager_source_declared(const char *source);
 esp_err_t event_manager_register_action(const em_action_t *action);
+
+/**
+ * Run the action @p name now, on the caller's task (2026-12-28): for a
+ * script's action(). Only an action registered with `any_task` can be run
+ * this way (default deny). @p with is the action's arguments, a cJSON
+ * object (NULL = an empty one); it is not freed. run() gets a zeroed
+ * trigger event whose source is "script", never NULL. The `fired` and
+ * `action_errors` counters are not touched.
+ * @return run()'s result; ESP_ERR_INVALID_ARG for a NULL @p name or a
+ *         @p with that is not an object; ESP_ERR_NOT_FOUND for an unknown
+ *         action; ESP_ERR_NOT_SUPPORTED when it lacks `any_task`.
+ */
+esp_err_t event_manager_call_action(const char *name, const cJSON *with);
 
 /** The free entries of each registry (2026-12-17). */
 typedef struct

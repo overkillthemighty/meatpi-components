@@ -60,6 +60,11 @@ void test_hooks_fit_as_a_whole(void);
 void test_hooks_names(void);
 void test_hooks_value_cache(void);
 void test_hooks_args_from_with(void);
+/* test_hooks_text.c: an action argument's text, 255 bytes, a pool of 512 */
+void test_hooks_text_whole_and_cut(void);
+void test_hooks_text_cut_at_a_character(void);
+void test_hooks_text_pool_limit(void);
+void test_hooks_text_pool_edges(void);
 void test_hooks_queue_states(void);
 void test_hooks_action_reaches_a_live_run(void);
 void test_hooks_full_queue_drops(void);
@@ -161,6 +166,10 @@ void app_main(void)
     RUN_TEST(test_hooks_names);
     RUN_TEST(test_hooks_value_cache);
     RUN_TEST(test_hooks_args_from_with);
+    RUN_TEST(test_hooks_text_whole_and_cut);
+    RUN_TEST(test_hooks_text_cut_at_a_character);
+    RUN_TEST(test_hooks_text_pool_limit);
+    RUN_TEST(test_hooks_text_pool_edges);
     RUN_TEST(test_hooks_queue_states);
     RUN_TEST(test_hooks_action_reaches_a_live_run);
     RUN_TEST(test_hooks_full_queue_drops);

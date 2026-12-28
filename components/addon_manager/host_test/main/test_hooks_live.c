@@ -55,8 +55,8 @@ static esp_err_t send(uint8_t action, int32_t n, bool *wake)
     if (err == ESP_OK)
     {
         q.q[idx].n = 1;
-        q.q[idx].args[0].val.type = ADDON_VAL_INT;
-        q.q[idx].args[0].val.v.i = n;
+        q.q[idx].args[0].type = ADDON_VAL_INT;
+        q.q[idx].args[0].v.i = n;
         *wake = addon_actq_commit(&q, idx);
     }
 
@@ -155,13 +155,13 @@ void test_hooks_action_reaches_a_live_run(void)
     TEST_ASSERT_EQUAL(1, m.slot);
     TEST_ASSERT_EQUAL(0, m.action);
     TEST_ASSERT_EQUAL(hs.gen, m.gen);
-    TEST_ASSERT_EQUAL(7, m.args[0].val.v.i);
+    TEST_ASSERT_EQUAL(7, m.args[0].v.i);
     TEST_ASSERT_TRUE(addon_hs_current(&hs, m.gen, true));
     TEST_ASSERT_EQUAL(2, hs.actions_dropped);
 
     /* no VM: dropped and counted */
     TEST_ASSERT_TRUE(take(&m));
-    TEST_ASSERT_EQUAL(8, m.args[0].val.v.i);
+    TEST_ASSERT_EQUAL(8, m.args[0].v.i);
     TEST_ASSERT_FALSE(addon_hs_current(&hs, m.gen, false));
     TEST_ASSERT_EQUAL(3, hs.actions_dropped);
 }

@@ -179,6 +179,14 @@ static const se_bind_doc_t BIND_DOCS[] =
       "'done', 'value', text): rules select on script.done and read ${value}.",
       "emit('script', 'done', 'value', 'vin=' + vin)" },
 
+    { "action", "action(name[, args])", "events", "true, or nil",
+      "Run an action of the event manager now, as a rule would: a Meshtastic reply, "
+      "for one. Only actions that allow it can be called (an add-on's do); args is "
+      "a map of texts, numbers and bools, else type_error. nil, and one warning "
+      "line, when there is no such action, it is not callable from a script or it "
+      "failed.",
+      "action('meshtastic.send', {'to': evt_from, 'text': 'SOC 71%'})" },
+
     { "obd_file_size", "obd_file_size(path)", "file", "byte count, or nil",
       "Size of a file on the SD card ('/sd/...' paths only).",
       "var n = obd_file_size('/sd/fw/ecu.bin')" },

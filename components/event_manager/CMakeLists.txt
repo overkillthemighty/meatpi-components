@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "event_manager.c"
          "event_manager_settings.c"
          "event_manager_registry.c"
+         "event_manager_call.c"
          "event_manager_rules.c"
          "event_manager_eval.c"
          "event_manager_recheck.c"

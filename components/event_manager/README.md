@@ -50,6 +50,17 @@ SOURCES ──publish──▶ queue ──dispatcher──▶ match/when/cooldo
 - `event_manager_stats(out)` / `event_manager_capacity(...)`: counters and
   registry occupancy (sources, actions) for the health surface.
 - `event_manager_register_http()`: the `/api/events/*` routes.
+- `em_action_t.any_task` and `event_manager_call_action(name, with)`
+  (2026-12-28): run an action from another task, outside a rule (a script's
+  `action()`). Default deny: only an action registered with `any_task = true`
+  (its `run()` is safe from any task, needs no trigger fields and has no
+  undo) can be called; unknown: `ESP_ERR_NOT_FOUND`, not allowed:
+  `ESP_ERR_NOT_SUPPORTED`, a NULL name or a `with` that is not an object:
+  `ESP_ERR_INVALID_ARG` (NULL `with` = an empty object). `run()` is called on
+  the caller's task with a zeroed trigger whose source is "script"; `with` is
+  not freed. The `fired` / `action_errors` counters are not touched. The
+  registry is written at boot only, so the lookup needs no lock. Only the
+  add-on engine's actions set it.
 - `em_action_t.undoable` (2026-09-17): the action reverses itself when run
   with `"undo":true` in `with` (a while-rule ending); `blocking` = worker lane.
 - `EVENT_MANAGER_WORKER_STACK` (2026-11-16): the stack of one worker of the
@@ -447,6 +458,7 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
 | File | Role |
 |---|---|
 | `event_manager.c` | queue, dispatcher, rules+settings, timers, lifecycle |
+| `event_manager_call.c` | `event_manager_call_action()` (2026-12-28): an `any_task` action run on the caller's task |
 | `event_manager_registry.c` | source/action/value registries, kv constructors, the log ring, JSON builders |
 | `event_manager_rules.c` | PURE parse (incl. live-value conditions, `undo`) + the undo-vs-action check (host-tested) |
 | `event_manager_eval.c` | PURE evaluation: match, when over trigger fields + live values, the while-rule step + live re-check, a rule let go for an old value taken up again, cooldown (host-tested) |
@@ -521,7 +533,7 @@ vocabulary (zero hardcoded dropdowns; actions carry `undoable`).
   (`test_boot.c`) the start's leniency: unknown names load off with their
   problem and the rest keep theirs, NULL lookups find everything, a new
   parse starts over, the hold keeps a rule's own problem and holds the
-  rest, the problem text truncates safely, the refused text: 66 tests.
+  rest, the problem text truncates safely, the refused text; since 2026-12-28 (`test_call.c`) `event_manager_call_action()`: an unknown action, a refused one without `any_task`, one with it getting `with` through and a "script" trigger and giving its error back, a NULL `with` as an empty object, a NULL name and a non-object `with`: 69 tests.
 - Bench (`.\test.ps1 sleeprules`, `tools/testbench/sleep/sleep_rules_bench.py`,
   `SLEEP RULES PASS`, 2026-12-10): rules with `asleep` on a unit that
   sleeps: a row logged and a console line with nothing woken, a publish

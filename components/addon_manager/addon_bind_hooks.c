@@ -287,16 +287,17 @@ static int b_clear_value(bvm *vm)
 
 /* ---- settings() and the handler's argument --------------------------------- */
 
-static void map_put_val(bvm *vm, const char *key, const addon_val_t *v)
+/* 2026-12-28: a text is in the message's pool, up to 255 bytes */
+static void map_put_arg(bvm *vm, const addon_arg_t *a, const char *pool)
 {
-    be_pushstring(vm, key);
+    be_pushstring(vm, a->key);
 
-    switch (v->type)
+    switch (a->type)
     {
-        case ADDON_VAL_INT: be_pushint(vm, (bint)v->v.i); break;
-        case ADDON_VAL_REAL: be_pushreal(vm, (breal)v->v.f); break;
-        case ADDON_VAL_BOOL: be_pushbool(vm, v->v.b); break;
-        case ADDON_VAL_STR: be_pushstring(vm, v->v.s); break;
+        case ADDON_VAL_INT: be_pushint(vm, (bint)a->v.i); break;
+        case ADDON_VAL_REAL: be_pushreal(vm, (breal)a->v.f); break;
+        case ADDON_VAL_BOOL: be_pushbool(vm, a->v.b); break;
+        case ADDON_VAL_STR: be_pushstring(vm, addon_arg_text(a, pool)); break;
         default: be_pushnil(vm); break;
     }
 
@@ -310,7 +311,7 @@ void addon_bind_push_args(bvm *vm, const addon_act_msg_t *m)
 
     for (uint8_t i = 0; i < m->n && i < ADDON_ARGS_MAX; i++)
     {
-        map_put_val(vm, m->args[i].key, &m->args[i].val);
+        map_put_arg(vm, &m->args[i], m->text);
     }
 
     be_pop(vm, 1);                      /* the instance is left */

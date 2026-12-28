@@ -154,7 +154,10 @@ surfaces, that's a design smell to raise first.
   TASK_dtc.md §9, and dtc_desc(code) → uploaded-database description,
   TASK_dtc_db.md; + 2026-11-21: can_send(bus, id, hexbytes[, wake[, ext]]),
   a raw frame on any bus of the OBD connector through autopid's can.send,
-  where can_tx reaches WiCAN's own CAN controller alone); budget + kill.
+  where can_tx reaches WiCAN's own CAN controller alone; + 2026-12-28:
+  action(name[, args]), runs an action that allows it (`any_task`; an add-on's,
+  e.g. `action('meshtastic.send', {'to': evt_from, 'text': 'SOC 71%'})`);
+  args are texts, numbers and bools, a text of 255 bytes at most); budget + kill.
   GET /api/scripts (list),
   POST /api/scripts/run {src|name}, POST /api/scripts/stop, `script run`.
 - Event wiring: `script.run {name}` action + the `{"script":"name"}` rule

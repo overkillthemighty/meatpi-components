@@ -65,6 +65,11 @@
 #define ADDON_SETTINGS_NAME_LEN   24    /* "addon_<id>"                  */
 #define ADDON_ARGS_MAX            8     /* `with` members to a handler   */
 #define ADDON_ACTQ_LEN            16    /* actions waiting for addon_run */
+/* 2026-12-28: the texts of an action's arguments (a mesh reply is up to
+   ~200 bytes) live in a pool of the queued message, not in each argument */
+#define ADDON_ARG_TEXT_MAX        255   /* bytes of one text argument    */
+#define ADDON_ARG_POOL_LEN        512   /* all of an action's texts, NULs
+                                           included                       */
 
 typedef struct
 {
@@ -184,21 +189,42 @@ typedef struct
  *  for a missing value. */
 esp_err_t addon_val_render(const addon_val_t *v, char *out, size_t len);
 
+/** One argument of an action. A text (ADDON_VAL_STR) is not held here:
+ *  v.off is where it starts in the message's text pool. */
 typedef struct
 {
     char        key[ADDON_KEY_LEN];
-    addon_val_t val;
+    uint8_t     type;           /* addon_val_type_t                      */
+    union
+    {
+        int64_t  i;
+        double   f;
+        bool     b;
+        uint16_t off;           /* ADDON_VAL_STR: into the pool          */
+    } v;
 } addon_arg_t;
 
 /**
  * A rule's rendered `with` object into @p out (up to @p max members):
- * texts (47 characters at most), numbers (whole ones as integers) and
- * bools. Objects, lists, nulls and keys longer than 15 characters are
- * left out. @return how many. Reads the cJSON only (allocates nothing).
+ * texts, numbers (whole ones as integers) and bools. Texts are copied
+ * into @p pool (@p pool_len bytes, ADDON_ARG_POOL_LEN for a message),
+ * NUL ended, each ADDON_ARG_TEXT_MAX bytes at most and no more than the
+ * pool has room for: a longer one is cut at a UTF-8 character boundary
+ * (2026-12-28). When the pool has no room even for an empty text the
+ * argument is left out. Objects, lists, nulls and keys longer than 15
+ * characters are left out too. @return how many. Reads the cJSON only
+ * (allocates nothing).
  */
 struct cJSON;
 size_t addon_args_from_json(const struct cJSON *with, addon_arg_t *out,
-                            size_t max);
+                            size_t max, char *pool, size_t pool_len);
+
+/** The text of a ADDON_VAL_STR argument, in the pool it was filled from. */
+static inline const char *addon_arg_text(const addon_arg_t *a,
+                                         const char *pool)
+{
+    return pool + a->v.off;
+}
 
 /** One action on its way to addon_run. */
 typedef struct
@@ -208,6 +234,7 @@ typedef struct
     uint8_t     n;
     uint32_t    gen;            /* the add-on's run it was meant for     */
     addon_arg_t args[ADDON_ARGS_MAX];
+    char        text[ADDON_ARG_POOL_LEN];   /* the args' texts, NUL ended */
 } addon_act_msg_t;
 
 /* An entry of the queue: claimed and filled by the event_manager task,

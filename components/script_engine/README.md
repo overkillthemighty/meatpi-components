@@ -89,6 +89,8 @@ short.
 | `script_engine.c` | VM lifecycle, runner task, run/check/kill, stored-script loader (internal-stack marshal) |
 | `script_engine_bind.c` | the device bindings + the function table |
 | `script_engine_bind_can.c` | the bindings on the CAN controller itself: `can_rx`, `can_start`, `can_stop`, `digitalWrite`, `digitalPWM`, and the epilogue of every run; `can_send` (2026-11-21), a raw frame on any bus of the OBD connector |
+| `script_engine_bind_action.c` | `action(name[, args])` (2026-12-28): runs an event_manager action that allows it (`any_task`; an add-on's do), args a map of texts, numbers and bools, else `type_error`; true, or nil with one warning line |
+| `script_engine_action_core.c` / `.h` | the three warning lines of `action()` (pure) |
 | `script_engine_gpio.c` / `.h` | the pin rule and the pulse sender of `digitalWrite` / `digitalPWM` (the rule and the pulse plan are pure) |
 | `script_engine_doc.c` / `.h` | the reference tables + JSON builders, the engine limits (pure) |
 | `script_engine_examples.c` | the built-in examples (pure) |
@@ -109,14 +111,16 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 59 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 61 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
 its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
 each refusal with its sentence); since 2026-12-16 the `setvalue()` ttl rule (`test_value.c`: 0, 1, 300 and
 86400 as given, above 86400 clamped, a negative refused with its sentence;
 the `autopid.` prefix parse and the `value_age_s()` age arithmetic: 0, ms steps, a stamp ahead
-of the clock, never sampled).
+of the clock, never sampled); since 2026-12-28 the warning lines of `action()` (`test_action.c`: no such
+action, not callable from a script, failed with the error name, cut to the buffer; the binding itself
+needs the Berry VM and the event manager and is not hosted).
 
 ## ECU flashing: the `flash_*` bindings and the lock (2026-11-27)
 

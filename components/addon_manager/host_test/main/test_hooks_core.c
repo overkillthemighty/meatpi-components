@@ -182,34 +182,37 @@ void test_hooks_args_from_with(void)
                            "\"t\":\"0123456789012345678901234567890123456789"
                            "0123456789\"}");
     addon_arg_t a[ADDON_ARGS_MAX];
+    char pool[ADDON_ARG_POOL_LEN];
 
     TEST_ASSERT_NOT_NULL(w);
 
-    size_t n = addon_args_from_json(w, a, ADDON_ARGS_MAX);
+    size_t n = addon_args_from_json(w, a, ADDON_ARGS_MAX, pool, sizeof(pool));
 
     TEST_ASSERT_EQUAL(8, n);
     TEST_ASSERT_EQUAL_STRING("n", a[0].key);
-    TEST_ASSERT_EQUAL(ADDON_VAL_STR, a[0].val.type);  /* a template: text */
-    TEST_ASSERT_EQUAL_STRING("7", a[0].val.v.s);
-    TEST_ASSERT_EQUAL(ADDON_VAL_INT, a[1].val.type);
-    TEST_ASSERT_EQUAL(3, (int)a[1].val.v.i);
-    TEST_ASSERT_EQUAL(ADDON_VAL_REAL, a[2].val.type);
-    TEST_ASSERT_EQUAL(ADDON_VAL_BOOL, a[3].val.type);
-    TEST_ASSERT_TRUE(a[3].val.v.b);
+    TEST_ASSERT_EQUAL(ADDON_VAL_STR, a[0].type);  /* a template: text */
+    TEST_ASSERT_EQUAL_STRING("7", addon_arg_text(&a[0], pool));
+    TEST_ASSERT_EQUAL(ADDON_VAL_INT, a[1].type);
+    TEST_ASSERT_EQUAL(3, (int)a[1].v.i);
+    TEST_ASSERT_EQUAL(ADDON_VAL_REAL, a[2].type);
+    TEST_ASSERT_EQUAL(ADDON_VAL_BOOL, a[3].type);
+    TEST_ASSERT_TRUE(a[3].v.b);
     TEST_ASSERT_EQUAL_STRING("undo", a[4].key);
-    TEST_ASSERT_FALSE(a[4].val.v.b);
+    TEST_ASSERT_FALSE(a[4].v.b);
     TEST_ASSERT_EQUAL_STRING("big", a[5].key);        /* o, l, z skipped */
-    TEST_ASSERT_EQUAL(ADDON_VAL_REAL, a[5].val.type);
-    TEST_ASSERT_EQUAL(ADDON_VAL_INT, a[6].val.type);
-    TEST_ASSERT_TRUE(a[6].val.v.i == -9007199254740992LL);
-    TEST_ASSERT_EQUAL(47, strlen(a[7].val.v.s));      /* cut at 47 */
+    TEST_ASSERT_EQUAL(ADDON_VAL_REAL, a[5].type);
+    TEST_ASSERT_EQUAL(ADDON_VAL_INT, a[6].type);
+    TEST_ASSERT_TRUE(a[6].v.i == -9007199254740992LL);
+    TEST_ASSERT_EQUAL(50, strlen(addon_arg_text(&a[7], pool))); /* whole */
 
     /* at most max; not an object: none */
-    TEST_ASSERT_EQUAL(2, addon_args_from_json(w, a, 2));
-    TEST_ASSERT_EQUAL(0, addon_args_from_json(NULL, a, ADDON_ARGS_MAX));
+    TEST_ASSERT_EQUAL(2, addon_args_from_json(w, a, 2, pool, sizeof(pool)));
+    TEST_ASSERT_EQUAL(0, addon_args_from_json(NULL, a, ADDON_ARGS_MAX, pool,
+                                              sizeof(pool)));
     cJSON_Delete(w);
     w = cJSON_Parse("[1,2]");
-    TEST_ASSERT_EQUAL(0, addon_args_from_json(w, a, ADDON_ARGS_MAX));
+    TEST_ASSERT_EQUAL(0, addon_args_from_json(w, a, ADDON_ARGS_MAX, pool,
+                                              sizeof(pool)));
     cJSON_Delete(w);
 }
 

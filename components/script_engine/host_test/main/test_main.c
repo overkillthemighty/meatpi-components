@@ -52,6 +52,9 @@ void test_value_ttl_clamp_and_refusal(void);
 void test_value_autopid_name(void);
 void test_value_age(void);
 void test_value_age_never_sampled(void);
+/* test_action.c: action()'s warning lines (2026-12-28) */
+void test_action_warnings(void);
+void test_action_warning_is_cut_to_the_buffer(void);
 
 /* test_flash.c: ISO-TP frames, the flash lock, the checksums */
 void test_tp_single_frame_padded(void);
@@ -208,6 +211,8 @@ void app_main(void)
     RUN_TEST(test_value_autopid_name);
     RUN_TEST(test_value_age);
     RUN_TEST(test_value_age_never_sampled);
+    RUN_TEST(test_action_warnings);
+    RUN_TEST(test_action_warning_is_cut_to_the_buffer);
 
     UNITY_END();
 }
