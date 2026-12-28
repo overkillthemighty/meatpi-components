@@ -44,6 +44,6 @@ Expected output (the tail):
 ./main/test_main.c:...:test_timers_ids:PASS
 
 -----------------------
-88 Tests 0 Failures 0 Ignored
+92 Tests 0 Failures 0 Ignored
 OK
 ```
