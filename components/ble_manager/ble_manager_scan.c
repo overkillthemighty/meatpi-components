@@ -75,7 +75,7 @@ static uint32_t s_ext_dropped;      /* extended reports not given (2026-12-28) *
 static struct ble_gap_disc_params s_dp;     /* what a restart starts again with */
 static esp_timer_handle_t s_rs_timer;       /* a restart, off the host's callback */
 static uint32_t s_rs_gen;           /* the generation the restart is for    */
-static int64_t s_started_us;        /* when the scan last (re)started       */
+static uint32_t s_started_ms;       /* when the scan last (re)started       */
 static uint32_t s_quick;            /* ends in a row under 1 s after a start */
 static uint32_t s_restarts;         /* since boot, for the log line         */
 
@@ -213,15 +213,27 @@ static void restart_cb(void *arg)
     (void)arg;
     __atomic_fetch_add(&s_in_cb, 1, __ATOMIC_SEQ_CST);
 
-    if (blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
+    /* s_cb too: a stop clears it (seq_cst) before its barrier reads the
+       count, so either the barrier waits for this or this sees NULL */
+    if (__atomic_load_n(&s_cb, __ATOMIC_SEQ_CST) != NULL &&
+        blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
     {
         mine = true;
         ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
                           disc_event, (void *)(uintptr_t)gen) == 0;
 
+        if (ok && !blm_scan_word_accepts(__atomic_load_n(&s_word,
+                                                         __ATOMIC_SEQ_CST), gen))
+        {
+            /* ended meanwhile (a host reset): no scan may outlive its owner */
+            (void)ble_gap_disc_cancel();
+            ok = false;
+            mine = false;
+        }
+
         if (ok)
         {
-            s_started_us = esp_timer_get_time();
+            __atomic_store_n(&s_started_ms, now_ms(), __ATOMIC_RELEASE);
             s_restarts++;
         }
 
@@ -241,20 +253,9 @@ static void restart_cb(void *arg)
     }
 }
 
-/* the delay before a restart: 20 ms, doubled for each end in a row that
-   came under 1 s after its start, at most 2 s */
-static uint32_t restart_delay_ms(int64_t ran_ms)
+static uint32_t now_ms(void)
 {
-    s_quick = (ran_ms < 1000) ? s_quick + 1 : 0;
-
-    uint32_t d = 20;
-
-    for (uint32_t i = 0; i < s_quick && d < 2000; i++)
-    {
-        d *= 2;
-    }
-
-    return (d > 2000) ? 2000 : d;
+    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 static int disc_event(struct ble_gap_event *event, void *arg)
@@ -290,15 +291,16 @@ static int disc_event(struct ble_gap_event *event, void *arg)
     else if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
     {
         int reason = event->disc_complete.reason;
-        int64_t ran_ms = (esp_timer_get_time() - s_started_us) / 1000;
+        uint32_t ran_ms = now_ms() - __atomic_load_n(&s_started_ms,
+                                                     __ATOMIC_ACQUIRE);
         bool again = s_rs_timer != NULL &&
             blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen);
-        uint32_t delay = again ? restart_delay_ms(ran_ms) : 0;
+        uint32_t delay = again ? blm_scan_restart_delay(&s_quick, ran_ms) : 0;
 
         if (log_due(0))
         {
-            ESP_LOGI(TAG, "scan for %s ended by the host after %lld ms (reason "
-                     "%d%s)%s", s_owner, (long long)ran_ms, reason,
+            ESP_LOGI(TAG, "scan for %s ended by the host after %u ms (reason "
+                     "%d%s)%s", s_owner, (unsigned)ran_ms, reason,
                      reason == BLE_HS_EPREEMPTED ? ", preempted" : "",
                      again ? ": starting it again" : "");
         }
@@ -444,7 +446,7 @@ esp_err_t ble_manager_scan_start(const char *owner,
     }
 
     s_why = "";
-    s_started_us = esp_timer_get_time();
+    __atomic_store_n(&s_started_ms, now_ms(), __ATOMIC_RELEASE);
     s_quick = 0;
 
     if (!s_cost_logged)
@@ -516,7 +518,7 @@ esp_err_t ble_manager_scan_stop(const char *owner)
 
     /* its events are stale from now on (a new generation, off) */
     __atomic_store_n(&s_word, blm_scan_word_stop(
-        __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_RELEASE);
+        __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_SEQ_CST);
     barrier();
     (void)ble_gap_disc_cancel();        /* BLE_HS_EALREADY: it had ended */
     s_owner[0] = '\0';
@@ -539,7 +541,7 @@ void blm_scan_stack_down(void)
     bool was_on = is_on();
 
     __atomic_store_n(&s_word, blm_scan_word_stop(
-        __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_RELEASE);
+        __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_SEQ_CST);
     barrier();
 
     if (was_on)
