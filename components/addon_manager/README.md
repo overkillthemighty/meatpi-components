@@ -820,10 +820,20 @@ swap `.old_<id>/manifest.json` is deleted first, then the tree. A new
 add-on is `rename(.inst, <id>)`. Every refusal or receive error removes
 `.inst`. At boot, before the folder scan (`addon_install_recover()`, in
 `addon_install_recover.c`), for every entry `.old_<id>` whose `<id>` passes
-the id rule: when `<id>` is missing and `.old_<id>/manifest.json` exists,
+the id rule: when `.old_<id>/manifest.json` exists and `<id>` is missing,
 the swap was cut between its two renames and `.old_<id>` is renamed back
-(whatever its manifest holds: it is not parsed); otherwise it is removed,
+(whatever its manifest holds: it is not parsed). 2026-12-29: the same when `<id>`
+is there but has no `manifest.json` (after a failed put-back, a `kv.json` or a
+`disabled` flag written into the emptied folder would otherwise make the old
+folder look like a leftover): the `<id>` tree is removed, `.old_<id>` renamed
+back, one W line says so. The decision is the pure `addon_recover_action()`
+(`<id>` exists, `<id>` has a manifest, `.old_<id>` has one: restore, replace or
+discard). Otherwise it is removed,
 manifest first (a removal cut short cannot come back as an add-on).
+To avoid that write in the first place, `addon_kv_flush()`/`addon_kv_close()` and
+`addon_off_save()` do nothing when `<id>/manifest.json` is missing (checked under
+the folder lock, one W line per slot: `<id>: its folder has no manifest.json:
+nothing is written into it`).
 `.inst` is always removed. The folder scan skips names that start with `.`
 without a word, and a folder named `install` (the route's id) with one W
 line: `folder install skipped: install is reserved for the install route`.
@@ -849,6 +859,21 @@ waits only for a holder's short file operation.
 restart: its files are replaced underneath it and the VM already holds its
 source. Its own `kv.json` writes go to the new folder. The new version
 starts after a restart (`restart_needed:true`).
+
+**A replaced slot is not restarted (2026-12-29).** After a good upgrade swap the slot of
+that id (running, crashed, stopped, disabled; not removed) is marked `replaced`
+with the new version (under `addon_lock`). A running one runs on. If it stops or
+crashes, or a crash restart falls due, it is not started on the new files: the
+state is `stopped`, the detail `updated to <version>: restart the WiCAN to start
+it`, no restart planned, no crash counted and no `disabled` flag written. The mark
+is not kept: after the restart the slot is read fresh.
+
+**Install and uninstall do not interleave (2026-12-29).** The uninstall answers
+`409` `another add-on is being uninstalled or disabled: try again` while an install
+runs (`addon_install_busy()`), looked at before the add-on is stopped and again
+under the folder lock for the removal. It also removes an upgrade's `.old_<id>`
+(so a boot does not bring the add-on back). The install's count of add-on folders
+skips a folder named `install`, as the scan does.
 
 **Logging.** A security-log record (`addon_state`, over `http`):
 `<id> installed <version>` or `<id> upgraded <version>` (cut to the 31
@@ -924,7 +949,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (115 tests, under AddressSanitizer and
+`host_test/` (118 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1106,6 +1131,12 @@ byte, blanks, 11 and 12 digits over 4 GiB and GNU base-256: the not-a-.wca sente
 with no NUL and a small value are read as that number, as tar writers allow), and the sentences and
 constants of the install route (the put-back `500`, `ADDON_WCA_MAX` of 200 KB with the data padding,
 `.inst` and `.old_`). The folder lock and the recovery are glue and run on the device.
+
+Recovery's decision (2026-12-29, `test_wca_recover.c`, 3 tests): all eight combinations of `<id>` exists,
+`<id>` has a `manifest.json` and `.old_<id>` has one (discard without a good old folder; restore when
+`<id>` is missing; replace when `<id>` has no manifest; discard when both are good; a manifest in a
+missing folder is taken as missing), and the `updated to <version>: restart the WiCAN to start it`
+sentence, also with a 15 character version. The file checks, the lock and the slot mark are glue.
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the

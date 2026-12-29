@@ -138,6 +138,18 @@ esp_err_t addon_install_handler(struct httpd_req *req);
  *  (addon_install.c). */
 void addon_install_recover(void);
 
+/** An install is running (addon_install.c, 2026-12-29): an uninstall of
+ *  any add-on answers 409 then. */
+bool addon_install_busy(void);
+
+/** An upgrade replaced add-on @p id's folder with @p version: its slot is
+ *  not started again on the new files, until a restart (addon_install.c). */
+void addon_slot_replaced(const char *id, const char *version);
+
+/** If @p s's folder was replaced: it is set stopped with the sentence and
+ *  no restart planned. @return true then (addon_manager.c, addon_run). */
+bool addon_park_replaced(addon_slot_t *s);
+
 /** GET /api/addons/<id>/ui: streams ui.json (addon_ui.c). */
 esp_err_t addon_ui_handler(struct httpd_req *req);
 

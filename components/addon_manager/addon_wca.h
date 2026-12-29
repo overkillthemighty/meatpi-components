@@ -150,6 +150,8 @@ addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running);
 #define ADDON_WCA_ERR_RESERVED "manifest.json: the id install is reserved"
 #define ADDON_WCA_ERR_MANIFEST "manifest.json: " /* + the manifest's sentence */
 #define ADDON_WCA_FMT_BIG "the package is larger than %u KB"
+/* 2026-12-29: a slot whose folder an upgrade replaced; + the new version */
+#define ADDON_WCA_FMT_REPLACED "updated to %s: restart the WiCAN to start it"
 #define ADDON_WCA_FMT_FULL \
     "%d add-ons are installed already: the most this firmware runs"
 
@@ -173,3 +175,19 @@ size_t addon_wca_answer(char *buf, size_t cap, const char *id,
  *  its manifest.json first, then the tree, so boot recovery can never take
  *  a half-removed one for a folder to restore. */
 void addon_install_discard(const char *folder);
+
+/** What boot recovery does with one .old_<id> (2026-12-29): the three
+ *  facts are looked up by the caller. */
+typedef enum
+{
+    ADDON_RECOVER_DISCARD,      /* remove .old_<id>                       */
+    ADDON_RECOVER_RESTORE,      /* rename .old_<id> to <id>               */
+    ADDON_RECOVER_REPLACE       /* remove <id> (no manifest), then restore */
+} addon_recover_t;
+
+/** A good .old_<id> (its manifest.json is there) is put back when <id> is
+ *  missing, or when <id> is there without a manifest.json (a kv.json or a
+ *  disabled flag written into a folder the failed put-back left empty);
+ *  every other case is the leftover of a finished swap or an uninstall. */
+addon_recover_t addon_recover_action(bool dir_exists, bool dir_manifest,
+                                     bool old_manifest);

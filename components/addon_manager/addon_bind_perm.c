@@ -414,11 +414,18 @@ void addon_kv_flush(addon_slot_t *s, bool force)
     /* 2026-12-29: not while an install or uninstall works in the folder */
     addon_folder_lock();
 
-    esp_err_t err = filesystem_write(kv_path(s), s->kv, s->kv_len);
+    bool here = addon_folder_has_manifest(s);
+    esp_err_t err = here ? filesystem_write(kv_path(s), s->kv, s->kv_len)
+                         : ESP_FAIL;
 
     addon_folder_unlock();
 
     s->kv_written_ms = (now != 0) ? now : 1;
+
+    if (!here)
+    {
+        return;                         /* the W line is written once */
+    }
 
     if (err == ESP_OK)
     {

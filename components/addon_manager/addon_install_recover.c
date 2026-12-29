@@ -27,11 +27,14 @@
  *
  *        An upgrade renames /data/addons/<id> to .old_<id> and .inst to
  *        <id>. For every .old_<id> (the suffix a valid id) left behind:
- *        when <id> is missing and .old_<id>/manifest.json exists, the swap
- *        was cut between its two renames and the old folder is renamed
- *        back; otherwise it is the leftover of a finished swap (or of an
- *        uninstall) and is removed, its manifest.json first, so that a
- *        removal cut short can never be taken for a folder to restore.
+ *        when .old_<id>/manifest.json exists and <id> is missing, or is
+ *        there without a manifest.json (2026-12-29: a kv.json or a disabled
+ *        flag written into the folder a failed put-back left empty), the
+ *        swap was cut between its two renames and the old folder is
+ *        renamed back (addon_recover_action, pure, tested); otherwise it
+ *        is the leftover of a finished swap (or of an uninstall) and is
+ *        removed, its manifest.json first, so that a removal cut short
+ *        can never be taken for a folder to restore.
  *        .inst is always removed.
  */
 #include "addon_manager_private.h"
@@ -95,8 +98,24 @@ static void recover_one(const char *name)
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", id);
     snprintf(mfile, sizeof(mfile), "%s/" ADDON_WCA_MANIFEST, old);
 
-    if (!filesystem_exists(dir) && filesystem_exists(mfile))
+    bool old_mf = filesystem_exists(mfile);
+    bool exists = filesystem_exists(dir);
+
+    snprintf(mfile, sizeof(mfile), "%s/" ADDON_WCA_MANIFEST, dir);
+
+    addon_recover_t act = addon_recover_action(exists, exists &&
+                                               filesystem_exists(mfile),
+                                               old_mf);
+
+    if (act != ADDON_RECOVER_DISCARD)
     {
+        if (act == ADDON_RECOVER_REPLACE)
+        {
+            ESP_LOGW(TAG, "%s: a folder with no manifest.json is replaced "
+                     "by the old one", id);
+            addon_install_discard(dir);
+        }
+
         if (filesystem_rename(old, dir) == ESP_OK)
         {
             ESP_LOGW(TAG, "%s: an interrupted install was undone", id);

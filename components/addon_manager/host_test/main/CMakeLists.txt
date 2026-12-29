@@ -24,6 +24,7 @@ idf_component_register(
          "test_disable_more.c"
          "test_wca.c"
          "test_wca_fields.c"
+         "test_wca_recover.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"

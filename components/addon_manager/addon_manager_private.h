@@ -396,6 +396,7 @@ typedef struct
     addon_streak_t    streak;              /* crashes in a row (2026-12-24) */
     uint8_t           off_by;              /* addon_off_by_t, when disabled */
     bool              off_saved;           /* its flag file is written      */
+    char              replaced[ADDON_VERSION_LEN]; /* its folder was replaced */
     int64_t           started_ms;
     int64_t           restart_ms;          /* 0: none planned             */
     uint32_t          compile_ms;          /* its main file, last start   */
@@ -420,15 +421,14 @@ typedef struct
     uint32_t          audits_dropped;      /* audit() over its rate       */
     uint32_t          src_total;           /* source bytes this run: the
                                               main file and load()s       */
-
     uint32_t          serial_errors;       /* exceptions in its serial
                                               callbacks, since boot       */
     char              serial_why[32];      /* serial.error(): "" none     */
-
     /* its store (`store`), PSRAM while it runs: kv.json's text */
     char             *kv;
     size_t            kv_len;
     bool              kv_dirty;
+    bool              gone_warned;         /* no manifest: W line, once   */
     int64_t           kv_written_ms;
 
     /* `logger` (addon_bind_logger.c): its name table and write rate, kept

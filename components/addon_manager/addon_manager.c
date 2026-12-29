@@ -49,6 +49,7 @@
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
+#include "addon_wca.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_TASK_PRIO   3
@@ -303,6 +304,30 @@ static void disable_one(addon_slot_t *s)
     addon_set_state(s, ADDON_STATE_DISABLED, why, detail);
 }
 
+/* 2026-12-29: an upgrade replaced the folder: the old VM may run on, but a
+   start or a restart would read the new files before the restart the
+   install asked for. Stopped, not crashed: nothing counts */
+bool addon_park_replaced(addon_slot_t *s)
+{
+    char ver[ADDON_VERSION_LEN];
+    char detail[ADDON_DETAIL_LEN];
+
+    addon_lock();
+    memcpy(ver, s->replaced, sizeof(ver));
+    addon_unlock();
+
+    if (ver[0] == '\0')
+    {
+        return false;
+    }
+
+    snprintf(detail, sizeof(detail), ADDON_WCA_FMT_REPLACED, ver);
+    s->restart_ms = 0;
+    addon_set_state(s, ADDON_STATE_STOPPED, ADDON_REASON_NONE, detail);
+    ESP_LOGI(TAG, "%s: %s", s->man.id, detail);
+    return true;
+}
+
 /* the engine's end of addon_manager_remove() and addon_manager_disable() */
 static void retire_one(addon_slot_t *s, uint8_t kind)
 {
@@ -354,7 +379,7 @@ static void run_due(int64_t now)
         addon_kv_flush(s, false);       /* a store's change, 10 s apart */
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
-            s->restart_ms <= now && !stop_waiting())
+            s->restart_ms <= now && !stop_waiting() && !addon_park_replaced(s))
         {
             addon_start_one(s);
         }
@@ -403,7 +428,8 @@ static void addon_task(void *arg)
 
     for (size_t i = 0; i < s_n_slots; i++)
     {
-        if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting())
+        if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting() &&
+            !addon_park_replaced(&s_slots[i]))
         {
             addon_start_one(&s_slots[i]);
         }

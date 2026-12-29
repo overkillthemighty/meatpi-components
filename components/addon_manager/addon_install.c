@@ -186,7 +186,9 @@ static esp_err_t on_dir(const char *name, bool is_dir, size_t size, void *ctx)
 
     (void)size;
 
-    if (is_dir && name[0] != '.' && addon_id_ok(name))
+    /* 2026-12-29: install is no add-on's folder (the scan skips it too) */
+    if (is_dir && name[0] != '.' && addon_id_ok(name) &&
+        strcmp(name, "install") != 0)
     {
         in->n_dirs++;
     }
@@ -538,6 +540,11 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
     char detail[SECURITY_LOG_DETAIL_LEN];
     char body[256];
 
+    if (upgrade)
+    {
+        addon_slot_replaced(in->id, in->version);
+    }
+
     (void)addon_wca_audit(detail, sizeof(detail), in->id, in->version,
                           upgrade);
     security_log_event(SECURITY_LOG_ADDON_STATE, SECURITY_LOG_VIA_HTTP, NULL,
@@ -555,6 +562,28 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
 
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
+
+/* 2026-12-29: the slot of an add-on whose folder an upgrade replaced: it
+   keeps running its old VM, but is not started again on the new files */
+void addon_slot_replaced(const char *id, const char *version)
+{
+    for (size_t i = 0; i < addon_slot_count(); i++)
+    {
+        addon_slot_t *s = addon_slot((uint8_t)i);
+
+        if (strcmp(s->dir, id) == 0 && s->state != ADDON_STATE_REMOVED)
+        {
+            addon_lock();
+            snprintf(s->replaced, sizeof(s->replaced), "%s", version);
+            addon_unlock();
+        }
+    }
+}
+
+bool addon_install_busy(void)
+{
+    return atomic_load(&s_busy);
 }
 
 static esp_err_t install(httpd_req_t *req)
