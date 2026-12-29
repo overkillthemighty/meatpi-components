@@ -53,6 +53,9 @@
     "the add-on is uninstalled: it is gone after the next restart"
 #define ADDON_ERR_BUSY \
     "another add-on is being uninstalled or disabled: try again"
+#define ADDON_ERR_FILES_BUSY \
+    "the add-ons' files are in use (an add-on is starting or being changed): " \
+    "try again in a few seconds"
 #define ADDON_ERR_REFUSED \
     "the add-on was refused at start, so there is nothing to disable"
 #define ADDON_ERR_STOP \
@@ -200,11 +203,14 @@ bool addon_manager_busy(void);
 
 /** The folder lock (2026-12-29): one recursive mutex for every writer of
  *  /data/addons/<id>/ (the install's copy and renames, the uninstall's
- *  removal, the disabled flag, kv.json). Held only around file operations,
- *  never while waiting for the addon_run task or for an HTTP body: the
- *  task takes it too (kv.json, the crash auto-disable), so a holder that
- *  waited for the task would deadlock. HTTP handlers use the trylock and
- *  answer 409; the task and the auto-disable take it blocking. Before
+ *  removal, the disabled flag, kv.json). The addon_run task also holds it
+ *  across an add-on's start (the replaced check and the file reads, so the
+ *  start may take a few seconds of untrusted code under it). Never held
+ *  while waiting for the addon_run task or for an HTTP body: the task takes
+ *  it too, so a holder that waited for the task would deadlock. HTTP
+ *  handlers use the trylock and answer 409 ADDON_ERR_FILES_BUSY (the
+ *  install retries for 5 s); the task and the auto-disable take it
+ *  blocking, and so does a disable's rollback (bounded by a start). Before
  *  addon_manager_init() creates it, all three succeed at once. */
 void addon_folder_lock(void);
 bool addon_folder_trylock(void);

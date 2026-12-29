@@ -775,7 +775,7 @@ reserved`).
 | `200` | `{"installed":"<id>","version":"<v>","name":"<name>","upgrade":true\|false,"from":"<old version or empty>","settings":"kept"\|"new","restart_needed":true}`; `settings` is `kept` when a section `addon_<id>` exists already (a leftover or the live one) |
 | `411` | `the package's size is needed (Content-Length)` |
 | `413` | `the package is larger than 200 KB` (`ADDON_WCA_MAX` = 96 KB + 64 KB + 4 KB + 33 x 512 + 1 KB + 32 x 511 (the data padding of up to 32 files), rounded up to a whole tar record of 10240 bytes: 204800 bytes, 200 KB). The 411, 413 and early 409 answers are sent before any body is read and the handler returns `ESP_FAIL`: esp_http_server then closes the socket instead of reading the rest of the body (with `ESP_OK` it reads and discards it first) |
-| `409` | `another add-on is being installed`; `another add-on is being uninstalled or disabled: try again` (an uninstall, a disable, or a kv.json write holds the folder lock: the install tries for 2 s); `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |
+| `409` | `another add-on is being installed`; `the add-ons' files are in use (an add-on is starting or being changed): try again in a few seconds` (an uninstall, a disable, a kv.json write or an add-on's start holds the folder lock: the install tries for 5 s); `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |
 | `400` | the package's refusals below, and `manifest.json: ` + the manifest's own sentence (the manifest section above) |
 | `500` | `the add-on's files could not be written: try again`; `the add-on's own files could not be kept: nothing was changed`; `the add-on could not be put in place: nothing was changed` (said only when the old folder is back in place); `the add-on's folder could not be put back: restart the WiCAN to restore it` (the second rename failed and so did the put-back; boot recovery restores it) |
 
@@ -845,15 +845,18 @@ the install's kept-files copy and renames, the uninstall's removal of the
 folder, the disable and enable flag writes and deletes, the crash
 auto-disable's flag write, and the `kv.json` flush. HTTP handlers use the
 trylock and answer `409` (the disable, enable and uninstall routes:
-`another add-on is being uninstalled or disabled: try again`; the install
-tries 20 times, 100 ms apart, then the same sentence); the `addon_run` task
-(the `kv.json` flush, the auto-disable) takes it blocking. It is held only
-around the file operations, never across an HTTP body, and never while
+`the add-ons' files are in use (an add-on is starting or being changed): try
+again in a few seconds`; the install tries 50 times, 100 ms apart, then the
+same sentence); the `addon_run` task
+(the `kv.json` flush, the auto-disable, and an add-on's whole start: the
+replaced check and the file reads, so up to about 2.5 s of the add-on's code)
+takes it blocking. It is never held across an HTTP body, and never while
 waiting for the `addon_run` task: the uninstall looks at it, stops the
 add-on (which writes its `kv.json` under the lock on that task), and takes
 it again for the removal; the disable takes it around the flag's write and
 releases it before the stop. So no holder waits for the task, and the task
-waits only for a holder's short file operation.
+waits only for a holder's file operation. `load()` takes it around its
+replaced check and its read.
 
 **A running add-on with the same id** keeps running its old code until the
 restart: its files are replaced underneath it and the VM already holds its

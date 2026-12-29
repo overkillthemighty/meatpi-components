@@ -248,9 +248,14 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
        task takes it to write kv.json): look first, so a busy folder is
        refused before the add-on is stopped */
     /* 2026-12-29: an install and an uninstall of one add-on do not mix */
-    if (addon_install_busy() || !addon_folder_trylock())
+    if (addon_install_busy())
     {
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        return addon_send_error(req, "409 Conflict", ADDON_WCA_ERR_BUSY);
+    }
+
+    if (!addon_folder_trylock())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_FILES_BUSY);
     }
 
     addon_folder_unlock();
@@ -274,7 +279,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
        is answered by the same request again */
     if (!addon_folder_trylock())
     {
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_FILES_BUSY);
     }
 
     if (addon_install_busy())

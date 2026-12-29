@@ -449,11 +449,11 @@ static esp_err_t refuse(httpd_req_t *req, inst_t *in, int status,
     return addon_send_error(req, status_text(status), sentence);
 }
 
-/* the folder lock, for the install: a few tries (a kv.json write of an
-   add-on holds it for milliseconds) */
+/* the folder lock, for the install: tries for 5 s (a kv.json write holds
+   it for milliseconds, an add-on's start for up to 2.5 s of its code) */
 static bool take_folder(void)
 {
-    for (int i = 0; i < 20; i++)
+    for (int i = 0; i < 50; i++)
     {
         if (addon_folder_trylock())
         {
@@ -477,6 +477,17 @@ static const char *place(inst_t *in, bool *upgrade)
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", in->id);
     *upgrade = filesystem_exists(dir);
 
+    /* 2026-12-29: an .old_<id> left by a failed put-back or discard: no new
+       swap over it, whether <id> is there or not (a restart settles it) */
+    snprintf(path, sizeof(path), ADDON_ROOT "/" ADDON_OLD_PREFIX "%s", in->id);
+
+    if (filesystem_exists(path))
+    {
+        in->status = 409;
+        snprintf(in->err, sizeof(in->err), ADDON_WCA_FMT_UNFINISHED, in->id);
+        return in->err;
+    }
+
     if (!*upgrade)
     {
         (void)filesystem_list(ADDON_ROOT, on_dir, in);
@@ -491,19 +502,6 @@ static const char *place(inst_t *in, bool *upgrade)
     else
     {
         size_t len = 0;
-
-        /* 2026-12-29: an .old_<id> left by a failed put-back or discard:
-           no new swap over it (a restart settles it at boot) */
-        snprintf(path, sizeof(path), ADDON_ROOT "/" ADDON_OLD_PREFIX "%s",
-                 in->id);
-
-        if (filesystem_exists(path))
-        {
-            in->status = 409;
-            snprintf(in->err, sizeof(in->err), ADDON_WCA_FMT_UNFINISHED,
-                     in->id);
-            return in->err;
-        }
 
         snprintf(path, sizeof(path), "%s/" ADDON_WCA_MANIFEST, dir);
         in->from[0] = '\0';
@@ -545,7 +543,7 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
        never over the body's receive */
     if (!take_folder())
     {
-        return refuse(req, in, 409, ADDON_ERR_BUSY);
+        return refuse(req, in, 409, ADDON_ERR_FILES_BUSY);
     }
 
     const char *bad = place(in, &upgrade);
