@@ -59,7 +59,10 @@
 typedef struct addon_pub
 {
     addon_rate_t rate;                  /* its calls: 10 a second, burst 20 */
-    uint32_t     dropped;               /* calls over that rate             */
+    uint32_t     dropped;               /* calls over that rate, in all     */
+    uint32_t     unreported;            /* ... since the last W line        */
+    int64_t      reported_ms;           /* when that line was written       */
+    bool         reported;              /* a line was written once          */
     uint8_t      n;
     char         name[ADDON_PUB_NAMES_MAX][ADDON_PUB_NAME_LEN];
 } addon_pub_t;
@@ -80,12 +83,31 @@ void addon_pub_refusal(esp_err_t err, const char *name, char *out,
 /** @p name is among what @p p has published. */
 bool addon_pub_has(const addon_pub_t *p, const char *name);
 
-/** @p name was published: kept once. A 13th distinct name (some of the 12
- *  expired by their ttl) drops the oldest from the list. */
-void addon_pub_note(addon_pub_t *p, const char *name);
+/** Is @p name still in the value table (not cleared, not expired)? */
+typedef bool (*addon_pub_live_fn)(const char *name);
+
+/** @p name was published: kept once. With the list full (12), the names
+ *  @p live says are gone (expired by their ttl, cleared by a script) are
+ *  pruned first (2026-12-29); only when none is gone the oldest is
+ *  dropped, though it may be live. @p live NULL: every name counts as live. */
+void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live);
 
 /** @p name was unpublished: off the list. false: it was not on it. */
 bool addon_pub_forget(addon_pub_t *p, const char *name);
+
+/** The line of an unpublish of @p name that is not on the list: "unpublish
+ *  <name>: not published by this add-on" (the name cut at 31 characters). */
+void addon_pub_unpublish_refusal(const char *name, char *out, size_t len);
+
+/** Interval of the over-rate W line after the first (2026-12-29). */
+#define ADDON_PUB_REPORT_MS 60000
+
+/** A call of @p what ("publish" or "unpublish") was dropped by the rate at
+ *  @p now_ms: counted. true: a W line is due, written to @p out ("publish:
+ *  37 calls over the rate (10 a second) dropped", the count since the last
+ *  line); the first drop gives one at once, then at most one a minute. */
+bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, char *out,
+                         size_t len);
 
 typedef esp_err_t (*addon_pub_clear_fn)(const char *name);
 
