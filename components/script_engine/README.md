@@ -396,11 +396,11 @@ LED arbiter (never STATUS or CRITICAL). `r`, `g`, `b` are integers 0..255;
 `true`, or `nil` when the LED manager refused. A wrong type or a value out of
 range raises `led_error` with the sentence of the field and its range, for
 example `led(r, g, b[, mode]): r must be 0..255`. With a rule on `status.changed`
-(event_manager README) one script can show Wi-Fi / VPN / USB / mesh state:
-`components/mesh_link/examples/led_status.be`. The two are not in the
+(event_manager README) one script can show Wi-Fi / VPN / USB state:
+`components/script_engine/examples/led_status.be`. The two are not in the
 reference table of the web UI (`script_engine_doc.c`): `se_bindings_selfcheck()`
 in `script_engine_bind.c` reports a documented binding that is not in its own
-list, and that file is over the line limit; like `value()` and `mesh_reply()`
+list, and that file is over the line limit; like `value()`
 they live in `script_engine_ext.c` / `script_engine_led.c`. Files:
 `script_engine_led.c` (the Berry glue, `led_manager` is a new requirement),
 `script_engine_led_core.c` (pure, host-tested).

@@ -2480,7 +2480,7 @@ led_manager README ("Status table").
   (`POST /api/led/try`, 5 s). The row that holds is highlighted ("Showing now")
   while nothing is edited. The condition editor lists the statuses of
   `GET /api/events/status` with their labels ("is on" / "is off", joined by AND),
-  so an add-on such as the Meshtastic radio appears on its own; **Advanced**
+  so a status an add-on registers appears on its own; **Advanced**
   edits the raw `when` JSON with the parse error shown inline (a condition the
   simple editor cannot show, such as a numeric comparison, opens as Advanced).
   A row whose condition the firmware cannot read shows its error

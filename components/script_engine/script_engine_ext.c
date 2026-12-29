@@ -28,7 +28,6 @@
  * A component adds a Berry function that takes one or two strings and
  * answers with a string, without script_engine depending on it and without
  * Berry types in the public header: script_engine_register_text_binding().
- * mesh_link registers mesh_reply(text) and mesh_send(to, text) this way.
  *
  * value(name) reads any pull value the rules' templates see
  * ("autopid.SOC", "battery.voltage", "time.iso"): the string, or nil when
