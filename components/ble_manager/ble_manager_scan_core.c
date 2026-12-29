@@ -188,6 +188,11 @@ uint32_t blm_scan_word_stop(uint32_t w)
     return BLM_SCAN_WORD(blm_scan_word_gen(w) + 1, false);
 }
 
+bool blm_scan_word_accepts(uint32_t w, uint32_t gen)
+{
+    return blm_scan_word_on(w) && blm_scan_word_gen(w) == gen;
+}
+
 bool blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out)
 {
     if (!blm_scan_word_on(w) || blm_scan_word_gen(w) != gen)

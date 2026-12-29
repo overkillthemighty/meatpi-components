@@ -173,6 +173,26 @@ static void test_scan_generation_word(void)
     TEST_ASSERT_FALSE(blm_scan_word_complete(w, 3, &out));
 }
 
+static void test_scan_report_gate(void)
+{
+    uint32_t w = blm_scan_word_start(0);
+    uint32_t g1 = blm_scan_word_gen(w);
+    uint32_t out;
+
+    TEST_ASSERT_TRUE(blm_scan_word_accepts(w, g1));
+
+    /* ended by the controller or a host reset: a late report is dropped */
+    TEST_ASSERT_TRUE(blm_scan_word_complete(w, g1, &out));
+    TEST_ASSERT_FALSE(blm_scan_word_accepts(out, g1));
+
+    /* stopped: dropped; a newer scan runs: the old one's reports still are */
+    w = blm_scan_word_stop(w);
+    TEST_ASSERT_FALSE(blm_scan_word_accepts(w, g1));
+    w = blm_scan_word_start(w);
+    TEST_ASSERT_FALSE(blm_scan_word_accepts(w, g1));
+    TEST_ASSERT_TRUE(blm_scan_word_accepts(w, blm_scan_word_gen(w)));
+}
+
 static void test_scan_sentences(void)
 {
     TEST_ASSERT_EQUAL_STRING("Bluetooth is off (ble_manager.enabled)",
@@ -233,6 +253,7 @@ void run_scan_tests(void)
     RUN_TEST(test_scan_stopping);
     RUN_TEST(test_scan_host_errors);
     RUN_TEST(test_scan_generation_word);
+    RUN_TEST(test_scan_report_gate);
     RUN_TEST(test_scan_sentences);
     RUN_TEST(test_scan_error_codes);
     RUN_TEST(test_scan_units);

@@ -382,6 +382,8 @@ bool     blm_scan_word_on(uint32_t w);
 uint32_t blm_scan_word_start(uint32_t w);
 /** The word after a stop: a new generation, off. */
 uint32_t blm_scan_word_stop(uint32_t w);
+/** A report of scan @p gen may reach the callback: @p w says that scan runs. */
+bool     blm_scan_word_accepts(uint32_t w, uint32_t gen);
 /** The controller ended scan @p gen: true and @p out (the same generation,
  *  off) only when @p w is that scan, running. */
 bool     blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out);

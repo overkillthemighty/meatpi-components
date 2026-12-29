@@ -110,7 +110,7 @@ bool ble_manager_scanning(char *owner, size_t len)
 
 /* ---- the host task's side ----------------------------------------------- */
 
-static void report(const struct ble_gap_disc_desc *d)
+static void report(const struct ble_gap_disc_desc *d, uint32_t gen)
 {
     ble_manager_adv_t adv;
 
@@ -120,7 +120,11 @@ static void report(const struct ble_gap_disc_desc *d)
 
     ble_manager_adv_cb_t cb = __atomic_load_n(&s_cb, __ATOMIC_SEQ_CST);
 
-    if (cb != NULL && d->length_data <= sizeof(adv.data))
+    /* only a report of the scan that runs: after a stop, a host reset or a
+       DISC_COMPLETE (the word is off or in a newer generation) nothing
+       reaches the callback, whatever the stack still delivers (2026-12-28) */
+    if (cb != NULL && d->length_data <= sizeof(adv.data) &&
+        blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
     {
         for (int i = 0; i < 6; i++)
         {
@@ -161,7 +165,7 @@ static int disc_event(struct ble_gap_event *event, void *arg)
 {
     if (event->type == BLE_GAP_EVENT_DISC)
     {
-        report(&event->disc);
+        report(&event->disc, (uint32_t)(uintptr_t)arg);
     }
     else if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
     {

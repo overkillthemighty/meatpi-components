@@ -845,7 +845,7 @@ sentence the binding passes on:
 | any other host error | ESP_FAIL | `the scan could not start (NimBLE error N)` |
 | the controller has no free activity | ESP_FAIL | `no free Bluetooth activity: a phone connection and advertising use them all` (the NimBLE code is in the log) |
 
-The order of the checks is the order of the table down to the last host-side ones, which are the answer of `ble_gap_disc()` (out of memory or the controller's memory capacity error is the activity sentence). A scan never outlives the host: the shutdown ends it under the same lock, and an event of an old scan (a late `DISC_COMPLETE`) finds another generation in the one state word and does nothing. A host reset ends the scan too and calls the listener; `on_sync` calls it again once the host is in sync. The profile check reads
+The order of the checks is the order of the table down to the last host-side ones, which are the answer of `ble_gap_disc()` (out of memory or the controller's memory capacity error is the activity sentence). A scan never outlives the host: the shutdown ends it under the same lock, and an event of an old scan (a late `DISC_COMPLETE`) finds another generation in the one state word and does nothing. A report is handed to the callback only while the word says that scan (its generation) runs: after a stop, a host reset or a completion nothing reaches it, so freeing what it feeds is safe even when no stop barrier was needed. A host reset ends the scan too and calls the listener; `on_sync` calls it again once the host is in sync. The profile check reads
 what the controller was started with (`blm_ctrl_applied()`), so a setting
 changed since the boot does not count until the restart.
 
@@ -860,7 +860,7 @@ data is internal: that is `addon_manager`'s PSRAM).
 
 Without Bluetooth in the build (`CONFIG_BT_ENABLED=n`) `ble_manager_off.c` stands in for the calls other components make: the scan answers ESP_ERR_NOT_SUPPORTED with `Bluetooth is not in this build`, `is_running` and `is_ready` are false, the profile `lean`, the listener a no-op.
 
-**Tests** (`host_test/main/test_scan.c`, 9 tests, 46 in the suite): the
+**Tests** (`host_test/main/test_scan.c`, 10 tests, 47 in the suite): the
 defaults (100/30, a short interval takes a window as long as itself), the
 bounds (20, 10240, 3; one past each; a window past the interval; a window
 alone past the default interval), every refusal in the order of the table,
