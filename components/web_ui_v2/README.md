@@ -2061,8 +2061,17 @@ button on each row (`POST /api/addons/<id>/disable`, `/enable`; after Enable the
 toast says it starts after a restart), the state in words ("Disabled by you",
 "Disabled after N crashes: <reason>", "Held by recovery" for the recovery
 hold, "Removed, gone after restart"), Uninstall and Delete in the page's `btn danger` style (red at rest and on hover, as the delete-selected button of Files; the ghost variant loses its red to `.btn.gh`), Disable absent for a refused add-on, and a hint that a newly
-installed add-on shows after a restart). The security log page has a word for
-the new `addon_state` event.
+installed add-on shows after a restart). 2026-12-28: a Settings button on each row opens
+the add-on's settings page in place of the list: `addons_settings.js` (loaded when the button is
+pressed) and `addons_fields.js` (the field kinds, loaded by the first). It reads the add-on's
+`ui.json` (`GET /api/addons/<id>/ui`; the format is in the addon_manager README, "The settings
+page (ui.json)"), its values and schema (`/api/settings/addon_<id>`), and lists the schema's
+fields by key when there is no `ui.json`. Groups, an Advanced fold, `show_if` live, chips for
+comma lists, a script picker (`/api/scripts`), a car value picker (`/api/autopid`), a table for
+numbered keys, a status line (`/api/events/status`), checks before Save (schema limits, UTF-8
+length, patterns), Save of the whole section (a PUT, after a fresh GET) and then "Saved. Restart
+the WiCAN to apply." with a Restart button, and a warning when leaving with unsaved changes.
+The security log page has a word for the new `addon_state` event.
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 

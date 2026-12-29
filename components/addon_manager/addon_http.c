@@ -24,7 +24,7 @@
  * @file addon_http.c
  * @brief GET /api/addons (and the routes of DELETE /api/addons/<id>, whose
  *        handler is addon_uninstall.c, and of POST ./disable and
- *        ./enable, addon_disable.c): every add-on the engine found, its
+ *        ./enable, addon_disable.c; GET ./ui, addon_ui.c): every add-on the engine found, its
  *        state, why it stopped, its PSRAM and its CPU duty, and what it offers the
  *        firmware (its statuses, actions, values and settings). Written
  *        without cJSON, one chunk an add-on.
@@ -149,6 +149,9 @@ esp_err_t addon_http_register(void)
     {
         { .uri = "/api/addons", .method = HTTP_GET,
           .handler = list_handler },
+        /* the settings page's ui.json (2026-12-28, addon_ui.c) */
+        { .uri = "/api/addons/*", .method = HTTP_GET,
+          .handler = addon_ui_handler },
         /* uninstall, and the saved settings (addon_uninstall.c) */
         { .uri = "/api/addons/*", .method = HTTP_DELETE,
           .handler = addon_delete_handler },

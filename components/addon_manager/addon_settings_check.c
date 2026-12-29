@@ -81,6 +81,7 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
         { "/settings", ADDON_ROUTE_SETTINGS },
         { "/disable", ADDON_ROUTE_DISABLE },    /* 2026-12-24 */
         { "/enable", ADDON_ROUTE_ENABLE },
+        { "/ui", ADDON_ROUTE_UI },              /* 2026-12-28 */
     };
 
     for (size_t i = 0; i < sizeof(TAILS) / sizeof(TAILS[0]); i++)
@@ -106,6 +107,32 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
     }
 
     return r;
+}
+
+int addon_ui_verdict(bool folder, bool file, size_t size,
+                     const char **sentence)
+{
+    *sentence = "";
+
+    if (!folder)
+    {
+        *sentence = ADDON_ERR_NO_ADDON;
+        return 404;
+    }
+
+    if (!file)
+    {
+        *sentence = ADDON_ERR_UI_NONE;
+        return 404;
+    }
+
+    if (size > ADDON_UI_MAX)
+    {
+        *sentence = ADDON_ERR_UI_BIG;
+        return 413;
+    }
+
+    return 0;
 }
 
 const char *addon_uninstall_query(const char *query, addon_settings_mode_t *mode)

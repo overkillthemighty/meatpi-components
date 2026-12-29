@@ -96,6 +96,8 @@ void test_logger_sd_permission_names(void);
 void test_uninstall_route(void);
 void test_uninstall_query(void);
 void test_uninstall_sentences(void);
+void test_ui_route(void);
+void test_ui_verdict(void);
 void test_leftover_pick(void);
 void test_settings_repair_clean_is_untouched(void);
 void test_settings_repair_drops_undeclared_keys(void);
@@ -200,6 +202,8 @@ void app_main(void)
     RUN_TEST(test_uninstall_route);
     RUN_TEST(test_uninstall_query);
     RUN_TEST(test_uninstall_sentences);
+    RUN_TEST(test_ui_route);
+    RUN_TEST(test_ui_verdict);
     RUN_TEST(test_leftover_pick);
     RUN_TEST(test_settings_repair_clean_is_untouched);
     RUN_TEST(test_settings_repair_drops_undeclared_keys);

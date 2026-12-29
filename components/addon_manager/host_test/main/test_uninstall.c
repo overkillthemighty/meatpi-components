@@ -330,3 +330,38 @@ void test_settings_repair_one_item_at_a_time(void)
     TEST_ASSERT_EQUAL_STRING("tagx", t.key[2]);
     cJSON_Delete(o);
 }
+
+/* ---- GET /api/addons/<id>/ui (2026-12-28) ------------------------------------- */
+
+void test_ui_route(void)
+{
+    route_is("/api/addons/mesh/ui", ADDON_ROUTE_UI, "mesh", "");
+    route_is("/api/addons/mesh/ui?x=1", ADDON_ROUTE_UI, "mesh", "x=1");
+    route_is("/api/addons/mesh/uix", ADDON_ROUTE_BAD, "", "");
+    route_is("/api/addons/mesh/ui/", ADDON_ROUTE_BAD, "", "");
+    route_is("/api/addons/mesh/ui/more", ADDON_ROUTE_BAD, "", "");
+    route_is("/api/addons/mesh/UI", ADDON_ROUTE_BAD, "", "");
+    /* the other tails still parse as before */
+    route_is("/api/addons/mesh/settings", ADDON_ROUTE_SETTINGS, "mesh", "");
+}
+
+void test_ui_verdict(void)
+{
+    const char *s = NULL;
+
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 2600, &s));
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 0, &s));
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, ADDON_UI_MAX, &s));
+
+    TEST_ASSERT_EQUAL(413, addon_ui_verdict(true, true, ADDON_UI_MAX + 1, &s));
+    TEST_ASSERT_EQUAL_STRING("ui.json is larger than 16 KB", s);
+
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(true, false, 0, &s));
+    TEST_ASSERT_EQUAL_STRING("this add-on has no ui.json", s);
+
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, false, 0, &s));
+    TEST_ASSERT_EQUAL_STRING("no add-on with this id", s);
+    /* no folder wins over a stale size */
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, true, 99999, &s));
+    TEST_ASSERT_EQUAL_STRING("no add-on with this id", s);
+}
