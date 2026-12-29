@@ -91,7 +91,7 @@ static bool s_recon;                        /* look at the scan again      */
 static uint32_t s_dirty;                    /* slots owed an on_state      */
 static bool s_has_state[ADDON_MAX];
 static int64_t s_state_ms[ADDON_MAX];
-static int64_t s_note_ms[ADDON_MAX];
+static int64_t s_note_ms[ADDON_MAX][2];   /* by addon_note_kind_t */
 static uint32_t s_reports[ADDON_MAX];
 static uint32_t s_dropped[ADDON_MAX];
 static uint32_t s_errors[ADDON_MAX];
@@ -165,19 +165,20 @@ void addon_ble_start_listening(void)
 
 /* ---- the scan ------------------------------------------------------------------- */
 
-void addon_ble_note(addon_slot_t *s, const char *fmt, ...)
+void addon_ble_note(addon_slot_t *s, addon_note_kind_t kind, const char *fmt,
+                    ...)
 {
     char line[80];
     va_list ap;
     uint8_t i = addon_slot_index(s);
     int64_t now = addon_now_ms();
 
-    if (s_note_ms[i] != 0 && now - s_note_ms[i] < NOTE_GAP_MS)
+    if (s_note_ms[i][kind] != 0 && now - s_note_ms[i][kind] < NOTE_GAP_MS)
     {
         return;
     }
 
-    s_note_ms[i] = now;
+    s_note_ms[i][kind] = now;
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
@@ -205,7 +206,8 @@ static void reconcile(void)
     char cur[BLE_MANAGER_SCAN_OWNER_LEN];
 
     if (s_sc != NULL &&
-        !(ble_manager_scanning(cur, sizeof(cur)) && strcmp(cur, s_name) == 0))
+        !addon_ble_scan_alive(ble_manager_scanning(cur, sizeof(cur)), cur,
+                              s_name))
     {
         ESP_LOGI(TAG, "%s: its Bluetooth scan has ended", s_name + 6);
         drop_scan();
@@ -241,7 +243,7 @@ const char *addon_ble_start(addon_slot_t *s, const addon_ble_scan_cfg_t *c)
         .interval_ms = c->interval_ms,
         .window_ms = c->window_ms,
         .active = false,
-        .dup_filter = true,
+        .dup_filter = c->dup_filter,
     };
 
     addon_bq_reset(&sc->q);
@@ -388,7 +390,7 @@ void addon_ble_push_state(bvm *vm)
     const char *profile = ble_manager_ram_profile();
 
     be_newobject(vm, "map");            /* the instance, then its .p */
-    kv_bool(vm, "enabled", ble_manager_is_running());
+    kv_bool(vm, "enabled", ble_manager_is_ready());   /* up and in sync */
     kv_bool(vm, "connected", ble_manager_is_connected());
     kv_bool(vm, "secured", ble_manager_is_secured());
     kv_bool(vm, "pairing", ble_manager_pairing_is_enabled());

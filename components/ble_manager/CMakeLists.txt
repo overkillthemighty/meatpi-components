@@ -35,7 +35,8 @@ if(CONFIG_BT_ENABLED)
         list(APPEND blm_srcs "ble_manager_gatt.c" "ble_manager_scan_stub.c")
     endif()
 else()
-    set(blm_srcs "")
+    # no Bluetooth: the calls addon_manager makes answer "not in this build"
+    set(blm_srcs "ble_manager_off.c")
 endif()
 
 idf_component_register(

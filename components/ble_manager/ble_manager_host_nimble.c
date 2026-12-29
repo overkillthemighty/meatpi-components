@@ -62,6 +62,7 @@ extern void ble_store_config_init(void);
 static const char *TAG = "ble_manager";
 
 static const char *s_dev_name;
+static bool s_synced;               /* the host is in sync (2026-12-28) */
 static uint8_t s_own_addr_type;
 
 /* ---- host sync: address, PHY preference, advertising sets ------------------------------- */
@@ -159,12 +160,24 @@ static void on_sync(void)
     {
         blm_adv_start();
     }
+
+    /* from here a scan can start: tell the listener (an add-on's on_state) */
+    __atomic_store_n(&s_synced, true, __ATOMIC_RELEASE);
+    blm_state_changed();
+}
+
+bool blm_gatt_synced(void)
+{
+    return __atomic_load_n(&s_synced, __ATOMIC_ACQUIRE);
 }
 
 static void on_reset(int reason)
 {
     ESP_LOGW(TAG, "NimBLE host reset (%d)", reason);
+    __atomic_store_n(&s_synced, false, __ATOMIC_RELEASE);
+    blm_scan_host_reset();
     blm_gap_link_lost();
+    blm_state_changed();                /* on_sync follows, and says it again */
 }
 
 /* ---- the host task ------------------------------------------------------------------------ */
@@ -243,6 +256,11 @@ static esp_err_t host_task_create(void)
     }
 
     return s_host_task != NULL ? ESP_OK : ESP_FAIL;
+}
+
+bool blm_gatt_on_host_task(void)
+{
+    return s_host_task != NULL && xTaskGetCurrentTaskHandle() == s_host_task;
 }
 
 static void host_task_wake(void)
@@ -416,6 +434,7 @@ esp_err_t blm_gatt_stack_up(const char *dev_name)
 
 void blm_gatt_stack_down(void)
 {
+    __atomic_store_n(&s_synced, false, __ATOMIC_RELEASE);
     if (nimble_port_stop() == 0)
     {
         host_task_join(); /* the host task parked: past its last port call */

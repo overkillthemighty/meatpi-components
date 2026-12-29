@@ -140,6 +140,38 @@ void test_ble_queue_order_survives_a_wrap(void)
     TEST_ASSERT_EQUAL(3, out.addr[5]);
 }
 
+/* deliveries polled every millisecond for @p secs seconds at @p per_s: no
+   window of a second (t - 1000, t] holds more than per_s, and the run
+   delivers close to per_s a second */
+static int run_rate(unsigned per_s, int secs, int64_t t0)
+{
+    static int64_t at[2000];
+    addon_brate_t r;
+    int n = 0;
+    int lo = 0;
+
+    memset(&r, 0, sizeof(r));
+
+    for (int ms = 0; ms < secs * 1000; ms++)
+    {
+        int64_t t = t0 + ms;
+
+        if (addon_brate_take(&r, t, per_s))
+        {
+            at[n++] = t;
+        }
+
+        while (at[lo] <= t - 1000 && lo < n)
+        {
+            lo++;
+        }
+
+        TEST_ASSERT_TRUE_MESSAGE(n - lo <= (int)per_s, "a second held too many");
+    }
+
+    return n;
+}
+
 void test_ble_rate_limit(void)
 {
     addon_brate_t r;
@@ -147,47 +179,29 @@ void test_ble_rate_limit(void)
 
     memset(&r, 0, sizeof(r));
 
-    /* 10 a second: a full second's worth at first, then one per 100 ms */
-    int n = 0;
-
-    while (addon_brate_take(&r, t, 10))
-    {
-        n++;
-    }
-
-    TEST_ASSERT_EQUAL(10, n);
+    /* 10 a second: one at first, then one per 100 ms, no burst */
+    TEST_ASSERT_EQUAL(0, addon_brate_wait_ms(&r, t, 10));
+    TEST_ASSERT_TRUE(addon_brate_take(&r, t, 10));
+    TEST_ASSERT_FALSE(addon_brate_take(&r, t, 10));
     TEST_ASSERT_EQUAL(100, addon_brate_wait_ms(&r, t, 10));
     TEST_ASSERT_EQUAL(50, addon_brate_wait_ms(&r, t + 50, 10));
     TEST_ASSERT_FALSE(addon_brate_take(&r, t + 99, 10));
     TEST_ASSERT_TRUE(addon_brate_take(&r, t + 100, 10));
     TEST_ASSERT_FALSE(addon_brate_take(&r, t + 100, 10));
 
-    /* a quiet second fills it again, no more than a second's worth */
+    /* a quiet minute fills one token, not a second's worth */
     t += 60000;
-    n = 0;
-
-    while (addon_brate_take(&r, t, 10))
-    {
-        n++;
-    }
-
-    TEST_ASSERT_EQUAL(10, n);
+    TEST_ASSERT_TRUE(addon_brate_take(&r, t, 10));
+    TEST_ASSERT_FALSE(addon_brate_take(&r, t, 10));
+    TEST_ASSERT_FALSE(addon_brate_take(&r, t + 50, 10));
     TEST_ASSERT_EQUAL(0, addon_brate_wait_ms(&r, t + 1000, 10));
 
-    /* over a long run: 5 seconds at 20 a second are 100 reports (plus
-       the burst) */
-    memset(&r, 0, sizeof(r));
-    n = 0;
-
-    for (int ms = 0; ms < 5000; ms++)
-    {
-        while (addon_brate_take(&r, 100 + ms, 20))
-        {
-            n++;
-        }
-    }
-
-    TEST_ASSERT_INT_WITHIN(2, 120, n);
+    /* no second ever holds more than the rate, and a long run gets it */
+    TEST_ASSERT_INT_WITHIN(1, 100, run_rate(20, 5, 100));   /* 5 s at 20 */
+    TEST_ASSERT_INT_WITHIN(1, 50, run_rate(10, 5, 100));
+    TEST_ASSERT_INT_WITHIN(1, 15, run_rate(3, 5, 100));     /* 333.3 ms */
+    TEST_ASSERT_INT_WITHIN(1, 5, run_rate(1, 5, 100));
+    TEST_ASSERT_INT_WITHIN(1, 7, run_rate(7, 1, 12345));
 }
 
 void test_ble_rate_bounds(void)
@@ -201,15 +215,9 @@ void test_ble_rate_bounds(void)
     TEST_ASSERT_EQUAL(1000, addon_brate_wait_ms(&r, 5, 0));
 
     memset(&r, 0, sizeof(r));
-
-    int n = 0;
-
-    while (addon_brate_take(&r, 5, 1000))
-    {
-        n++;
-    }
-
-    TEST_ASSERT_EQUAL(ADDON_BLE_RATE_MAX, n);
+    TEST_ASSERT_TRUE(addon_brate_take(&r, 5, 1000));
+    TEST_ASSERT_FALSE(addon_brate_take(&r, 5, 1000));
+    TEST_ASSERT_EQUAL(50, addon_brate_wait_ms(&r, 5, 1000));  /* 20 a second */
 
     /* a clock that did not move, or went back, gives nothing */
     TEST_ASSERT_FALSE(addon_brate_take(&r, 5, 20));
@@ -224,4 +232,17 @@ void test_ble_state_coalescing(void)
     TEST_ASSERT_EQUAL(0, addon_ble_state_wait_ms(5000, 5100));
     TEST_ASSERT_EQUAL(0, addon_ble_state_wait_ms(5000, 9000));
     TEST_ASSERT_TRUE(addon_ble_state_wait_ms(5000, 4000) <= 1100);  /* a clock back */
+}
+
+void test_ble_scan_alive(void)
+{
+    /* Bluetooth went off: no scan runs, whoever owned it */
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(false, "", "addon:a"));
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(false, "addon:a", "addon:a"));
+    /* another owner's, or a name that only starts the same */
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(true, "addon:b", "addon:a"));
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(true, "addon:ab", "addon:a"));
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(true, "addon:a", "addon:ab"));
+    TEST_ASSERT_FALSE(addon_ble_scan_alive(true, NULL, "addon:a"));
+    TEST_ASSERT_TRUE(addon_ble_scan_alive(true, "addon:a", "addon:a"));
 }

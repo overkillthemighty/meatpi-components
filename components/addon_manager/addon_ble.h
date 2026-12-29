@@ -119,6 +119,35 @@ void addon_ble_filter_init(addon_ble_filter_t *f);
 bool addon_ble_match(const addon_ble_filter_t *f, const addon_ad_t *ad,
                      const uint8_t *raw, int8_t rssi);
 
+/* ---- the options of ble.scan (addon_ble_core.c, pure): each check answers
+ *      true or the sentence that the binding raises -------------------------- */
+
+typedef enum
+{
+    ADDON_BO_INT = 0,           /* a whole number: not a fraction          */
+    ADDON_BO_BOOL,
+    ADDON_BO_LIST,
+    ADDON_BO_TEXT,
+} addon_bo_kind_t;
+
+#define ADDON_BO_MSG 80
+
+/** The sentence for @p key given as something other than @p kind. */
+void addon_ble_opt_type_msg(char *out, size_t n, const char *key,
+                            addon_bo_kind_t kind);
+/** interval_ms, window_ms, mfg, rssi_min or max_rate within its range. */
+bool addon_ble_opt_int_ok(const char *key, int64_t v, char *err, size_t n);
+/** @p window_ms within the interval (@p interval_ms 0: the default). */
+bool addon_ble_opt_window_ok(uint16_t interval_ms, uint16_t window_ms,
+                             char *err, size_t n);
+/** uuids (4) or name_prefix (15 characters) of @p count. */
+bool addon_ble_opt_count_ok(const char *key, size_t count, char *err, size_t n);
+void addon_ble_opt_uuid_msg(char *out, size_t n);
+
+/** The scan @p name (ble_manager's owner) is the one that runs: Bluetooth
+ *  says a scan runs (@p on) and @p cur_owner is @p name. */
+bool addon_ble_scan_alive(bool on, const char *cur_owner, const char *name);
+
 /* ---- the report table and the delivery rate (pure) ----------------------- */
 
 #define ADDON_BQ_SLOTS      16
@@ -165,7 +194,9 @@ typedef struct
 } addon_brate_t;
 
 /** A report may be delivered at @p now_ms (@p per_s a second, 1 to
- *  ADDON_BLE_RATE_MAX; bursts of a second's worth), and is counted. */
+ *  ADDON_BLE_RATE_MAX), and is counted. The bucket holds one token and
+ *  starts with one, so no window of a second holds more than @p per_s
+ *  deliveries (2026-12-28; it held a second's worth before). */
 bool addon_brate_take(addon_brate_t *r, int64_t now_ms, unsigned per_s);
 
 /** Milliseconds until a report may be delivered (0: now). */
@@ -184,6 +215,8 @@ typedef struct
     uint16_t           window_ms;       /* 0: the default                  */
     addon_ble_filter_t filter;
     uint8_t            max_rate;        /* reports a second, 1..20         */
+    bool               dup_filter;      /* the controller's duplicate filter:
+                                           false for an add-on by default   */
 } addon_ble_scan_cfg_t;
 
 /** Start @p s's scan. NULL, or the sentence of why not (the arbiter's, or
@@ -204,9 +237,15 @@ void addon_ble_push_state(struct bvm *vm);
 void addon_ble_handler(struct bvm *vm, addon_slot_t *s, const char *key,
                        int arg);
 
-/** A W line of @p s about its scan, one in 10 s at most. */
-void addon_ble_note(addon_slot_t *s, const char *fmt, ...)
-    __attribute__((format(printf, 2, 3)));
+/** A W line of @p s about its scan, one in 10 s at most of each kind. */
+typedef enum
+{
+    ADDON_NOTE_REFUSED = 0,     /* a scan refused                          */
+    ADDON_NOTE_RUN,             /* a scan started or stopped               */
+} addon_note_kind_t;
+
+void addon_ble_note(addon_slot_t *s, addon_note_kind_t kind, const char *fmt,
+                    ...) __attribute__((format(printf, 3, 4)));
 
 /** At addon_manager_start: listens to ble_manager when an add-on holds a
  *  ble permission. */

@@ -25,7 +25,8 @@
  * @brief The `ble` binding (2026-12-28), registered only with the
  *        permission `ble.state` or `ble.scan` (addon_ble.c holds the scan):
  *
- *   ble.state() -> map                  enabled (Bluetooth runs), connected,
+ *   ble.state() -> map                  enabled (Bluetooth is up and its host
+ *                       in sync: a scan can start), connected,
  *                       secured, pairing (open), scanning (anyone's), profile
  *                       ("lean", "full" or "custom")
  *   ble.on_state(fn)                    fn(state) when it changes; one call
@@ -34,7 +35,9 @@
  *   ble.scan([opts,] fn) -> true | nil  `ble.scan` only. fn(adv) per report;
  *                       nil when refused, with a W line saying why. opts:
  *                       interval_ms 20..10240 (100), window_ms 3..interval
- *                       (30), uuids (up to 4 texts: "180F" or 128 bit), mfg
+ *                       (30), dup_filter (false: the controller's
+ *                       duplicate filter, on it reports each device once
+ *                       per scan), uuids (up to 4 texts: "180F" or 128 bit), mfg
  *                       (a company id), name_prefix (15 characters),
  *                       rssi_min (dBm), max_rate (1..20 a second, 10). Every
  *                       filter set must match; none: every report. adv:
@@ -111,18 +114,23 @@ static bool opt_push(bvm *vm, const char *key)
     return !be_isnil(vm, -1);
 }
 
-static void bad(bvm *vm, const char *kind, const char *key, const char *what)
+static void bad(bvm *vm, const char *kind, const char *msg)
 {
-    char msg[64];
-
-    snprintf(msg, sizeof(msg), "ble.scan: %s %s", key, what);
     be_raise(vm, kind, msg);
 }
 
-/* an int option within [lo, hi]; true when given */
-static bool opt_int(bvm *vm, bool has, const char *key, int64_t lo, int64_t hi,
-                    int64_t *out)
+static void bad_type(bvm *vm, const char *key, addon_bo_kind_t k)
 {
+    char msg[ADDON_BO_MSG];
+
+    addon_ble_opt_type_msg(msg, sizeof(msg), key, k);
+    bad(vm, "type_error", msg);
+}
+
+/* an int option; true when given (a range is checked by the caller) */
+static bool opt_int(bvm *vm, bool has, const char *key, int64_t *out)
+{
+    char msg[ADDON_BO_MSG];
     bool given = has && opt_push(vm, key);
 
     if (!given)
@@ -137,25 +145,41 @@ static bool opt_int(bvm *vm, bool has, const char *key, int64_t lo, int64_t hi,
 
     if (!be_isint(vm, -1))
     {
-        bad(vm, "type_error", key, "must be an integer");
+        bad_type(vm, key, ADDON_BO_INT);     /* a fraction is no integer */
     }
 
     *out = be_toint(vm, -1);
     be_pop(vm, 3);
 
-    if (*out < lo || *out > hi)
+    if (!addon_ble_opt_int_ok(key, *out, msg, sizeof(msg)))
     {
-        char what[40];
-
-        snprintf(what, sizeof(what), "must be %d..%d", (int)lo, (int)hi);
-        bad(vm, "value_error", key, what);
+        bad(vm, "value_error", msg);
     }
 
     return true;
 }
 
+static void opt_dup(bvm *vm, bool *out)
+{
+    if (!opt_push(vm, "dup_filter"))
+    {
+        be_pop(vm, 3);
+        return;
+    }
+
+    if (!be_isbool(vm, -1))
+    {
+        bad_type(vm, "dup_filter", ADDON_BO_BOOL);
+    }
+
+    *out = be_tobool(vm, -1);
+    be_pop(vm, 3);
+}
+
 static void opt_uuids(bvm *vm, addon_ble_filter_t *f)
 {
+    char msg[ADDON_BO_MSG];
+
     if (!opt_push(vm, "uuids"))
     {
         be_pop(vm, 3);
@@ -164,16 +188,16 @@ static void opt_uuids(bvm *vm, addon_ble_filter_t *f)
 
     if (!be_islistinstance(vm, -1))
     {
-        bad(vm, "type_error", "uuids", "must be a list of texts");
+        bad_type(vm, "uuids", ADDON_BO_LIST);
     }
 
     be_getmember(vm, -1, ".p");
 
     int n = be_data_size(vm, -1);
 
-    if (n > ADDON_BLE_F_UUIDS)
+    if (!addon_ble_opt_count_ok("uuids", (size_t)n, msg, sizeof(msg)))
     {
-        bad(vm, "value_error", "uuids", "holds 4 at most");
+        bad(vm, "value_error", msg);
     }
 
     for (int i = 0; i < n; i++)
@@ -184,7 +208,8 @@ static void opt_uuids(bvm *vm, addon_ble_filter_t *f)
         if (!be_isstring(vm, -1) ||
             !addon_uuid_parse(be_tostring(vm, -1), &f->uuid[f->n_uuids]))
         {
-            bad(vm, "value_error", "uuids", "holds a text that is not a UUID");
+            addon_ble_opt_uuid_msg(msg, sizeof(msg));
+            bad(vm, "value_error", msg);
         }
 
         f->n_uuids++;
@@ -196,6 +221,8 @@ static void opt_uuids(bvm *vm, addon_ble_filter_t *f)
 
 static void opt_prefix(bvm *vm, addon_ble_filter_t *f)
 {
+    char msg[ADDON_BO_MSG];
+
     if (!opt_push(vm, "name_prefix"))
     {
         be_pop(vm, 3);
@@ -204,14 +231,14 @@ static void opt_prefix(bvm *vm, addon_ble_filter_t *f)
 
     if (!be_isstring(vm, -1))
     {
-        bad(vm, "type_error", "name_prefix", "must be a text");
+        bad_type(vm, "name_prefix", ADDON_BO_TEXT);
     }
 
     size_t n = (size_t)be_strlen(vm, -1);
 
-    if (n > ADDON_BLE_PREFIX)
+    if (!addon_ble_opt_count_ok("name_prefix", n, msg, sizeof(msg)))
     {
-        bad(vm, "value_error", "name_prefix", "holds 15 characters at most");
+        bad(vm, "value_error", msg);
     }
 
     memcpy(f->prefix, be_tostring(vm, -1), n);
@@ -240,39 +267,43 @@ static int m_scan(bvm *vm)
     addon_ble_filter_init(&c.filter);
     c.max_rate = ADDON_BLE_RATE_DEF;
 
-    if (opt_int(vm, has, "interval_ms", 20, 10240, &v))
+    char msg[ADDON_BO_MSG];
+
+    if (opt_int(vm, has, "interval_ms", &v))
     {
         c.interval_ms = (uint16_t)v;
     }
 
-    if (opt_int(vm, has, "window_ms", 3, 10240, &v))
+    if (opt_int(vm, has, "window_ms", &v))
     {
         c.window_ms = (uint16_t)v;
 
-        if (c.window_ms > (c.interval_ms != 0 ? c.interval_ms : 100))
+        if (!addon_ble_opt_window_ok(c.interval_ms, c.window_ms, msg,
+                                     sizeof(msg)))
         {
-            bad(vm, "value_error", "window_ms", "is longer than interval_ms");
+            bad(vm, "value_error", msg);
         }
     }
 
-    if (opt_int(vm, has, "mfg", 0, 0xFFFF, &v))
+    if (opt_int(vm, has, "mfg", &v))
     {
         c.filter.mfg = (int32_t)v;
     }
 
-    if (opt_int(vm, has, "rssi_min", -127, 20, &v))
+    if (opt_int(vm, has, "rssi_min", &v))
     {
         c.filter.has_rssi = true;
         c.filter.rssi_min = (int8_t)v;
     }
 
-    if (opt_int(vm, has, "max_rate", 1, ADDON_BLE_RATE_MAX, &v))
+    if (opt_int(vm, has, "max_rate", &v))
     {
         c.max_rate = (uint8_t)v;
     }
 
     if (has)
     {
+        opt_dup(vm, &c.dup_filter);
         opt_uuids(vm, &c.filter);
         opt_prefix(vm, &c.filter);
     }
@@ -281,12 +312,13 @@ static int m_scan(bvm *vm)
 
     if (why != NULL)
     {
-        addon_ble_note(s, "ble.scan refused: %s", why);
+        addon_ble_note(s, ADDON_NOTE_REFUSED, "ble.scan refused: %s", why);
         be_return_nil(vm);
     }
 
     addon_ble_handler(vm, s, "adv", fn);
-    addon_ble_note(s, "ble scan started (%u reports a second at most)",
+    addon_ble_note(s, ADDON_NOTE_RUN,
+                   "ble scan started (%u reports a second at most)",
                    (unsigned)c.max_rate);
     be_pushbool(vm, true);
     be_return(vm);
@@ -300,7 +332,7 @@ static int m_scan_stop(bvm *vm)
     if (was)
     {
         addon_ble_handler(vm, s, "adv", 0);
-        addon_ble_note(s, "ble scan stopped");
+        addon_ble_note(s, ADDON_NOTE_RUN, "ble scan stopped");
     }
 
     be_pushbool(vm, was);

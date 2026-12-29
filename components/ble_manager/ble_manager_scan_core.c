@@ -27,6 +27,7 @@
  *        units. No stack: host-tested (test_scan.c). The arbiter itself,
  *        which talks to NimBLE, is ble_manager_scan.c.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "ble_manager_private.h"
@@ -43,8 +44,13 @@
 #define S_NO_ACT  "no free Bluetooth activity: a phone connection and " \
                   "advertising use them all"
 #define S_READY   "Bluetooth is starting: try again in a moment"
+#define S_STOP    "Bluetooth is stopping"
+#define S_ALREADY "a scan is already running in the controller"
+#define S_HBUSY   "Bluetooth is busy (a connection is being set up): try again " \
+                  "in a moment"
 
-blm_scan_verdict_t blm_scan_check(bool running, uint16_t scan_cache,
+blm_scan_verdict_t blm_scan_check(bool running, bool stopping,
+                                  uint16_t scan_cache,
                                   const char *cur_owner, const char *owner,
                                   const ble_manager_scan_params_t *p,
                                   ble_manager_scan_params_t *out)
@@ -65,6 +71,11 @@ blm_scan_verdict_t blm_scan_check(bool running, uint16_t scan_cache,
     if (!running)
     {
         return BLM_SCAN_E_OFF;
+    }
+
+    if (stopping)
+    {
+        return BLM_SCAN_E_STOPPING;
     }
 
     if (scan_cache == 0)
@@ -123,8 +134,16 @@ const char *blm_scan_sentence(blm_scan_verdict_t v)
         case BLM_SCAN_E_SELF:      return S_SELF;
         case BLM_SCAN_E_NO_ACT:    return S_NO_ACT;
         case BLM_SCAN_E_NOT_READY: return S_READY;
+        case BLM_SCAN_E_STOPPING:  return S_STOP;
+        case BLM_SCAN_E_ALREADY:   return S_ALREADY;
+        case BLM_SCAN_E_HOST_BUSY: return S_HBUSY;
         default:                   return "";
     }
+}
+
+void blm_scan_other_sentence(int rc, char *out, size_t cap)
+{
+    snprintf(out, cap, "the scan could not start (NimBLE error %d)", rc);
 }
 
 esp_err_t blm_scan_esp_err(blm_scan_verdict_t v)
@@ -136,7 +155,8 @@ esp_err_t blm_scan_esp_err(blm_scan_verdict_t v)
         case BLM_SCAN_E_PARAMS:    return ESP_ERR_INVALID_ARG;
         case BLM_SCAN_E_PROFILE:
         case BLM_SCAN_E_ACTIVE:    return ESP_ERR_NOT_SUPPORTED;
-        case BLM_SCAN_E_NO_ACT:    return ESP_FAIL;
+        case BLM_SCAN_E_NO_ACT:
+        case BLM_SCAN_E_OTHER:     return ESP_FAIL;
         default:                   return ESP_ERR_INVALID_STATE;
     }
 }
@@ -145,3 +165,37 @@ uint16_t blm_scan_units(uint16_t ms)
 {
     return (uint16_t)(((uint32_t)ms * 8u) / 5u);    /* ms / 0.625 */
 }
+
+/* ---- the scan word ---------------------------------------------------------- */
+
+uint32_t blm_scan_word_gen(uint32_t w)
+{
+    return w >> 1;
+}
+
+bool blm_scan_word_on(uint32_t w)
+{
+    return (w & 1u) != 0;
+}
+
+uint32_t blm_scan_word_start(uint32_t w)
+{
+    return BLM_SCAN_WORD(blm_scan_word_gen(w) + 1, true);
+}
+
+uint32_t blm_scan_word_stop(uint32_t w)
+{
+    return BLM_SCAN_WORD(blm_scan_word_gen(w) + 1, false);
+}
+
+bool blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out)
+{
+    if (!blm_scan_word_on(w) || blm_scan_word_gen(w) != gen)
+    {
+        return false;
+    }
+
+    *out = BLM_SCAN_WORD(gen, false);
+    return true;
+}
+

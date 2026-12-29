@@ -28,6 +28,7 @@
  */
 #include "addon_ble.h"
 
+#include <stdio.h>
 #include <string.h>
 
 void addon_ble_filter_init(addon_ble_filter_t *f)
@@ -144,7 +145,8 @@ bool addon_bq_take(addon_bq_t *q, addon_ble_rep_t *out)
 {
     int at = -1;
 
-    /* the oldest: the smallest distance behind next_seq (a wrap is fine) */
+    /* the oldest: the one furthest behind next_seq, the largest distance
+       (a wrap of the count is fine) */
     for (int i = 0; i < ADDON_BQ_SLOTS; i++)
     {
         if (q->used[i] &&
@@ -186,11 +188,13 @@ static unsigned clamp_rate(unsigned per_s)
                                                       : per_s;
 }
 
-/* the tokens (x 1000) at @p now_ms, a full second's worth at first */
+/* the tokens (x 1000) at @p now_ms. The bucket holds one token and starts
+   with it: refilling at per_s a second it gives at most per_s deliveries
+   in any window of a second */
 static uint32_t tokens_at(const addon_brate_t *r, int64_t now_ms,
                           unsigned per_s)
 {
-    const uint32_t full = per_s * 1000u;
+    const uint32_t full = 1000u;
 
     if (r->last_ms == 0)
     {
@@ -245,3 +249,92 @@ uint32_t addon_ble_state_wait_ms(int64_t last_ms, int64_t now_ms)
 
     return (uint32_t)(last_ms + ADDON_BLE_STATE_GAP_MS - now_ms);
 }
+
+/* ---- the options of ble.scan ------------------------------------------------- */
+
+typedef struct
+{
+    const char *key;
+    int32_t lo, hi;
+} int_opt_t;
+
+static const int_opt_t INT_OPTS[] =
+{
+    { "interval_ms", 20, 10240 },
+    { "window_ms", 3, 10240 },
+    { "mfg", 0, 0xFFFF },
+    { "rssi_min", -127, 20 },
+    { "max_rate", 1, ADDON_BLE_RATE_MAX },
+};
+
+void addon_ble_opt_type_msg(char *out, size_t n, const char *key,
+                            addon_bo_kind_t kind)
+{
+    static const char *const WHAT[] =
+    {
+        [ADDON_BO_INT] = "an integer",
+        [ADDON_BO_BOOL] = "true or false",
+        [ADDON_BO_LIST] = "a list of texts",
+        [ADDON_BO_TEXT] = "a text",
+    };
+
+    snprintf(out, n, "ble.scan: %s must be %s", key, WHAT[kind]);
+}
+
+bool addon_ble_opt_int_ok(const char *key, int64_t v, char *err, size_t n)
+{
+    for (size_t i = 0; i < sizeof(INT_OPTS) / sizeof(INT_OPTS[0]); i++)
+    {
+        if (strcmp(key, INT_OPTS[i].key) == 0 &&
+            (v < INT_OPTS[i].lo || v > INT_OPTS[i].hi))
+        {
+            snprintf(err, n, "ble.scan: %s must be %d..%d", key,
+                     (int)INT_OPTS[i].lo, (int)INT_OPTS[i].hi);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool addon_ble_opt_window_ok(uint16_t interval_ms, uint16_t window_ms,
+                             char *err, size_t n)
+{
+    if (window_ms > (interval_ms != 0 ? interval_ms
+                                      : 100))
+    {
+        snprintf(err, n, "ble.scan: window_ms is longer than interval_ms");
+        return false;
+    }
+
+    return true;
+}
+
+bool addon_ble_opt_count_ok(const char *key, size_t count, char *err, size_t n)
+{
+    if (strcmp(key, "uuids") == 0 && count > ADDON_BLE_F_UUIDS)
+    {
+        snprintf(err, n, "ble.scan: uuids holds 4 at most");
+        return false;
+    }
+
+    if (strcmp(key, "name_prefix") == 0 && count > ADDON_BLE_PREFIX)
+    {
+        snprintf(err, n, "ble.scan: name_prefix holds 15 characters at most");
+        return false;
+    }
+
+    return true;
+}
+
+void addon_ble_opt_uuid_msg(char *out, size_t n)
+{
+    snprintf(out, n, "ble.scan: uuids holds a text that is not a UUID");
+}
+
+bool addon_ble_scan_alive(bool on, const char *cur_owner, const char *name)
+{
+    return on && cur_owner != NULL && name != NULL &&
+           strcmp(cur_owner, name) == 0;
+}
+

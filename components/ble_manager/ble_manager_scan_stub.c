@@ -37,6 +37,24 @@ void blm_scan_stack_down(void)
 {
 }
 
+void blm_scan_stack_up(void)
+{
+}
+
+void blm_scan_host_reset(void)
+{
+}
+
+bool blm_gatt_synced(void)
+{
+    return true;
+}
+
+bool blm_gatt_on_host_task(void)
+{
+    return false;
+}
+
 esp_err_t ble_manager_scan_start(const char *owner,
                                  const ble_manager_scan_params_t *p,
                                  ble_manager_adv_cb_t cb, void *ctx)

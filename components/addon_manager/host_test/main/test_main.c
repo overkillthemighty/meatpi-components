@@ -139,6 +139,8 @@ void test_ble_queue_order_survives_a_wrap(void);
 void test_ble_rate_limit(void);
 void test_ble_rate_bounds(void);
 void test_ble_state_coalescing(void);
+void test_ble_scan_alive(void);
+void test_ble_options(void);
 
 void setUp(void)
 {
@@ -258,5 +260,7 @@ void app_main(void)
     RUN_TEST(test_ble_rate_limit);
     RUN_TEST(test_ble_rate_bounds);
     RUN_TEST(test_ble_state_coalescing);
+    RUN_TEST(test_ble_scan_alive);
+    RUN_TEST(test_ble_options);
     UNITY_END();
 }

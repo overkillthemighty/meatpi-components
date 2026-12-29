@@ -648,7 +648,9 @@ on this interface: the advertising, the services, the security and the
 phone's link are as above, and a scan never stops them. It needs the full
 or custom memory profile with a scan cache (`ble_ram_profile`, then a
 restart): on the lean profile the controller is started with scanning off
-and a request for a scan is refused. A scan can cost the link some air
+and a request for a scan is refused. By default (duplicate filter on) each device is reported once per scan;
+with it off the host task handles every advertisement in range, which costs
+CPU time in a busy place. A scan can cost the link some air
 time (one controller activity of its own, 100 ms interval and 30 ms window
 by default): an app that wants every connection event can ask the owner of
 the scan for a smaller window. `GET /api/ble` says `scanning` and

@@ -3,7 +3,7 @@
 Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 `ble_manager_pairguard.c`, `ble_manager_scan_core.c`: no BT stack) on the IDF **linux** target. Runs on the bench Pi via `.\test.ps1 host ble_manager`.
 
-## What is covered (43 tests)
+## What is covered (46 tests)
 
 - Legacy TX packing math: packets-needed round-up (partial packet costs
   one), zero-max guard.
@@ -56,10 +56,11 @@ Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
   and the owner's close ends it; the first pairing uses an opening up, a
   second one finds it closed; without a window an opening has no end and
   a pairing does not close it.
-- The scan arbiter's judgement (`test_scan.c`, 2026-12-28, 6 tests): the
+- The scan arbiter's judgement (`test_scan.c`, 2026-12-28, 9 tests): the
   defaults, the bounds of the interval and window, every refusal with its
   exact sentence and error code, the order of the checks, the controller's
-  0.625 ms units.
+  0.625 ms units; the stopping refusal, the host-error sentences and the
+  generation word that keeps a late completion from ending a newer scan.
 
 ## Expected result
 

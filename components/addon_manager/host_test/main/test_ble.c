@@ -476,3 +476,58 @@ void test_ble_list_fields(void)
     buf[o.len] = '\0';
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"ble\":{\"scanning\":false"));
 }
+
+/* ---- the options of ble.scan ---------------------------------------------------- */
+
+void test_ble_options(void)
+{
+    char e[ADDON_BO_MSG];
+
+    /* every range at its edges, and the sentence one past each */
+    static const struct { const char *key; int64_t lo, hi; } R[] =
+    {
+        { "interval_ms", 20, 10240 }, { "window_ms", 3, 10240 },
+        { "mfg", 0, 65535 }, { "rssi_min", -127, 20 }, { "max_rate", 1, 20 },
+    };
+
+    for (size_t i = 0; i < sizeof(R) / sizeof(R[0]); i++)
+    {
+        char want[ADDON_BO_MSG];
+
+        TEST_ASSERT_TRUE(addon_ble_opt_int_ok(R[i].key, R[i].lo, e, sizeof(e)));
+        TEST_ASSERT_TRUE(addon_ble_opt_int_ok(R[i].key, R[i].hi, e, sizeof(e)));
+        snprintf(want, sizeof(want), "ble.scan: %s must be %d..%d", R[i].key,
+                 (int)R[i].lo, (int)R[i].hi);
+        TEST_ASSERT_FALSE(addon_ble_opt_int_ok(R[i].key, R[i].lo - 1, e, sizeof(e)));
+        TEST_ASSERT_EQUAL_STRING(want, e);
+        TEST_ASSERT_FALSE(addon_ble_opt_int_ok(R[i].key, R[i].hi + 1, e, sizeof(e)));
+        TEST_ASSERT_EQUAL_STRING(want, e);
+    }
+
+    /* a window past the interval, or past the default interval alone */
+    TEST_ASSERT_TRUE(addon_ble_opt_window_ok(200, 200, e, sizeof(e)));
+    TEST_ASSERT_TRUE(addon_ble_opt_window_ok(0, 100, e, sizeof(e)));
+    TEST_ASSERT_FALSE(addon_ble_opt_window_ok(200, 201, e, sizeof(e)));
+    TEST_ASSERT_EQUAL_STRING("ble.scan: window_ms is longer than interval_ms", e);
+    TEST_ASSERT_FALSE(addon_ble_opt_window_ok(0, 101, e, sizeof(e)));
+
+    /* more than 4 UUIDs, a 16 character prefix */
+    TEST_ASSERT_TRUE(addon_ble_opt_count_ok("uuids", 4, e, sizeof(e)));
+    TEST_ASSERT_FALSE(addon_ble_opt_count_ok("uuids", 5, e, sizeof(e)));
+    TEST_ASSERT_EQUAL_STRING("ble.scan: uuids holds 4 at most", e);
+    TEST_ASSERT_TRUE(addon_ble_opt_count_ok("name_prefix", 15, e, sizeof(e)));
+    TEST_ASSERT_FALSE(addon_ble_opt_count_ok("name_prefix", 16, e, sizeof(e)));
+    TEST_ASSERT_EQUAL_STRING("ble.scan: name_prefix holds 15 characters at most", e);
+    addon_ble_opt_uuid_msg(e, sizeof(e));
+    TEST_ASSERT_EQUAL_STRING("ble.scan: uuids holds a text that is not a UUID", e);
+
+    /* a wrong kind: a fraction is no integer, dup_filter is a bool */
+    addon_ble_opt_type_msg(e, sizeof(e), "interval_ms", ADDON_BO_INT);
+    TEST_ASSERT_EQUAL_STRING("ble.scan: interval_ms must be an integer", e);
+    addon_ble_opt_type_msg(e, sizeof(e), "dup_filter", ADDON_BO_BOOL);
+    TEST_ASSERT_EQUAL_STRING("ble.scan: dup_filter must be true or false", e);
+    addon_ble_opt_type_msg(e, sizeof(e), "uuids", ADDON_BO_LIST);
+    TEST_ASSERT_EQUAL_STRING("ble.scan: uuids must be a list of texts", e);
+    addon_ble_opt_type_msg(e, sizeof(e), "name_prefix", ADDON_BO_TEXT);
+    TEST_ASSERT_EQUAL_STRING("ble.scan: name_prefix must be a text", e);
+}

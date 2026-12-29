@@ -810,12 +810,12 @@ caller only binds this API (`ble_manager.h`):
 
 | Call | What |
 |---|---|
-| `ble_manager_scan_start(owner, params, cb, ctx)` | the scan, for `owner` (a name, `addon:<id>`, 23 characters at most). `params`: `interval_ms` and `window_ms` (0 = 100 and 30; interval 20..10240, window 3..interval), `active` (v1: false only), `dup_filter` (the controller's duplicate filter). `cb(adv, ctx)` runs on the NimBLE host task for every report, inline: it must copy and wake, never wait |
-| `ble_manager_scan_stop(owner)` | ends it. A barrier: when it returns `cb` is not running and is never called again. ESP_OK when `owner` has no scan, ESP_ERR_INVALID_STATE when another owner has. Never from the host task |
+| `ble_manager_scan_start(owner, params, cb, ctx)` | the scan, for `owner` (a name, `addon:<id>`, 23 characters at most). `params`: `interval_ms` and `window_ms` (0 = 100 and 30; interval 20..10240, window 3..interval), `active` (v1: false only), `dup_filter` (the controller's duplicate filter: **on, this build reports each device once per scan** (device-type duplicate filtering with no refresh period), so a beacon's repeats are never seen; off, the host task is called for every advertisement on air, from every device in range, each with a payload copy and the owner's callback: a busy place is hundreds a second, which the owner's C-side filter and rate limit have to absorb. An add-on gets off by default, 2026-12-28). `cb(adv, ctx)` runs on the NimBLE host task for every report, inline: it must copy and wake, never wait |
+| `ble_manager_scan_stop(owner)` | ends it. A barrier: when it returns `cb` is not running and is never called again. ESP_OK when `owner` has no scan, ESP_ERR_INVALID_STATE when another owner has, or when called on the host task (refused and logged: the wait would be for itself). The wait for a report in flight has no limit (the callback only copies and wakes), with a W line each second while it waits |
 | `ble_manager_scanning(owner, len)` | a scan runs, and whose |
 | `ble_manager_scan_error()` | the sentence of the last refusal (a constant) |
-| `ble_manager_is_running()`, `ble_manager_ram_profile()` | the stack runs (the setting is on and the start went through), and the profile word |
-| `ble_manager_set_state_cb(cb)` | one listener, a hint: link up or down, secured, the stack on or off, a scan begun or ended. Read the state again; `cb` must not block |
+| `ble_manager_is_running()`, `ble_manager_is_ready()`, `ble_manager_ram_profile()` | the stack runs (the setting is on and the start went through); it runs **and its host is in sync** (a scan can start; false while it comes up, during a host reset and while it goes down); the profile word |
+| `ble_manager_set_state_cb(cb)` | one listener, a hint: link up or down, secured, the stack on or off, the host in sync (and again after a host reset), a scan begun or ended. Read the state again; `cb` must not block |
 
 `ble_manager_adv_t`: `addr` (as printed: `addr[0]` is the first octet of
 `aa:bb:cc:dd:ee:ff`), `addr_type`, `rssi`, `len` (0..31), `data` (the raw
@@ -839,9 +839,13 @@ sentence the binding passes on:
 | another owner scans | ESP_ERR_INVALID_STATE | `another owner is scanning: one Bluetooth scan at a time` |
 | this owner scans | ESP_ERR_INVALID_STATE | `this owner is scanning already` |
 | the host is not in sync yet | ESP_ERR_INVALID_STATE | `Bluetooth is starting: try again in a moment` |
+| the stack is going down (a flag set under the lock in the shutdown, cleared when it is brought up again) | ESP_ERR_INVALID_STATE | `Bluetooth is stopping` |
+| the controller already scans | ESP_ERR_INVALID_STATE | `a scan is already running in the controller` |
+| a connection is being set up | ESP_ERR_INVALID_STATE | `Bluetooth is busy (a connection is being set up): try again in a moment` |
+| any other host error | ESP_FAIL | `the scan could not start (NimBLE error N)` |
 | the controller has no free activity | ESP_FAIL | `no free Bluetooth activity: a phone connection and advertising use them all` (the NimBLE code is in the log) |
 
-The order of the checks is the order of the table. The profile check reads
+The order of the checks is the order of the table down to the last host-side ones, which are the answer of `ble_gap_disc()` (out of memory or the controller's memory capacity error is the activity sentence). A scan never outlives the host: the shutdown ends it under the same lock, and an event of an old scan (a late `DISC_COMPLETE`) finds another generation in the one state word and does nothing. A host reset ends the scan too and calls the listener; `on_sync` calls it again once the host is in sync. The profile check reads
 what the controller was started with (`blm_ctrl_applied()`), so a setting
 changed since the boot does not count until the restart.
 
@@ -854,11 +858,13 @@ this change); the scan is the controller's scan feature that the full and
 custom profiles already carry, plus the report path (none of the add-on's
 data is internal: that is `addon_manager`'s PSRAM).
 
-**Tests** (`host_test/main/test_scan.c`, 6 tests, 43 in the suite): the
+Without Bluetooth in the build (`CONFIG_BT_ENABLED=n`) `ble_manager_off.c` stands in for the calls other components make: the scan answers ESP_ERR_NOT_SUPPORTED with `Bluetooth is not in this build`, `is_running` and `is_ready` are false, the profile `lean`, the listener a no-op.
+
+**Tests** (`host_test/main/test_scan.c`, 9 tests, 46 in the suite): the
 defaults (100/30, a short interval takes a window as long as itself), the
 bounds (20, 10240, 3; one past each; a window past the interval; a window
 alone past the default interval), every refusal in the order of the table,
-the exact sentences, the error code of each, and the 0.625 ms units
+the exact sentences, the error code of each, and the stopping refusal and its place in the order, the host-error sentences, the generation word (a late completion of an old scan changes nothing, a completion ends its scan once), and the 0.625 ms units
 (100 ms = 160, the 3 ms floor = 4, the 10240 ms ceiling = 0x4000). The
 NimBLE half (`ble_manager_scan.c`) runs on the device.
 

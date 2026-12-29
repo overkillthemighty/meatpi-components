@@ -152,6 +152,8 @@ esp_err_t ble_manager_start(void)
        (a late registrant would never get characteristics) */
     blm_channel_lock();
 
+    blm_scan_stack_up();                /* starts are heard again (2026-12-28) */
+
     esp_err_t err = blm_gatt_stack_up(name);
 
     if (err != ESP_OK)
@@ -262,6 +264,11 @@ bool ble_manager_is_enabled(void)
 bool ble_manager_is_running(void)
 {
     return s_started && ble_manager_is_enabled();
+}
+
+bool ble_manager_is_ready(void)
+{
+    return ble_manager_is_running() && blm_gatt_synced();
 }
 
 const char *ble_manager_ram_profile(void)

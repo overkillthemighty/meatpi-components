@@ -313,7 +313,12 @@ typedef struct
     uint16_t interval_ms, window_ms; /* 0 = the defaults 100 / 30; interval
                                         20..10240, window 3..interval     */
     bool active;                     /* v1: false only (passive)          */
-    bool dup_filter;                 /* the controller's duplicate filter */
+    bool dup_filter;                 /* the controller's duplicate filter: on,
+                                        each device reports once per scan on
+                                        this build (an add-on that wants a
+                                        beacon's repeats asks for false, which
+                                        costs the host task a call for every
+                                        report on air)                    */
 } ble_manager_scan_params_t;
 
 typedef struct
@@ -332,7 +337,7 @@ typedef void (*ble_manager_adv_cb_t)(const ble_manager_adv_t *adv, void *ctx);
 /** Start the scan for @p owner. ESP_ERR_INVALID_ARG (no owner, a window past
  *  the interval, an interval out of range), ESP_ERR_NOT_SUPPORTED (active
  *  scan asked; or the memory profile has no scan cache), ESP_ERR_INVALID_STATE
- *  (Bluetooth off or not ready, or a scan runs already), ESP_FAIL (the
+ *  (Bluetooth off, stopping or not ready, or a scan runs already), ESP_FAIL (the
  *  controller has no free activity). ble_manager_scan_error() has the
  *  sentence. */
 esp_err_t ble_manager_scan_start(const char *owner,
@@ -347,12 +352,18 @@ esp_err_t ble_manager_scan_stop(const char *owner);
 /** A scan runs; @p owner (may be NULL) gets its name. */
 bool ble_manager_scanning(char *owner, size_t len);
 
-/** The sentence of the last refused ble_manager_scan_start() (a constant). */
+/** The sentence of the last refused ble_manager_scan_start(): valid until
+ *  the next refusal. */
 const char *ble_manager_scan_error(void);
 
 /** The stack runs (the setting is on and the start went through): the
  *  runtime truth, where ble_manager_is_enabled() is the setting. */
 bool ble_manager_is_running(void);
+
+/** The stack runs and its host is in sync (2026-12-28): a scan can start
+ *  now, Bluetooth advertises. false while it comes up, during a host reset
+ *  and while it goes down; the state callback fires on each change. */
+bool ble_manager_is_ready(void);
 
 /** The memory profile word: "lean", "full" or "custom". */
 const char *ble_manager_ram_profile(void);

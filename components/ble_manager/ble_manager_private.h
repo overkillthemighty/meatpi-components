@@ -352,18 +352,39 @@ typedef enum
     BLM_SCAN_E_SELF,        /* this owner scans already                   */
     BLM_SCAN_E_NO_ACT,      /* the controller has no free activity        */
     BLM_SCAN_E_NOT_READY,   /* the host is not in sync yet                */
+    BLM_SCAN_E_STOPPING,    /* the stack is going down                    */
+    BLM_SCAN_E_ALREADY,     /* the controller scans already               */
+    BLM_SCAN_E_HOST_BUSY,   /* a connection is being set up               */
+    BLM_SCAN_E_OTHER,       /* any other host error                       */
 } blm_scan_verdict_t;
 
-/** Judge a start: @p running (the stack runs), @p scan_cache (the applied
+/** Judge a start: @p running (the stack runs), @p stopping (it is going
+ *  down), @p scan_cache (the applied
  *  profile's cache entries, 0 = scanning off), @p cur_owner (who scans now,
  *  NULL or "" = nobody), @p owner and @p p (NULL = the defaults) asked.
  *  @p out gets the parameters with the defaults filled in. */
-blm_scan_verdict_t blm_scan_check(bool running, uint16_t scan_cache,
+blm_scan_verdict_t blm_scan_check(bool running, bool stopping,
+                                  uint16_t scan_cache,
                                   const char *cur_owner, const char *owner,
                                   const ble_manager_scan_params_t *p,
                                   ble_manager_scan_params_t *out);
 /** The verdict's sentence (a constant); "" for BLM_SCAN_OK. */
 const char *blm_scan_sentence(blm_scan_verdict_t v);
+/** The sentence of BLM_SCAN_E_OTHER with the NimBLE error @p rc, into @p out. */
+void blm_scan_other_sentence(int rc, char *out, size_t cap);
+
+/** The scan state in one word, so that an event of an old scan can never
+ *  end a newer one: bit 0 = a scan runs, the rest = its generation. */
+#define BLM_SCAN_WORD(gen, on) ((((uint32_t)(gen)) << 1) | ((on) ? 1u : 0u))
+uint32_t blm_scan_word_gen(uint32_t w);
+bool     blm_scan_word_on(uint32_t w);
+/** The word of the scan that starts after @p w (a new generation, on). */
+uint32_t blm_scan_word_start(uint32_t w);
+/** The word after a stop: a new generation, off. */
+uint32_t blm_scan_word_stop(uint32_t w);
+/** The controller ended scan @p gen: true and @p out (the same generation,
+ *  off) only when @p w is that scan, running. */
+bool     blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out);
 /** The verdict's error code. */
 esp_err_t blm_scan_esp_err(blm_scan_verdict_t v);
 /** Milliseconds to the controller's 0.625 ms units. */
@@ -450,6 +471,8 @@ esp_err_t blm_settings_register(void);
  *  ble_manager_set_state_cb()'s listener reads (ble_manager.c). */
 void blm_scan_init(void);
 void blm_scan_stack_down(void);
+void blm_scan_stack_up(void);       /* the stack is brought up again          */
+void blm_scan_host_reset(void);     /* the host reset: the controller's scan is gone */
 void blm_state_changed(void);
 
 /** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
@@ -486,6 +509,8 @@ esp_err_t blm_gatt_stack_up(const char *dev_name);    /* controller..adv    */
 void      blm_gatt_stack_down(void);
 bool      blm_gatt_connected(void);
 bool      blm_gatt_secured(void);
+bool      blm_gatt_synced(void);                      /* host in sync (2026-12-28) */
+bool      blm_gatt_on_host_task(void);                /* the caller is the host task */
 uint16_t  blm_gatt_max_data(void);                    /* min(490, MTU-3)    */
 bool      blm_gatt_congested(void);
 int       blm_gatt_free_packets(void);

@@ -18,7 +18,7 @@ static blm_scan_verdict_t check(bool run, uint16_t cache, const char *cur,
                                 const ble_manager_scan_params_t *p,
                                 ble_manager_scan_params_t *out)
 {
-    return blm_scan_check(run, cache, cur, owner, p, out);
+    return blm_scan_check(run, false, cache, cur, owner, p, out);
 }
 
 static void test_scan_defaults(void)
@@ -104,6 +104,75 @@ static void test_scan_refusals(void)
     TEST_ASSERT_EQUAL(BLM_SCAN_E_PARAMS, check(RUN, CACHE, "x", "o", &bad, &r));
 }
 
+static void test_scan_stopping(void)
+{
+    ble_manager_scan_params_t r;
+
+    /* the stack goes down: refused whatever else is fine; Bluetooth off is
+       still told first, the owner's name before it */
+    TEST_ASSERT_EQUAL(BLM_SCAN_E_STOPPING,
+                      blm_scan_check(RUN, true, CACHE, NULL, "o", NULL, &r));
+    TEST_ASSERT_EQUAL(BLM_SCAN_E_OFF,
+                      blm_scan_check(false, true, CACHE, NULL, "o", NULL, &r));
+    TEST_ASSERT_EQUAL(BLM_SCAN_E_OWNER,
+                      blm_scan_check(RUN, true, CACHE, NULL, "", NULL, &r));
+    TEST_ASSERT_EQUAL(BLM_SCAN_E_STOPPING,
+                      blm_scan_check(RUN, true, CACHE, "x", "o", NULL, &r));
+    TEST_ASSERT_EQUAL(BLM_SCAN_OK,
+                      blm_scan_check(RUN, false, CACHE, NULL, "o", NULL, &r));
+    TEST_ASSERT_EQUAL_STRING("Bluetooth is stopping",
+                             blm_scan_sentence(BLM_SCAN_E_STOPPING));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, blm_scan_esp_err(BLM_SCAN_E_STOPPING));
+}
+
+static void test_scan_host_errors(void)
+{
+    char s[80];
+
+    TEST_ASSERT_EQUAL_STRING("a scan is already running in the controller",
+                             blm_scan_sentence(BLM_SCAN_E_ALREADY));
+    TEST_ASSERT_EQUAL_STRING(
+        "Bluetooth is busy (a connection is being set up): try again in a "
+        "moment", blm_scan_sentence(BLM_SCAN_E_HOST_BUSY));
+    blm_scan_other_sentence(-5, s, sizeof(s));
+    TEST_ASSERT_EQUAL_STRING("the scan could not start (NimBLE error -5)", s);
+    blm_scan_other_sentence(519, s, sizeof(s));
+    TEST_ASSERT_EQUAL_STRING("the scan could not start (NimBLE error 519)", s);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, blm_scan_esp_err(BLM_SCAN_E_ALREADY));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, blm_scan_esp_err(BLM_SCAN_E_HOST_BUSY));
+    TEST_ASSERT_EQUAL(ESP_FAIL, blm_scan_esp_err(BLM_SCAN_E_OTHER));
+}
+
+static void test_scan_generation_word(void)
+{
+    uint32_t w = 0;
+    uint32_t out = 0;
+
+    TEST_ASSERT_FALSE(blm_scan_word_on(w));
+
+    /* scan 1 starts; its completion ends it once */
+    w = blm_scan_word_start(w);
+    TEST_ASSERT_TRUE(blm_scan_word_on(w));
+    TEST_ASSERT_EQUAL(1, blm_scan_word_gen(w));
+    TEST_ASSERT_TRUE(blm_scan_word_complete(w, 1, &out));
+    TEST_ASSERT_FALSE(blm_scan_word_on(out));
+    TEST_ASSERT_EQUAL(1, blm_scan_word_gen(out));
+    TEST_ASSERT_FALSE(blm_scan_word_complete(out, 1, &out));   /* once */
+
+    /* stopped, then scan 2: scan 1's late completion changes nothing */
+    w = blm_scan_word_stop(w);
+    TEST_ASSERT_FALSE(blm_scan_word_on(w));
+    w = blm_scan_word_start(w);
+    TEST_ASSERT_EQUAL(3, blm_scan_word_gen(w));
+    TEST_ASSERT_FALSE(blm_scan_word_complete(w, 1, &out));
+    TEST_ASSERT_FALSE(blm_scan_word_complete(w, 2, &out));
+    TEST_ASSERT_TRUE(blm_scan_word_complete(w, 3, &out));
+
+    /* a completion of a scan that was stopped is stale */
+    w = blm_scan_word_stop(w);
+    TEST_ASSERT_FALSE(blm_scan_word_complete(w, 3, &out));
+}
+
 static void test_scan_sentences(void)
 {
     TEST_ASSERT_EQUAL_STRING("Bluetooth is off (ble_manager.enabled)",
@@ -161,6 +230,9 @@ void run_scan_tests(void)
     RUN_TEST(test_scan_defaults);
     RUN_TEST(test_scan_bounds);
     RUN_TEST(test_scan_refusals);
+    RUN_TEST(test_scan_stopping);
+    RUN_TEST(test_scan_host_errors);
+    RUN_TEST(test_scan_generation_word);
     RUN_TEST(test_scan_sentences);
     RUN_TEST(test_scan_error_codes);
     RUN_TEST(test_scan_units);
