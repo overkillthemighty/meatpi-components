@@ -252,20 +252,10 @@ typedef struct
 bool addon_cpu_charge(addon_cpu_t *c, int64_t now_ms, uint32_t busy_us,
                       uint16_t limit_permille);
 
-/** The longest call limit of a CPU class (normal: addon_cpu_limits()). */
-#define ADDON_CALL_LIMIT_MAX_MS 200
-
-/** How long a stop waits for the running call to end (addon_manager.c).
- *  A main file runs ADDON_START_LIMIT_MS at most, plus its I/O waits. */
-#define ADDON_STOP_WAIT_MS      3000
-
-/** The most wall time a callback gets past its limit (and its I/O waits)
- *  for the time other tasks took the processor away from it. A main file
- *  gets none: it must end within ADDON_STOP_WAIT_MS. 250 ms until
- *  2026-12-28: on the car, other work held the processor longer and
- *  stopped an add-on that had used little of its own time. A callback's
- *  longest call (limit, I/O credit, grace) still ends within a stop's
- *  wait (asserted in addon_vm.c). */
+#define ADDON_CALL_LIMIT_MAX_MS 200   /* the normal class's call limit   */
+#define ADDON_STOP_WAIT_MS      3000  /* a stop's wait for the call's end */
+/* wall time past the limit and I/O waits for time other tasks took (250 ms
+   until 2026-12-28); none for a main file or while a stop waits */
 #define ADDON_PREEMPT_GRACE_US  (2000 * 1000)
 
 /**
@@ -490,6 +480,7 @@ addon_slot_t *addon_vm_current(void);
 /** A binding waited @p us for I/O: the deadline moves on by as much and
  *  the CPU share is not charged for it, 500 ms a call at most. */
 void addon_vm_io(int64_t us);
+bool addon_mgr_stop_wanted(void); /* a stop, remove or disable waits */
 
 /** Run action @p m's handler in @p s's VM (addon_run). */
 addon_reason_t addon_vm_action(addon_slot_t *s, const addon_act_msg_t *m);

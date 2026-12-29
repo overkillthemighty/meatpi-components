@@ -63,8 +63,9 @@
    deadline holds, so a loop of waits cannot keep addon_run */
 #define ADDON_IO_CREDIT_US  (500 * 1000)
 
-/* a stop waits for the running call: the longest a callback can take
-   (its limit, the I/O credit, the grace) must end within that wait */
+/* a stop waits for the running call: a callback gets no grace while a
+   stop waits (past_deadline), and without a stop it ends within its
+   limit, the I/O credit and the grace: within that wait too */
 _Static_assert((int64_t)ADDON_CALL_LIMIT_MAX_MS * 1000 + ADDON_IO_CREDIT_US +
                ADDON_PREEMPT_GRACE_US < (int64_t)ADDON_STOP_WAIT_MS * 1000,
                "a callback's longest call outlasts a stop's wait");
@@ -200,6 +201,15 @@ static int64_t call_used_us(int64_t now_us, int64_t run_us)
 
 /* ---- the observability hook: the deadline and the memory error -------- */
 
+/** Past the deadline at @p t, or past the limit and its I/O waits while a
+ *  stop, remove or disable waits: a grace given before ends then. */
+static bool past_deadline(int64_t t)
+{
+    return s_deadline_us != 0 &&
+           (t > s_deadline_us ||
+            (addon_mgr_stop_wanted() && t - s_t0_us > s_limit_us + s_io_us));
+}
+
 static void obs_hook(bvm *vm, int event, ...)
 {
     addon_slot_t *s = s_cur;
@@ -215,15 +225,18 @@ static void obs_hook(bvm *vm, int event, ...)
         return;
     }
 
-    if (event == BE_OBS_VM_HEARTBEAT && s_deadline_us != 0 &&
-        esp_timer_get_time() > s_deadline_us)
+    if (event == BE_OBS_VM_HEARTBEAT && past_deadline(esp_timer_get_time()))
     {
         /* the wall time is up: time other tasks took does not count */
         int64_t run = own_run_us();
         int64_t now = esp_timer_get_time();
         int64_t used = call_used_us(now, run);
+        /* no grace while a stop, remove or disable waits for addon_run:
+           the deadline is only looked at here, so a call ends some time
+           after it, and that wait is ADDON_STOP_WAIT_MS */
         int64_t more = addon_deadline_more(s_limit_us, now - s_t0_us, s_io_us,
-                                           used, s_grace_us);
+                                           used, addon_mgr_stop_wanted()
+                                                 ? 0 : s_grace_us);
 
         if (more > 0)
         {

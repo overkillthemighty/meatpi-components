@@ -358,7 +358,9 @@ credit: time other tasks took the processor away is left out
 limit in that time, but at most `ADDON_PREEMPT_GRACE_US` (2 s; 250 ms
 until 2026-12-28, which stopped an add-on on the car while other work held
 the processor) more wall time (`addon_deadline_more()`); a main file gets
-none. The longest call of either still ends within the 3 s a stop waits
+none. While a stop, a remove or a disable waits, a callback gets no grace
+and one already given ends at its limit and its I/O waits, so a stop is
+not kept waiting; the longest call still fits the 3 s a stop waits
 (asserted at build time). A call stopped with time left logs `it could
 not finish within N ms: other work had the processor`, and a line with its
 own time and its wall time (`meshtastic: 40 ms of its own time in 2240 ms`). Without run
@@ -465,7 +467,7 @@ to PSRAM).
 |---|---|
 | `addon_manager_init()` | log descriptor, the `addon.stopped` source, `GET /api/addons`; reads `/data/addons` and each manifest, and registers what each accepted add-on offers (all of it or none); from `ext_manager_init_late()`, before the settings apply pass |
 | `addon_manager_start()` | creates the task, which starts the add-ons; from `ext_manager_start_late()` |
-| `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most); from `ext_manager_stop()` |
+| `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most, a callback gets no grace while a stop waits); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |

@@ -98,6 +98,7 @@ static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
 static bool s_inited EXT_RAM_BSS_ATTR;
 static bool s_halted EXT_RAM_BSS_ATTR;              /* stopped for sleep  */
 static volatile bool s_stop_pending EXT_RAM_BSS_ATTR; /* a STOP_ALL waits */
+static volatile bool s_rm_pending EXT_RAM_BSS_ATTR; /* a REMOVE/DISABLE  */
 
 /* ---- shared with the other files --------------------------------------- */
 
@@ -286,7 +287,12 @@ static void retire_one(addon_slot_t *s, uint8_t kind)
    other actions */
 static bool stop_waiting(void)
 {
-    return s_stop_pending;
+    return s_stop_pending || s_rm_pending;
+}
+
+bool addon_mgr_stop_wanted(void)
+{
+    return stop_waiting();
 }
 
 static void run_due(int64_t now)
@@ -387,6 +393,7 @@ static void addon_task(void *arg)
                       msg.kind == ADDON_MSG_DISABLE) && msg.slot < s_n_slots)
             {
                 retire_one(&s_slots[msg.slot], msg.kind);
+                s_rm_pending = false;
                 (void)xSemaphoreGive(s_rm_done);
             }
         }
@@ -433,9 +440,11 @@ static esp_err_t retire(uint8_t slot, uint8_t kind)
     esp_err_t err = ESP_ERR_TIMEOUT;
 
     (void)xSemaphoreTake(s_rm_done, 0);     /* a late give of a timed out one */
+    s_rm_pending = true;                /* addon_run yields between calls */
 
     if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
     {
+        s_rm_pending = false;
         err = ESP_FAIL;                 /* never queued: nothing will run */
     }
     else if (xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) ==
