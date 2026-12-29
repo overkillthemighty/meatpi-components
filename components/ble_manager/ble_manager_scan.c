@@ -67,20 +67,37 @@ static ble_manager_adv_cb_t s_cb;   /* NULL: reports are dropped           */
 static void *s_ctx;
 static uint32_t s_word;             /* blm_scan_word_*: generation, on     */
 static bool s_stopping;             /* the stack goes down (under s_lock)  */
-static int s_in_cb;                 /* the host task is in the callback    */
+static int s_in_cb;                 /* in a callback or a restart (a count) */
 static char s_why_buf[64];
 static const char *s_why = "";
 static bool s_cost_logged;
 static uint32_t s_ext_dropped;      /* extended reports not given (2026-12-28) */
-static struct ble_gap_disc_params s_dp;     /* what a resume starts again with */
+static struct ble_gap_disc_params s_dp;     /* what a restart starts again with */
+static esp_timer_handle_t s_rs_timer;       /* a restart, off the host's callback */
+static uint32_t s_rs_gen;           /* the generation the restart is for    */
+static int64_t s_started_us;        /* when the scan last (re)started       */
+static uint32_t s_quick;            /* ends in a row under 1 s after a start */
+static uint32_t s_restarts;         /* since boot, for the log line         */
 
 static int disc_event(struct ble_gap_event *event, void *arg);
+static void restart_cb(void *arg);
 
 void blm_scan_init(void)
 {
     if (s_lock == NULL)
     {
         s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+    }
+
+    if (s_rs_timer == NULL)
+    {
+        const esp_timer_create_args_t a = { .callback = restart_cb,
+                                            .name = "blm_scan_rs" };
+
+        if (esp_timer_create(&a, &s_rs_timer) != ESP_OK)
+        {
+            s_rs_timer = NULL;          /* an end then ends the scan */
+        }
     }
 }
 
@@ -122,7 +139,7 @@ static void deliver(const ble_addr_t *a, int8_t rssi, uint8_t event_type,
 
     /* the barrier: in_cb first, then the callback pointer (stop does the
        opposite order, sequentially consistent on both sides) */
-    __atomic_store_n(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+    __atomic_fetch_add(&s_in_cb, 1, __ATOMIC_SEQ_CST);
 
     ble_manager_adv_cb_t cb = __atomic_load_n(&s_cb, __ATOMIC_SEQ_CST);
 
@@ -145,7 +162,7 @@ static void deliver(const ble_addr_t *a, int8_t rssi, uint8_t event_type,
         cb(&adv, s_ctx);
     }
 
-    __atomic_store_n(&s_in_cb, 0, __ATOMIC_SEQ_CST);
+    __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
 }
 
 /* scan @p gen ended on its own (the controller, a host reset): only that
@@ -167,7 +184,7 @@ static void ended(uint32_t gen)
     }
 }
 
-/* a log line of @p kind (0 host ended it, 1 host reset, 2 resumed), one
+/* a log line of @p kind (0 host ended it, 1 host reset, 2 restarted), one
    in 10 s */
 static bool log_due(int kind)
 {
@@ -176,35 +193,68 @@ static bool log_due(int kind)
     return blm_scan_log_due(&last[kind], esp_timer_get_time() / 1000);
 }
 
-/* NimBLE aborted the scan to change the resolving list (a phone's identity
-   stored, the RPA timer): BLE_GAP_EVENT_DISC_COMPLETE with reason
-   BLE_HS_EPREEMPTED, which the stack's header says the application starts
-   again. Done here, on the host task, in the generation that runs; a stop
-   that comes meanwhile waits for it at its barrier and cancels the new one */
-static bool resume(uint32_t gen)
+/* A scan that a wanted owner still holds can end under it: NimBLE aborts
+   it to change the resolving list (reason BLE_HS_EPREEMPTED, a phone's
+   identity stored), and on this build's controller an extended scan with
+   no time limit also ends after a few seconds (2026-12-29, the car: reason
+   0 at 3.6 s, no host reset). It is started again with the same parameters,
+   generation and callback, so the owner sees no gap in its state. Not in
+   the host's callback: after a master failure NimBLE resets its master
+   state once the callback returns, which would forget a scan started there.
+   The esp_timer task runs it; the count in s_in_cb keeps a stop's barrier
+   waiting while it runs, and a stop that comes first leaves another
+   generation, which it then ignores */
+static void restart_cb(void *arg)
 {
-    static uint32_t resumes;            /* since boot, for the log line */
+    uint32_t gen = __atomic_load_n(&s_rs_gen, __ATOMIC_ACQUIRE);
     bool ok = false;
+    bool mine = false;
 
-    __atomic_store_n(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+    (void)arg;
+    __atomic_fetch_add(&s_in_cb, 1, __ATOMIC_SEQ_CST);
 
     if (blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
     {
+        mine = true;
         ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
                           disc_event, (void *)(uintptr_t)gen) == 0;
-        resumes += ok ? 1 : 0;
+
+        if (ok)
+        {
+            s_started_us = esp_timer_get_time();
+            s_restarts++;
+        }
 
         if (!ok || log_due(2))
         {
-            ESP_LOGI(TAG, "scan for %s %s after the host preempted it (%u "
-                     "resumes since boot)", s_owner,
-                     ok ? "resumed" : "could not be resumed",
-                     (unsigned)resumes);
+            ESP_LOGI(TAG, "scan for %s %s (%u restarts since boot)", s_owner,
+                     ok ? "started again" : "could not be started again",
+                     (unsigned)s_restarts);
         }
     }
 
-    __atomic_store_n(&s_in_cb, 0, __ATOMIC_SEQ_CST);
-    return ok;
+    __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+
+    if (mine && !ok)
+    {
+        ended(gen);
+    }
+}
+
+/* the delay before a restart: 20 ms, doubled for each end in a row that
+   came under 1 s after its start, at most 2 s */
+static uint32_t restart_delay_ms(int64_t ran_ms)
+{
+    s_quick = (ran_ms < 1000) ? s_quick + 1 : 0;
+
+    uint32_t d = 20;
+
+    for (uint32_t i = 0; i < s_quick && d < 2000; i++)
+    {
+        d *= 2;
+    }
+
+    return (d > 2000) ? 2000 : d;
 }
 
 static int disc_event(struct ble_gap_event *event, void *arg)
@@ -240,17 +290,30 @@ static int disc_event(struct ble_gap_event *event, void *arg)
     else if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
     {
         int reason = event->disc_complete.reason;
-
-        if (reason == BLE_HS_EPREEMPTED && resume(gen))
-        {
-            return 0;
-        }
+        int64_t ran_ms = (esp_timer_get_time() - s_started_us) / 1000;
+        bool again = s_rs_timer != NULL &&
+            blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen);
+        uint32_t delay = again ? restart_delay_ms(ran_ms) : 0;
 
         if (log_due(0))
         {
-            ESP_LOGI(TAG, "scan for %s ended by the host (reason %d%s)",
-                     s_owner, reason,
-                     reason == BLE_HS_EPREEMPTED ? ", preempted" : "");
+            ESP_LOGI(TAG, "scan for %s ended by the host after %lld ms (reason "
+                     "%d%s)%s", s_owner, (long long)ran_ms, reason,
+                     reason == BLE_HS_EPREEMPTED ? ", preempted" : "",
+                     again ? ": starting it again" : "");
+        }
+
+        if (again)
+        {
+            __atomic_store_n(&s_rs_gen, gen, __ATOMIC_RELEASE);
+
+            /* a restart already pending (ESP_ERR_INVALID_STATE) does it */
+            esp_err_t e = esp_timer_start_once(s_rs_timer, (uint64_t)delay * 1000);
+
+            if (e == ESP_OK || e == ESP_ERR_INVALID_STATE)
+            {
+                return 0;
+            }
         }
 
         ended(gen);
@@ -345,7 +408,7 @@ esp_err_t ble_manager_scan_start(const char *owner,
     };
     size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
 
-    s_dp = dp;                          /* for a resume (the old scan is over) */
+    s_dp = dp;                          /* for a restart (the old scan is over) */
 
     uint32_t w = blm_scan_word_start(__atomic_load_n(&s_word, __ATOMIC_ACQUIRE));
 
@@ -381,6 +444,8 @@ esp_err_t ble_manager_scan_start(const char *owner,
     }
 
     s_why = "";
+    s_started_us = esp_timer_get_time();
+    s_quick = 0;
 
     if (!s_cost_logged)
     {
