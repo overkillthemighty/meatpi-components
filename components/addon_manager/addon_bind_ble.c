@@ -27,7 +27,8 @@
  *
  *   ble.state() -> map                  enabled (Bluetooth is up and its host
  *                       in sync: a scan can start), connected,
- *                       secured, pairing (open), scanning (anyone's), profile
+ *                       secured, pairing (open), scanning (this add-on's scan runs), scanners
+ *                       (add-ons sharing the scan), profile
  *                       ("lean", "full" or "custom")
  *   ble.on_state(fn)                    fn(state) when it changes; one call
  *                       in 100 ms at most, with the latest state; nil takes

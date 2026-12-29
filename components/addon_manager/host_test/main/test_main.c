@@ -142,6 +142,14 @@ void test_ble_state_coalescing(void);
 void test_ble_scan_alive(void);
 void test_ble_options(void);
 void test_ble_refusal_lines_whole(void);
+void test_share_resolve_defaults(void);
+void test_share_merge_union(void);
+void test_share_join_leave_restarts(void);
+void test_share_software_dup(void);
+void test_share_seen_set_full(void);
+void test_share_cap_and_sentences(void);
+void test_share_each_filter_gets_its_matches(void);
+void test_share_tables_are_apart(void);
 
 void setUp(void)
 {
@@ -264,5 +272,13 @@ void app_main(void)
     RUN_TEST(test_ble_scan_alive);
     RUN_TEST(test_ble_options);
     RUN_TEST(test_ble_refusal_lines_whole);
+    RUN_TEST(test_share_resolve_defaults);
+    RUN_TEST(test_share_merge_union);
+    RUN_TEST(test_share_join_leave_restarts);
+    RUN_TEST(test_share_software_dup);
+    RUN_TEST(test_share_seen_set_full);
+    RUN_TEST(test_share_cap_and_sentences);
+    RUN_TEST(test_share_each_filter_gets_its_matches);
+    RUN_TEST(test_share_tables_are_apart);
     UNITY_END();
 }

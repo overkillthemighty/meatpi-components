@@ -368,19 +368,19 @@ not finish within N ms: other work had the processor`, and a line with its
 own time and its wall time (`meshtastic: 40 ms of its own time in 2240 ms`). Without run
 time stats on esp_timer the engine logs a warning and charges wall time.
 
-### Bluetooth (2026-12-28, v1: link state and one passive scan)
+### Bluetooth (2026-12-28, v1: link state and one passive scan; v1.1: the scan is shared)
 
 Registered with `ble.state` or `ble.scan` (`addon_bind_ble.c`; the scan
-itself `addon_ble.c`; the arbiter and its refusals are `ble_manager`'s,
+itself `addon_ble.c` (the subscriptions), `addon_ble_run.c` (deliveries) and `addon_ble_share_core.c` (the rules); the arbiter and its refusals are `ble_manager`'s,
 its README "The scan arbiter"). Bluetooth is off by default, goes off at
 sleep, in the config mode and when a station joins the access point, and
 can vanish at any time: the module is there either way and says so.
 
 | Call | What |
 |---|---|
-| `ble.state()` → map | `enabled` (Bluetooth is up **and its host is in sync**: `on_state {enabled: true}` means `ble.scan()` can succeed), `connected`, `secured`, `pairing` (open), `scanning` (anyone's), `profile` (`lean`, `full`, `custom`) |
+| `ble.state()` → map | `enabled` (Bluetooth is up **and its host is in sync**: `on_state {enabled: true}` means `ble.scan()` can succeed), `connected`, `secured`, `pairing` (open), `scanning` (**this add-on's** scan runs; it said anyone's in v1), `scanners` (add-ons that share the scan, 2026-12-28), `profile` (`lean`, `full`, `custom`) |
 | `ble.on_state(fn)` | `fn(state)` when one of those changes (a connect, a disconnect, secured, Bluetooth on or off, a scan begun or ended); at most one call in 100 ms, with the latest state. `nil` takes it away |
-| `ble.scan([opts,] fn)` → true or nil | `ble.scan` only. nil when refused, with a W line saying why (the arbiter's sentence, or `this add-on is scanning already`, `another add-on is scanning: one Bluetooth scan at a time`, `no memory for the scan`). `fn(adv)` per report |
+| `ble.scan([opts,] fn)` → true or nil | `ble.scan` only. nil when refused, with a W line saying why (the arbiter's sentence, `this add-on is scanning already`, `4 add-ons are scanning already: the most that can share the scan`, `no memory for the scan`). `fn(adv)` per report |
 | `ble.scan_stop()` → bool | `ble.scan` only; true when it was scanning |
 
 `opts` (all optional): `interval_ms` 20..10240 (100), `window_ms` 3..interval
@@ -430,6 +430,45 @@ add-on with either permission (`reports` given to it, `dropped` lost to the
 full table, `errors` exceptions in its ble callbacks; the counts are of its
 last scan, kept after it ends). Security log: none, a scan only reads. A
 W line on a start or stop and one on a refusal, one in 10 s per add-on at most of each kind.
+
+**A shared scan (2026-12-28, v1.1).** Add-ons do not queue for the radio:
+they share it. addon_manager is one owner of `ble_manager`'s arbiter, named
+`addons` (firmware owners and the add-ons as a group still take turns, and
+`addon:<id>` names are not passed to it any more); each add-on that calls
+`ble.scan` is a **subscription**, up to `ADDON_BLE_SUBS_MAX` (4), and keeps
+its own filter, its 16 place table in its PSRAM (about 1.4 KB with the
+64 address seen-set, was under 1 KB; charged to its cap), its rate bucket and `max_rate`,
+its counts and its callback. The controller scan is the **union**:
+
+- window and interval of the subscription with the highest duty
+  (window/interval), a tie to the shorter interval (the defaults, 100 and 30
+  ms, are filled in first);
+- the controller's duplicate filter is on only if every subscription asks
+  for it. One that asks while the controller runs without it gets the same
+  in software: each address once per scan in its seen-set (64 addresses
+  with their type; when full the oldest is forgotten, so a busy place repeats
+  an address now and then, it is not cut off);
+- a join or a leave that changes the merged parameters **stops the
+  controller scan and starts it again** (a gap of a few ms; reports in flight
+  are dropped by ble_manager's generation gate). When the restart for a join
+  is refused the scan is put back as it was and the joiner gets the sentence;
+  when that fails too every subscription ends and the add-ons are told
+  through `on_state`.
+
+The host task parses a report once, then runs each subscription's filter on
+it and gives only the matching ones a copy (at most 4, no waiting). A table
+is freed after the host task has let go of it: a subscription is hidden from
+the host task under the spin lock and `addon_run` waits until its busy count
+is 0 (never the host task), then the controller scan's own barrier
+(`ble_manager_scan_stop`) when the last one leaves. The scan ends with the
+last subscription; Bluetooth going off, a host reset, sleep and a firmware
+owner taking the arbiter end all of them. `GET /api/ble` shows
+`scan_owner: "addons"` and `scan_addons: [ids]` (`ble_manager` asks
+addon_manager through `ble_manager_set_scan_users_cb`; the list is only there
+with an add-on listening). Refused: `this add-on is scanning already`, and
+for a fifth add-on `4 add-ons are scanning already: the most that can share
+the scan` (the sentence `another add-on is scanning: one Bluetooth scan at a
+time` is gone).
 
 **v1 leaves out** an active scan, connecting (a GATT client), advertising
 from an add-on, add-on characteristics and manifest-side filter limits
@@ -769,7 +808,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (110 tests, under AddressSanitizer and
+`host_test/` (118 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -928,6 +967,8 @@ The VM side (the deadline raised from the hook, the refused block as a
 memory error inside the protected call, the meter back to 0 after the
 VM is deleted) was checked against this Berry built natively (the Phase 0
 measurements). On the device: the hello add-on of the Phase 0 notes.
+
+The shared scan (2026-12-28, `test_ble_share.c` 8 tests): the defaults filled in, the union (the highest duty, a tie to the shorter interval in either order, window and interval from one subscription, the duplicate filter only when all ask), the controller's plan (start, keep, restart on a join and on a leave, the filter going off and back on, stop with the last one), the software duplicate rule and the seen-set (type counts, a new scan starts over, the 65th address takes the oldest place), the cap and both refusal sentences whole in the W line, each filter getting only its matches, and tables that are apart. The stop barrier, the restarts and the busy count run on the device (no NimBLE here) and are the PC harness's.
 
 The Bluetooth additions (2026-12-28, `test_ble.c` 11 tests and
 `test_ble_core.c` 7): the advertising payload parser (every type: flags,

@@ -24,6 +24,7 @@ idf_component_register(
          "test_disable_more.c"
          "test_ble.c"
          "test_ble_core.c"
+         "test_ble_share.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
@@ -43,6 +44,7 @@ idf_component_register(
          "${comp_dir}/addon_disable_core.c"
          "${comp_dir}/addon_ble_parse.c"
          "${comp_dir}/addon_ble_core.c"
+         "${comp_dir}/addon_ble_share_core.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )

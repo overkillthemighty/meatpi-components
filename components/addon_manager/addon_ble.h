@@ -212,6 +212,69 @@ uint32_t addon_brate_wait_ms(const addon_brate_t *r, int64_t now_ms,
  *  last call (0: never). */
 uint32_t addon_ble_state_wait_ms(int64_t last_ms, int64_t now_ms);
 
+/* ---- the shared scan (addon_ble_share_core.c, pure; 2026-12-28, v1.1) ------
+ * Add-ons share one controller scan, as one owner ("addons") of ble_manager's
+ * arbiter. Each add-on is a subscription with its own filter, table and
+ * rate; the controller runs the union of their parameters. */
+
+#define ADDON_BLE_SUBS_MAX        4     /* add-ons that share the scan     */
+#define ADDON_BLE_SEEN            64    /* addresses of the software filter */
+#define ADDON_BLE_DEF_INTERVAL_MS 100   /* as ble_manager's defaults       */
+#define ADDON_BLE_DEF_WINDOW_MS   30
+
+typedef struct
+{
+    uint16_t interval_ms;       /* 0: the default (in a request)           */
+    uint16_t window_ms;         /* 0: the default                          */
+    bool     dup_filter;        /* the controller's duplicate filter       */
+} addon_ble_sp_t;
+
+/** @p in with the defaults filled in (what ble_manager would use). */
+void addon_ble_sp_resolve(const addon_ble_sp_t *in, addon_ble_sp_t *out);
+
+/** The union of @p n resolved subscriptions: window and interval of the
+ *  one with the highest duty (a tie: the shorter interval), the duplicate
+ *  filter only if every one asks for it. false: @p n is 0. */
+bool addon_ble_sp_merge(const addon_ble_sp_t *subs, size_t n,
+                        addon_ble_sp_t *out);
+bool addon_ble_sp_same(const addon_ble_sp_t *a, const addon_ble_sp_t *b);
+
+typedef enum
+{
+    ADDON_BLE_CTL_KEEP = 0,     /* nothing to do                           */
+    ADDON_BLE_CTL_START,        /* the first subscription joins            */
+    ADDON_BLE_CTL_RESTART,      /* the merged parameters changed           */
+    ADDON_BLE_CTL_STOP,         /* the last one left                       */
+} addon_ble_ctl_t;
+
+/** What the controller scan needs once the subscriptions are @p subs
+ *  (@p n resolved ones): @p running with @p cur now. @p want gets the merged
+ *  parameters (unless STOP or KEEP of nothing). */
+addon_ble_ctl_t addon_ble_ctl_plan(bool running, const addon_ble_sp_t *cur,
+                                   const addon_ble_sp_t *subs, size_t n,
+                                   addon_ble_sp_t *want);
+
+/** NULL when an add-on may join @p subs others; else why not: "this add-on
+ *  is scanning already" (@p already), or the cap's sentence. */
+const char *addon_ble_join_check(unsigned subs, bool already);
+
+/** A subscription that asks for the duplicate filter gets it from software
+ *  when the controller runs without it. */
+bool addon_ble_sw_dup(bool sub_dup, bool controller_dup);
+
+/** Each address once per scan, for a subscription: a small set; when full
+ *  the oldest is forgotten (so a busy place repeats, it is not cut off). */
+typedef struct
+{
+    uint8_t key[ADDON_BLE_SEEN][7];     /* the address and its type        */
+    uint8_t n;
+    uint8_t next;                       /* the oldest, once full           */
+} addon_seen_t;
+
+void addon_seen_reset(addon_seen_t *s);
+/** true: first time (now remembered); false: seen. */
+bool addon_seen_add(addon_seen_t *s, const uint8_t addr[6], uint8_t addr_type);
+
 /* ---- the scan of an add-on (addon_ble.c, device) --------------------------- */
 
 typedef struct
@@ -224,11 +287,13 @@ typedef struct
                                            false for an add-on by default   */
 } addon_ble_scan_cfg_t;
 
-/** Start @p s's scan. NULL, or the sentence of why not (the arbiter's, or
- *  "no memory for the scan"). A second scan of its own is refused too. */
+/** Subscribe @p s to the shared scan (the controller scan starts, or is
+ *  restarted with the merged parameters). NULL, or the sentence of why not:
+ *  the arbiter's, "no memory for the scan", addon_ble_join_check()'s. */
 const char *addon_ble_start(addon_slot_t *s, const addon_ble_scan_cfg_t *c);
 
-/** End @p s's scan. false: it had none. */
+/** End @p s's subscription (the controller scan stops with the last one,
+ *  and is restarted when the merged parameters change). false: none. */
 bool addon_ble_stop(addon_slot_t *s);
 
 /** @p s stops, crashes or goes: its scan ends and its handlers are
@@ -261,6 +326,16 @@ void addon_ble_start_listening(void);
 bool addon_ble_waiting(void);
 bool addon_ble_due(int64_t *due_ms);
 void addon_ble_run(bool (*stop_waits)(void));
+
+/** @p slot's add-on has a subscription. */
+bool addon_ble_scanning(uint8_t slot);
+
+/** What an add-on is shown of an advertisement (addon_ble_push.c): the map
+ *  is left on the stack. */
+void addon_ble_push_adv(struct bvm *vm, const addon_ble_rep_t *r);
+
+/** Add-ons that share the scan now. */
+unsigned addon_ble_scanners(void);
 
 /** For GET /api/addons: @p slot's scan (the counts are of its last scan). */
 void addon_ble_info(uint8_t slot, bool *scanning, uint32_t *reports,
