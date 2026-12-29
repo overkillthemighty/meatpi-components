@@ -254,6 +254,26 @@ static void test_scan_log_pace(void)
     TEST_ASSERT_FALSE(blm_scan_log_due(&zero, 100));
 }
 
+static void test_scan_restart_delay(void)
+{
+    uint32_t quick = 0;
+
+    TEST_ASSERT_EQUAL_UINT32(20, blm_scan_restart_delay(&quick, 3600));  /* a long run */
+    TEST_ASSERT_EQUAL_UINT32(0, quick);
+    TEST_ASSERT_EQUAL_UINT32(40, blm_scan_restart_delay(&quick, 50));
+    TEST_ASSERT_EQUAL_UINT32(80, blm_scan_restart_delay(&quick, 999));
+    TEST_ASSERT_EQUAL_UINT32(160, blm_scan_restart_delay(&quick, 0));
+
+    for (int i = 0; i < 40; i++)
+    {
+        (void)blm_scan_restart_delay(&quick, 10);
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(2000, blm_scan_restart_delay(&quick, 10)); /* the cap */
+    TEST_ASSERT_EQUAL_UINT32(20, blm_scan_restart_delay(&quick, 1000)); /* reset */
+    TEST_ASSERT_EQUAL_UINT32(0, quick);
+}
+
 static void test_scan_sentences(void)
 {
     TEST_ASSERT_EQUAL_STRING("Bluetooth is off (ble_manager.enabled)",
@@ -317,6 +337,7 @@ void run_scan_tests(void)
     RUN_TEST(test_scan_report_gate);
     RUN_TEST(test_scan_ext_reports);
     RUN_TEST(test_scan_log_pace);
+    RUN_TEST(test_scan_restart_delay);
     RUN_TEST(test_scan_sentences);
     RUN_TEST(test_scan_error_codes);
     RUN_TEST(test_scan_units);

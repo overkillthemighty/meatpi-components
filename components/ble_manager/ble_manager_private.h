@@ -412,6 +412,11 @@ blm_rpt_t blm_ext_report(uint8_t props, uint8_t data_status,
  *  is the kind's last (0: never). */
 bool blm_scan_log_due(int64_t *last_ms, int64_t now_ms);
 
+/** The delay before a scan that ended under its owner is started again:
+ *  20 ms, doubled for each end in a row under 1 s after its start (counted
+ *  in @p quick, reset by a longer run), at most 2000 ms. */
+uint32_t blm_scan_restart_delay(uint32_t *quick, uint32_t ran_ms);
+
 /** A report of scan @p gen may reach the callback: @p w says that scan runs. */
 bool     blm_scan_word_accepts(uint32_t w, uint32_t gen);
 /** The controller ended scan @p gen: true and @p out (the same generation,

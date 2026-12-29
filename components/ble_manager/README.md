@@ -860,7 +860,7 @@ data is internal: that is `addon_manager`'s PSRAM).
 
 Without Bluetooth in the build (`CONFIG_BT_ENABLED=n`) `ble_manager_off.c` stands in for the calls other components make: the scan answers ESP_ERR_NOT_SUPPORTED with `Bluetooth is not in this build`, `is_running` and `is_ready` are false, the profile `lean`, the listener a no-op.
 
-**Tests** (`host_test/main/test_scan.c`, 12 tests, 49 in the suite): the
+**Tests** (`host_test/main/test_scan.c`, 13 tests, 50 in the suite): the
 defaults (100/30, a short interval takes a window as long as itself), the
 bounds (20, 10240, 3; one past each; a window past the interval; a window
 alone past the default interval), every refusal in the order of the table,
@@ -883,13 +883,13 @@ response 4). **Dropped, not truncated:** data that is not complete
 (`data_status` incomplete or truncated) or longer than 31 bytes. They are
 counted: `ble_manager_scan_ext_dropped()`, `GET /api/ble` `scan_ext_dropped`.
 
-**When a scan ends under its owner** (2026-12-29). On the car the scan ended with reason 0 about 3.6 s after each start, with no host reset (test image 1921): this build's controller ends an extended scan that has no time limit (`ble_gap_rx_le_scan_timeout()`, the only reason-0 path without a reset). NimBLE also aborts discovery for `ble_gap_preempt()` (`BLE_HS_EPREEMPTED`: a phone's identity written to the resolving list, the RPA timer). Either way, while the owner still holds the scan the arbiter starts it again with the same parameters, generation and callback, so the owner's state never says it stopped:
+**When a scan ends under its owner** (2026-12-29). On the car the scan ended with reason 0 about 3.6 s after each start, with no host reset (test image 1921): most likely this build's controller ends an extended scan that has no time limit (`ble_gap_rx_le_scan_timeout()`, the only path without a host reset). NimBLE also aborts discovery for `ble_gap_preempt()` (a phone's identity written to the resolving list, the RPA timer). In this NimBLE `ble_gap_disc_complete()` always reports reason 0, so the reason does not tell these apart (the `preempted` mark in the log never shows). Either way, while the owner still holds the scan the arbiter starts it again with the same parameters, generation and callback, so the owner's state never says it stopped:
 
 - **Off the host's callback:** an `esp_timer` (`blm_scan_rs`) runs the restart, because after a master failure NimBLE resets its master state once the callback returns, which would forget a scan started inside it.
 - **Delay:** 20 ms, doubled for each end in a row that came under 1 s after its start, at most 2 s.
-- **Stops:** a stop that comes first leaves another generation, and the restart does nothing. The count in `s_in_cb` keeps a stop's barrier waiting while a restart runs.
+- **Stops:** a stop clears the callback and moves to another generation before its barrier. A restart counts itself in `s_in_cb` first and goes on only while both still say the scan is wanted, so either the barrier waits for it or it does nothing. A restart whose scan ended meanwhile (a host reset during `ble_gap_disc()`) cancels the scan it just started.
 - **Failure:** a restart that fails ends the scan as before, and the owner is told.
-- **Log:** `scan for <owner> ended by the host after N ms (reason R[, preempted]): starting it again` and `scan for <owner> started again (N restarts since boot)`, each kind once in 10 s at most. On a host reset: `scan for <owner> ended: the host was reset`. When Bluetooth goes down: `scan of <owner> ended: Bluetooth goes off`. Neither of those is restarted.
+- **Log:** `scan for <owner> ended by the host after N ms (reason R[, preempted]): starting it again` and `scan for <owner> started again (N restarts since boot)`, each kind once in 10 s at most. On a host reset: `scan for <owner> ended: the host was reset`. When Bluetooth goes down: `scan of <owner> ended: Bluetooth goes off`. Neither is restarted. On a host reset NimBLE reports the end before it calls `on_reset`, so a `starting it again` line can come first; the restart then finds the scan ended and does nothing.
 
 A connection from a phone does not end discovery (a slave connection resets only a matching master connect), and our advertising restarts never touch the master state.
 

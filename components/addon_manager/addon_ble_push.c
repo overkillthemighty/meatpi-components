@@ -89,20 +89,6 @@ static void kv_bytes(bvm *vm, const char *key, const uint8_t *b, size_t n)
 void addon_ble_push_state(bvm *vm)
 {
     const char *profile = ble_manager_ram_profile();
-
-    be_newobject(vm, "map");            /* the instance, then its .p */
-    kv_bool(vm, "enabled", ble_manager_is_ready());   /* up and in sync */
-    kv_bool(vm, "connected", ble_manager_is_connected());
-    kv_bool(vm, "secured", ble_manager_is_secured());
-    kv_bool(vm, "pairing", ble_manager_pairing_is_enabled());
-    kv_bool(vm, "scanning", ble_manager_scanning(NULL, 0));
-    kv_text(vm, "profile", profile, strlen(profile));
-    be_pop(vm, 1);                      /* the instance is left */
-}
-
-void addon_ble_push_state(bvm *vm)
-{
-    const char *profile = ble_manager_ram_profile();
     addon_slot_t *cs = addon_vm_current();
 
     be_newobject(vm, "map");            /* the instance, then its .p */
