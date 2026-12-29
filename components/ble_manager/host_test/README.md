@@ -3,7 +3,7 @@
 Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 `ble_manager_pairguard.c`, `ble_manager_scan_core.c`: no BT stack) on the IDF **linux** target. Runs on the bench Pi via `.\test.ps1 host ble_manager`.
 
-## What is covered (49 tests)
+## What is covered (50 tests)
 
 - Legacy TX packing math: packets-needed round-up (partial packet costs
   one), zero-max guard.
@@ -62,7 +62,7 @@ Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
   0.625 ms units; the stopping refusal, the host-error sentences and the
   generation word that keeps a late completion from ending a newer scan,
   the extended reports (legacy kept, incomplete and over 31 bytes dropped, an
-  extended PDU's legacy type) and the pace of the log lines.
+  extended PDU's legacy type), the pace of the log lines and the restart delay.
 
 ## Expected result
 

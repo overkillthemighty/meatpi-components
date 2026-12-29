@@ -242,6 +242,20 @@ blm_rpt_t blm_ext_report(uint8_t props, uint8_t data_status,
     return BLM_RPT_OK;
 }
 
+uint32_t blm_scan_restart_delay(uint32_t *quick, uint32_t ran_ms)
+{
+    *quick = (ran_ms < 1000) ? *quick + 1 : 0;
+
+    uint32_t d = 20;
+
+    for (uint32_t i = 0; i < *quick && d < 2000; i++)
+    {
+        d *= 2;
+    }
+
+    return (d > 2000) ? 2000 : d;
+}
+
 bool blm_scan_log_due(int64_t *last_ms, int64_t now_ms)
 {
     if (*last_ms != 0 && now_ms - *last_ms < 10000)
