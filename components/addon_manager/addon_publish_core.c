@@ -135,8 +135,33 @@ void addon_pub_unpublish_refusal(const char *name, char *out, size_t len)
     snprintf(out, len, "unpublish %.31s: not published by this add-on", name);
 }
 
-bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, char *out,
-                         size_t len)
+bool addon_pub_unpublish_refused(addon_pub_t *p, int64_t now_ms,
+                                 const char *name, char *out, size_t len)
+{
+    if (p->unpub_said && now_ms - p->unpub_ms < ADDON_PUB_REPORT_MS)
+    {
+        p->unpub_held++;
+        return false;
+    }
+
+    addon_pub_unpublish_refusal(name, out, len);
+
+    if (p->unpub_held > 0)
+    {
+        size_t n = strlen(out);
+
+        snprintf(out + n, len - n, " (%u more since the last line)",
+                 (unsigned)p->unpub_held);
+    }
+
+    p->unpub_held = 0;
+    p->unpub_said = true;
+    p->unpub_ms = now_ms;
+    return true;
+}
+
+bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, const char *what,
+                         char *out, size_t len)
 {
     p->dropped++;
     p->unreported++;
@@ -146,8 +171,8 @@ bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, char *out,
         return false;
     }
 
-    snprintf(out, len, "publish: %u calls over the rate (10 a second) dropped",
-             (unsigned)p->unreported);
+    snprintf(out, len, "%s: %u calls over the rate (10 a second) dropped",
+             what, (unsigned)p->unreported);
     p->unreported = 0;
     p->reported = true;
     p->reported_ms = now_ms;

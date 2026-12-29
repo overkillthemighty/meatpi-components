@@ -330,12 +330,19 @@ do not exist. No manifest declaration is needed.
   `emit()` uses), `publish` and `unpublish` together. Past it the call
   answers false and is counted. The first time an add-on goes over, one W
   line says so, then at most one a minute, with the calls dropped since the
-  last line: `publish: 37 calls over the rate (10 a second) dropped`.
+  last line: `publish: 37 calls over the rate (10 a second) dropped` (or
+  `unpublish: ...` when an unpublish call was the one dropped). This line
+  does not go through `addon_warn`: it is already limited to one a minute,
+  and the 10-a-run budget of the other notes would drop it and lose its
+  count (2026-12-29, review).
 - `unpublish(name)` → bool: the value goes now; false when it is not a live
   value. It only clears a name in this add-on's own list (what it has
   published, see below); any other name is refused with the W line
   `unpublish <name>: not published by this add-on` and false (an add-on
-  cannot clear a script's value or another add-on's).
+  cannot clear a script's value or another add-on's). That line has its own
+  limit, one a minute per add-on, outside `addon_warn`'s budget; the
+  refusals held back are counted into the next line: `unpublish <name>: not
+  published by this add-on (4 more since the last line)`.
 
 Ownership: the 12 names are one pool shared with scripts (owner SCRIPT).
 The slot keeps the names an add-on published (up to 12, PSRAM, made at the
@@ -946,7 +953,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (121 tests, under AddressSanitizer and
+`host_test/` (123 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1120,7 +1127,7 @@ paths that are not it), the package kinds an upgrade does not copy, the install'
 sentences, the audit detail (cut to 31) and the 200 answer (escapes, and no overrun at
 any buffer size).
 
-The `publish` rules (2026-12-29, `test_publish.c`, 10 tests): the permission
+The `publish` rules (2026-12-29, `test_publish.c`, 12 tests): the permission
 name (parsed, listed after `logger`, case and `publish.value` refused, its bit
 apart from the others, a manifest that grants it), `ttl_s` (1 and 86400
 accepted, a whole real accepted; 0, negative, 86401, fractional, NaN and inf
@@ -1131,7 +1138,10 @@ the prune of a full list (names the table no longer has go first, the order
 of the others kept, the oldest drops only when none is gone, no lookup while
 there is room), the `unpublish` refusal sentence (with the 31-character cut)
 and its shared rate bucket, the over-rate W line (at once for the first drop,
-then once a minute with the count since the last line),
+then once a minute with the count since the last line, `publish:` or
+`unpublish:` by the call dropped), the `unpublish` refusal line limited to
+one a minute with the held-back count and kept apart from the over-rate
+counters,
 the clear at the stop (each listed name once, none after an unpublish, the
 list empty) and the call rate (burst of 20, then 10 a second).
 

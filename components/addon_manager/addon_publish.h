@@ -63,6 +63,9 @@ typedef struct addon_pub
     uint32_t     unreported;            /* ... since the last W line        */
     int64_t      reported_ms;           /* when that line was written       */
     bool         reported;              /* a line was written once          */
+    uint32_t     unpub_held;            /* unpublish refusals not yet said  */
+    int64_t      unpub_ms;              /* when the last such line was      */
+    bool         unpub_said;            /* one was written once             */
     uint8_t      n;
     char         name[ADDON_PUB_NAMES_MAX][ADDON_PUB_NAME_LEN];
 } addon_pub_t;
@@ -105,9 +108,18 @@ void addon_pub_unpublish_refusal(const char *name, char *out, size_t len);
 /** A call of @p what ("publish" or "unpublish") was dropped by the rate at
  *  @p now_ms: counted. true: a W line is due, written to @p out ("publish:
  *  37 calls over the rate (10 a second) dropped", the count since the last
- *  line); the first drop gives one at once, then at most one a minute. */
-bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, char *out,
-                         size_t len);
+ *  line); the first drop gives one at once, then at most one a minute. The
+ *  caller writes the line whenever true comes back (the count restarts). */
+bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, const char *what,
+                         char *out, size_t len);
+
+/** An unpublish of @p name that is not on the list was refused at @p now_ms
+ *  (2026-12-29). true: a W line is due, written to @p out: the sentence of
+ *  addon_pub_unpublish_refusal(), with " (N more since the last line)"
+ *  after it when others were held back. The first gives a line at once,
+ *  then at most one a minute (ADDON_PUB_REPORT_MS) per add-on. */
+bool addon_pub_unpublish_refused(addon_pub_t *p, int64_t now_ms,
+                                 const char *name, char *out, size_t len);
 
 typedef esp_err_t (*addon_pub_clear_fn)(const char *name);
 
