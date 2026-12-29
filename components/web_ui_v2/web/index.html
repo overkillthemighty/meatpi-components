@@ -2187,6 +2187,7 @@ const LABELS={
   /* mesh_link (research, 2026-12-10): a Meshtastic radio on the USB port */
   "mesh_link.enabled":"Use a Meshtastic radio on the USB port","mesh_link.allow":"Trusted senders",
   "addons.auto_disable_crashes":"Disable an add-on after this many crashes in a row (0 = never)",
+  "addons.ui_max_kb":"Largest settings layout an add-on may ship (ui.json), KB",
   "mesh_link.require_pki":"Only accept private, verified messages (PKI)","mesh_link.window_s":"Time window for commands with a time (s)",
   "mesh_link.open_cmds":"Commands that need no code","mesh_link.commands":"Commands that need a code",
   "mesh_link.reply_refusals":"Say why a command was refused","mesh_link.heartbeat_s":"Keep-alive to the radio (s)",
@@ -2323,6 +2324,7 @@ const HELP={
   ip_mode:"Automatic (DHCP) works for almost every network.",
   sta_ip_mode:"Automatic (DHCP) works for almost every network.",
   "addons.auto_disable_crashes":"An add-on that stops with an error starts again after 10 seconds. After this many crashes in a row it is disabled for good, until you enable it on the Add-ons page. A gap of 10 minutes without a crash starts the count again. 0: never disable it for good; an add-on that crashes 3 times within 10 minutes then stays stopped only until the next restart. Applies after a restart.",
+  "addons.ui_max_kb":"An add-on's settings page is laid out by its ui.json: labels, help texts and groups, nothing that runs. The WiCAN sends the file to the browser in pieces and never holds it whole, so a larger cap costs no memory, only page load time. A file over the cap is refused and the page falls back to a plain list of the settings. 4 to 64 KB. Applies after a restart.",
   /* mesh_link (research, 2026-12-10) */
   "mesh_link.enabled":"Talk to a Meshtastic node (stock firmware) plugged into the USB port, over its serial API. Commands arrive as direct messages and the device can send telemetry over the mesh. Needs the USB GPS receiver or the ESPNetLink console switched on (either one runs the USB port). Restart to apply.",
   "mesh_link.allow":"Up to 4 radios that may send commands. name: a short word to send to (not \"last\", not a node id). node: the radio's id, like !1a2b3c9c, or its number. key: the radio's Public Key, pasted as the Meshtastic app shows it (Security > Public Key). This stops another radio from pretending to be this one.",
@@ -8263,6 +8265,7 @@ PAGES.allsettings=async(view)=>{
         if(c.name==="socket_manager"){opts.values=await api("/api/settings/socket_manager");foot=await socketServersFoot(opts.values);opts.onDirty=()=>foot.paint();}
         let foot2=null,foot0=null;
         if(c.name==="http_server_manager"){foot0=await httpsFoot();foot=await adminPasswordFoot();foot2=await appTokensFoot();} /* the password itself, and the apps that hold an app token under it */
+        if(c.name==="addons")opts.advanced=["ui_max_kb"]; /* the ui.json cap (2026-12-29) */
         if(c.name==="security_log")foot=await securityLogFoot(); /* what the log holds: a count and a list to read */
         /* where the password is mandatory its switch has no say: not shown */
         if(c.name==="http_server_manager"&&auth.mandatory)opts.hide=["auth_enabled"];

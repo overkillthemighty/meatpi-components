@@ -109,7 +109,7 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
     return r;
 }
 
-int addon_ui_verdict(bool folder, bool file, size_t size,
+int addon_ui_verdict(bool folder, bool file, size_t size, size_t max,
                      const char **sentence)
 {
     *sentence = "";
@@ -126,7 +126,7 @@ int addon_ui_verdict(bool folder, bool file, size_t size,
         return 404;
     }
 
-    if (size > ADDON_UI_MAX)
+    if (size > max)
     {
         *sentence = ADDON_ERR_UI_BIG;
         return 413;

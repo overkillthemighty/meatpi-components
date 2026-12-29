@@ -55,10 +55,16 @@
 static const char *TAG = "addon_manager";
 
 static int s_limit = ADDON_AUTO_DISABLE_DEFAULT;    /* internal: one int */
+static int s_ui_kb = ADDON_UI_KB_DEFAULT;
 
 int addon_auto_limit(void)
 {
     return s_limit;
+}
+
+size_t addon_ui_max(void)
+{
+    return (size_t)s_ui_kb * 1024;
 }
 
 /* ---- the setting, applied at boot like every settings section ---------- */
@@ -77,6 +83,18 @@ static esp_err_t apply_settings(const cJSON *settings)
     }
 
     s_limit = v;
+
+    /* ui.json is streamed, never held: the cap only bounds a page's load */
+    it = cJSON_GetObjectItemCaseSensitive(settings, "ui_max_kb");
+    v = ADDON_UI_KB_DEFAULT;
+
+    if (cJSON_IsNumber(it))
+    {
+        v = (it->valueint < ADDON_UI_KB_MIN) ? ADDON_UI_KB_MIN
+            : (it->valueint > ADDON_UI_KB_MAX) ? ADDON_UI_KB_MAX : it->valueint;
+    }
+
+    s_ui_kb = v;
     return ESP_OK;
 }
 
@@ -86,6 +104,8 @@ esp_err_t addon_disable_register_settings(void)
     {
         SETTINGS_INT("auto_disable_crashes", 0, ADDON_AUTO_DISABLE_MAX,
                      ADDON_AUTO_DISABLE_DEFAULT),
+        SETTINGS_INT("ui_max_kb", ADDON_UI_KB_MIN, ADDON_UI_KB_MAX,
+                     ADDON_UI_KB_DEFAULT),
     };
     static const settings_descriptor_t DESC =
     {

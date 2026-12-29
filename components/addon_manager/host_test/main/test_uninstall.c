@@ -349,19 +349,24 @@ void test_ui_verdict(void)
 {
     const char *s = NULL;
 
-    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 2600, &s));
-    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 0, &s));
-    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, ADDON_UI_MAX, &s));
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 2600, ADDON_UI_MAX, &s));
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 0, ADDON_UI_MAX, &s));
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, ADDON_UI_MAX, ADDON_UI_MAX,
+                                          &s));
 
-    TEST_ASSERT_EQUAL(413, addon_ui_verdict(true, true, ADDON_UI_MAX + 1, &s));
-    TEST_ASSERT_EQUAL_STRING("ui.json is larger than 16 KB", s);
+    TEST_ASSERT_EQUAL(413, addon_ui_verdict(true, true, ADDON_UI_MAX + 1, ADDON_UI_MAX,
+                                            &s));
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_UI_BIG, s);
+    /* the cap is the setting ui_max_kb: 64 KB lets a 20 KB file through */
+    TEST_ASSERT_EQUAL(0, addon_ui_verdict(true, true, 20480, 64 * 1024, &s));
+    TEST_ASSERT_EQUAL(413, addon_ui_verdict(true, true, 4097, 4 * 1024, &s));
 
-    TEST_ASSERT_EQUAL(404, addon_ui_verdict(true, false, 0, &s));
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(true, false, 0, ADDON_UI_MAX, &s));
     TEST_ASSERT_EQUAL_STRING("this add-on has no ui.json", s);
 
-    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, false, 0, &s));
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, false, 0, ADDON_UI_MAX, &s));
     TEST_ASSERT_EQUAL_STRING("no add-on with this id", s);
     /* no folder wins over a stale size */
-    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, true, 99999, &s));
+    TEST_ASSERT_EQUAL(404, addon_ui_verdict(false, true, 99999, ADDON_UI_MAX, &s));
     TEST_ASSERT_EQUAL_STRING("no add-on with this id", s);
 }

@@ -167,6 +167,9 @@ struct httpd_req;
 /** The crash count at which the engine disables an add-on (0: never). */
 int addon_auto_limit(void);
 
+/** The cap on an add-on's ui.json in bytes (the setting `ui_max_kb`). */
+size_t addon_ui_max(void);
+
 /** The `addons` settings section; at init. */
 esp_err_t addon_disable_register_settings(void);
 

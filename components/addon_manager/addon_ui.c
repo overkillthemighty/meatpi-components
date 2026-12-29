@@ -28,6 +28,7 @@
  *        add-on folder (running, stopped, crashed or disabled). The
  *        refusals are pure, addon_ui_verdict() in addon_settings_check.c.
  */
+#include "addon_disable.h"
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
 
@@ -114,7 +115,7 @@ esp_err_t addon_ui_handler(httpd_req_t *req)
     bool folder = filesystem_exists(dir);
     bool file = folder && filesystem_size(path, &size) == ESP_OK;
     const char *sentence;
-    int status = addon_ui_verdict(folder, file, size, &sentence);
+    int status = addon_ui_verdict(folder, file, size, addon_ui_max(), &sentence);
 
     if (status != 0)
     {

@@ -716,7 +716,7 @@ disabled. Same sign-in as `GET /api/addons`. Refusals, as `{"error":"..."}`:
 | 400 | `id must be 1 to 15 of a-z, 0-9 and _` |
 | 404 | `no add-on with this id` (no folder) |
 | 404 | `this add-on has no ui.json` |
-| 413 | `ui.json is larger than 16 KB` (the cap is 16384 bytes, `ADDON_UI_MAX`) |
+| 413 | `ui.json is larger than the setting ui_max_kb (section addons) allows` (the cap is `ui_max_kb`, 4 to 64 KB, 16 by default) |
 
 The page reads `ui.json`, the settings values (`GET /api/settings/addon_<id>`)
 and the schema (`.../schema`, for min, max and maxLength). Save sends the
