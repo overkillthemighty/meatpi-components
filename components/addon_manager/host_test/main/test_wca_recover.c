@@ -83,3 +83,32 @@ void test_wca_replaced_sentence(void)
     TEST_ASSERT_TRUE(snprintf(buf, sizeof(buf), ADDON_WCA_FMT_REPLACED, ver) <
                      (int)sizeof(buf));
 }
+
+/* the third review's sentences (2026-12-29), word for word; the longest id
+   still fits the buffers the install and the uninstall use */
+void test_wca_unfinished_sentences(void)
+{
+    char buf[ADDON_ID_LEN + sizeof(ADDON_WCA_FMT_STOPPED_BUSY)];
+    char id[ADDON_ID_LEN];
+
+    snprintf(buf, sizeof(buf), ADDON_WCA_FMT_UNFINISHED, "mesh");
+    TEST_ASSERT_EQUAL_STRING("an earlier update of mesh is not finished: "
+                             "restart the WiCAN, then try again", buf);
+    snprintf(buf, sizeof(buf), ADDON_WCA_FMT_OLD_KEPT, "mesh");
+    TEST_ASSERT_EQUAL_STRING("the earlier copy of mesh could not be removed: "
+                             "restart the WiCAN and try again", buf);
+    snprintf(buf, sizeof(buf), ADDON_WCA_FMT_STOPPED_BUSY, "mesh");
+    TEST_ASSERT_EQUAL_STRING("mesh was stopped, but an install is running: "
+                             "try the uninstall again when it is done", buf);
+    TEST_ASSERT_EQUAL_STRING("updated: restart the WiCAN to load new files",
+                             ADDON_WCA_LOAD_REPLACED);
+
+    memset(id, 'a', sizeof(id) - 1);
+    id[sizeof(id) - 1] = '\0';
+    TEST_ASSERT_TRUE(snprintf(buf, sizeof(buf), ADDON_WCA_FMT_STOPPED_BUSY,
+                              id) < (int)sizeof(buf));
+    TEST_ASSERT_TRUE(snprintf(buf, sizeof(buf), ADDON_WCA_FMT_OLD_KEPT, id) <
+                     (int)sizeof(buf));
+    TEST_ASSERT_TRUE(snprintf(buf, sizeof(buf), ADDON_WCA_FMT_UNFINISHED,
+                              id) < (int)sizeof(buf));
+}

@@ -279,17 +279,24 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
 
     if (addon_install_busy())
     {
+        char msg[ADDON_ID_LEN + sizeof(ADDON_WCA_FMT_STOPPED_BUSY)];
+
         addon_folder_unlock();
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        snprintf(msg, sizeof(msg), ADDON_WCA_FMT_STOPPED_BUSY, id);
+        return addon_send_error(req, "409 Conflict", msg);
     }
 
     /* 2026-12-29: an upgrade's .old_<id> goes too (first: the folder is
        the last to go, and a boot would put .old_<id> back) */
     snprintf(old, sizeof(old), ADDON_ROOT "/" ADDON_OLD_PREFIX "%s", id);
 
-    if (filesystem_exists(old))
+    if (filesystem_exists(old) && !addon_install_discard(old))
     {
-        addon_install_discard(old);
+        char msg[ADDON_ID_LEN + sizeof(ADDON_WCA_FMT_OLD_KEPT)];
+
+        addon_folder_unlock();
+        snprintf(msg, sizeof(msg), ADDON_WCA_FMT_OLD_KEPT, id);
+        return addon_send_error(req, "500 Internal Server Error", msg);
     }
 
     err = filesystem_delete_tree(path, &files);

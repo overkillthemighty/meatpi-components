@@ -149,6 +149,7 @@ void test_wca_answer(void);
 void test_wca_recover_action_table(void);
 void test_wca_recover_action_impossible(void);
 void test_wca_replaced_sentence(void);
+void test_wca_unfinished_sentences(void);
 
 void setUp(void)
 {
@@ -279,5 +280,6 @@ void app_main(void)
     RUN_TEST(test_wca_recover_action_table);
     RUN_TEST(test_wca_recover_action_impossible);
     RUN_TEST(test_wca_replaced_sentence);
+    RUN_TEST(test_wca_unfinished_sentences);
     UNITY_END();
 }

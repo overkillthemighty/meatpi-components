@@ -147,6 +147,18 @@ addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running);
     "the add-on's folder could not be put back: restart the WiCAN to restore it"
 #define ADDON_WCA_ERR_SWAP \
     "the add-on could not be put in place: nothing was changed"
+/* 2026-12-29: + the id; an .old_<id> is still there (409) */
+#define ADDON_WCA_FMT_UNFINISHED \
+    "an earlier update of %s is not finished: restart the WiCAN, then try again"
+/* 2026-12-29: + the id; the uninstall could not remove .old_<id> (500) */
+#define ADDON_WCA_FMT_OLD_KEPT \
+    "the earlier copy of %s could not be removed: restart the WiCAN and try again"
+/* 2026-12-29: + the id; the second 409 of an uninstall */
+#define ADDON_WCA_FMT_STOPPED_BUSY \
+    "%s was stopped, but an install is running: try the uninstall again when " \
+    "it is done"
+/* 2026-12-29: load() in a slot whose folder was replaced (io_error) */
+#define ADDON_WCA_LOAD_REPLACED "updated: restart the WiCAN to load new files"
 #define ADDON_WCA_ERR_RESERVED "manifest.json: the id install is reserved"
 #define ADDON_WCA_ERR_MANIFEST "manifest.json: " /* + the manifest's sentence */
 #define ADDON_WCA_FMT_BIG "the package is larger than %u KB"
@@ -173,8 +185,9 @@ size_t addon_wca_answer(char *buf, size_t cap, const char *id,
 
 /** Remove a folder nobody wants (an .old_<id>, from addon_install_recover.c):
  *  its manifest.json first, then the tree, so boot recovery can never take
- *  a half-removed one for a folder to restore. */
-void addon_install_discard(const char *folder);
+ *  a half-removed one for a folder to restore. @return true when the folder
+ *  is gone afterwards (2026-12-29). */
+bool addon_install_discard(const char *folder);
 
 /** What boot recovery does with one .old_<id> (2026-12-29): the three
  *  facts are looked up by the caller. */

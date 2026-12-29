@@ -41,6 +41,7 @@
  */
 #include "addon_manager_private.h"
 #include "addon_lib.h"
+#include "addon_wca.h"
 
 #include <string.h>
 #include <time.h>
@@ -404,6 +405,18 @@ static int b_load(bvm *vm)
     {
         be_raise(vm, "value_error", "load: a file of the add-on's folder, "
                  "1 to 31 of A-Z a-z 0-9 _ - . ending in .be");
+    }
+
+    /* 2026-12-29: the folder was replaced by an upgrade: not the new files */
+    bool replaced;
+
+    addon_lock();
+    replaced = s->replaced[0] != '\0';
+    addon_unlock();
+
+    if (replaced)
+    {
+        be_raise(vm, "io_error", ADDON_WCA_LOAD_REPLACED);
     }
 
     esp_err_t err;

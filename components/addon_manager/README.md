@@ -858,7 +858,10 @@ waits only for a holder's short file operation.
 **A running add-on with the same id** keeps running its old code until the
 restart: its files are replaced underneath it and the VM already holds its
 source. Its own `kv.json` writes go to the new folder. The new version
-starts after a restart (`restart_needed:true`).
+starts after a restart (`restart_needed:true`). A `load("x.be")` in that VM
+raises `io_error` `updated: restart the WiCAN to load new files` (2026-12-29) instead
+of reading the new folder: the slot is marked `replaced` and `load()` looks at
+the mark under `addon_lock`.
 
 **A replaced slot is not restarted (2026-12-29).** After a good upgrade swap the slot of
 that id (running, crashed, stopped, disabled; not removed) is marked `replaced`
@@ -866,12 +869,24 @@ with the new version (under `addon_lock`). A running one runs on. If it stops or
 crashes, or a crash restart falls due, it is not started on the new files: the
 state is `stopped`, the detail `updated to <version>: restart the WiCAN to start
 it`, no restart planned, no crash counted and no `disabled` flag written. The mark
-is not kept: after the restart the slot is read fresh.
+is not kept: after the restart the slot is read fresh. The mark is set inside the
+install's folder lock, right after the swap, and the restart and boot starts take
+the same (recursive, blocking) lock around the replaced check and the start's file
+reads (`start_unless_replaced`), so a swap cannot land between the two.
+
+**An unfinished earlier update (2026-12-29).** An install over an add-on whose
+`.old_<id>` is still there (a failed put-back or a failed discard) is refused with
+`409` `an earlier update of <id> is not finished: restart the WiCAN, then try again`;
+boot recovery settles the `.old_<id>`. `addon_install_discard()` now returns true
+when the folder is gone afterwards; the uninstall answers `500` `the earlier copy of
+<id> could not be removed: restart the WiCAN and try again` when it is not, and
+does not delete `<id>`.
 
 **Install and uninstall do not interleave (2026-12-29).** The uninstall answers
 `409` `another add-on is being uninstalled or disabled: try again` while an install
 runs (`addon_install_busy()`), looked at before the add-on is stopped and again
-under the folder lock for the removal. It also removes an upgrade's `.old_<id>`
+under the folder lock for the removal (that second `409` reads `<id> was stopped,
+but an install is running: try the uninstall again when it is done`). It also removes an upgrade's `.old_<id>`
 (so a boot does not bring the add-on back). The install's count of add-on folders
 skips a folder named `install`, as the scan does.
 
@@ -949,7 +964,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (118 tests, under AddressSanitizer and
+`host_test/` (119 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1137,6 +1152,11 @@ Recovery's decision (2026-12-29, `test_wca_recover.c`, 3 tests): all eight combi
 `<id>` is missing; replace when `<id>` has no manifest; discard when both are good; a manifest in a
 missing folder is taken as missing), and the `updated to <version>: restart the WiCAN to start it`
 sentence, also with a 15 character version. The file checks, the lock and the slot mark are glue.
+
+Third review (2026-12-29, `test_wca_recover.c`, 1 test; 119 in all): the four new sentences
+word for word (the unfinished update `409`, the `.old_<id>` that could not be removed `500`, the
+uninstall's second `409`, the `load()` `io_error`) and the longest id inside the buffers that
+hold them. The folder checks, the lock and `load()` itself are glue and run on the device.
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the
