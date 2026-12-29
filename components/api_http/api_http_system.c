@@ -147,6 +147,11 @@ static esp_err_t status_handler(httpd_req_t *req)
                 if (usb.kind == DEV_STATUS_USB_SERIAL)   /* 2026-12-10 */
                 {
                     cJSON_AddBoolToObject(u, "ready", usb.link);
+
+                    if (usb.owner[0] != '\0')     /* 2026-12-29 */
+                    {
+                        cJSON_AddStringToObject(u, "owner", usb.owner);
+                    }
                 }
             }
         }

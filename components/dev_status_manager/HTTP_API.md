@@ -82,13 +82,18 @@ image identity, and reboot counters (the latter come from `restart_tracker`).
 "usb": {"kind":"gps","fix":true,"satellites":9,"product":"u-blox 7 - GPS/GNSS Receiver"}
 "usb": {"kind":"eth","link":true,"ip":"10.42.2.37","product":"AX88772B"}
 "usb": {"kind":"other","product":"SanDisk Ultra"}
+"usb": {"kind":"serial","product":"Serial device","ready":false,
+        "owner":"addon:meshtastic"}
 ```
 
   `sim` is the dongle's SIM as its bring-up found it (`ready`, `missing`,
   `pin`, `pin_wrong`, `unknown`, or "" before any reading), `hint` is
   `no_fix` once the WiCAN has been away on the wire with LTE up and no fix
   for 600 s (`espnetlink_link`'s GPS hint: the page nudges toward WiFi
-  modem). The composition root provides the object
+  modem). For `serial` (a serial device usb_acm_cli bound), `ready` is
+  firmware mesh_link's session and `owner` (added 2026-12-29) who holds the
+  port: `mesh_link`, `addon:<id>` for an add-on, absent while it is free.
+  The composition root provides the object
   (`dev_status_manager_set_usb_provider`); the kind follows the wizard's
   own rule for what is on the connector.
 - **`sd`** (added 2026-10-25): the SD slot, for the notice bar and the
