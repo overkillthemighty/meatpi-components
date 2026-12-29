@@ -71,6 +71,11 @@ extern const uint8_t led_gz_end[]   asm("_binary_led_js_gz_end");
 /* the Add-ons page chunk (web/addons.js, 2026-12-18) */
 extern const uint8_t addons_gz_start[] asm("_binary_addons_js_gz_start");
 extern const uint8_t addons_gz_end[]   asm("_binary_addons_js_gz_end");
+/* an add-on's settings page and its field kinds (2026-12-28) */
+extern const uint8_t addset_gz_start[] asm("_binary_addons_settings_js_gz_start");
+extern const uint8_t addset_gz_end[]   asm("_binary_addons_settings_js_gz_end");
+extern const uint8_t addfld_gz_start[] asm("_binary_addons_fields_js_gz_start");
+extern const uint8_t addfld_gz_end[]   asm("_binary_addons_fields_js_gz_end");
 
 static const http_asset_t ASSETS[] =
 {
@@ -112,6 +117,12 @@ static const http_asset_t ASSETS[] =
       .content_encoding = "gzip" },
     { .uri = "/ui/addons.js", .content_type = "application/javascript",
       .data_start = addons_gz_start, .data_end = addons_gz_end,
+      .content_encoding = "gzip" },
+    { .uri = "/ui/addons_settings.js", .content_type = "application/javascript",
+      .data_start = addset_gz_start, .data_end = addset_gz_end,
+      .content_encoding = "gzip" },
+    { .uri = "/ui/addons_fields.js", .content_type = "application/javascript",
+      .data_start = addfld_gz_start, .data_end = addfld_gz_end,
       .content_encoding = "gzip" },
     /* Optional UI extras the page installs on demand (2026-09-06): the
      * dashboard's chart library (uPlot, ~50 KB) is uploaded through

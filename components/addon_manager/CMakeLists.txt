@@ -13,6 +13,7 @@ idf_component_register(
          "addon_serial.c"
          "addon_sbuf.c"
          "addon_http.c"
+         "addon_ui.c"
          "addon_http_json.c"
          "addon_reg.c"
          "addon_settings.c"

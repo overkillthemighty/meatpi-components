@@ -44,6 +44,7 @@ typedef enum
     ADDON_ROUTE_SETTINGS,       /* /api/addons/<id>/settings              */
     ADDON_ROUTE_DISABLE,        /* /api/addons/<id>/disable (2026-12-24)    */
     ADDON_ROUTE_ENABLE,         /* /api/addons/<id>/enable                   */
+    ADDON_ROUTE_UI,             /* /api/addons/<id>/ui (2026-12-28, GET)     */
 } addon_route_t;
 
 typedef enum
@@ -63,7 +64,21 @@ typedef enum
 #define ADDON_ERR_INSTALLED \
     "the add-on is installed: uninstall it before deleting its settings"
 
+/* the settings page's ui.json (2026-12-28, addon_ui.c): at most this big */
+#define ADDON_UI_MAX 16384
+#define ADDON_UI_FILE "ui.json"
+#define ADDON_ERR_UI_NONE "this add-on has no ui.json"
+#define ADDON_ERR_UI_BIG "ui.json is larger than 16 KB"
+
 /* addon_settings_check.c (pure) */
+
+/** What GET /api/addons/<id>/ui answers (2026-12-28): the add-on's folder
+ *  (@p folder), its ui.json (@p file) and the file's @p size. @return 0
+ *  when the file is to be sent; else the status (404 or 413) and, in
+ *  @p sentence, the refusal's text (ADDON_ERR_NO_ADDON, ADDON_ERR_UI_NONE,
+ *  ADDON_ERR_UI_BIG). */
+int addon_ui_verdict(bool folder, bool file, size_t size,
+                     const char **sentence);
 
 /** Split @p uri (`/api/addons/<id>[/settings][?query]`): the id into
  *  @p id (@p cap bytes), the text after `?` into @p query (a pointer into
@@ -108,6 +123,9 @@ size_t addon_leftovers(addon_leftover_t *out, size_t max);
 
 /** `"leftover_settings":[{"id":...,"bytes":n},...]` into @p buf. */
 size_t addon_leftovers_json(char *buf, size_t cap);
+
+/** GET /api/addons/<id>/ui: streams ui.json (addon_ui.c). */
+esp_err_t addon_ui_handler(struct httpd_req *req);
 
 /** DELETE /api/addons/<id>[/settings] (the route is registered by
  *  addon_http_register()). */

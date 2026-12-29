@@ -5,7 +5,7 @@ and its JSON scanner), `addon_core.c` (the PSRAM meter, the CPU window,
 the crash limit, the event-key pool, the names), `addon_timer.c` (the
 timer wheel), and since 2026-12-18 `addon_logger_core.c` and
 `addon_sd_core.c` (the `logger` and `sd` permissions' rules), and
-`addon_settings_check.c` (settings on install and uninstall, 2026-12-18). The VM, the
+`addon_settings_check.c` (settings on install and uninstall, 2026-12-18; the route and verdict of `GET /api/addons/<id>/ui`, 2026-12-28). The VM, the
 task and the HTTP route are glue and run on the device.
 
 Run:
@@ -44,6 +44,6 @@ Expected output (the tail):
 ./main/test_main.c:...:test_timers_ids:PASS
 
 -----------------------
-92 Tests 0 Failures 0 Ignored
+94 Tests 0 Failures 0 Ignored
 OK
 ```

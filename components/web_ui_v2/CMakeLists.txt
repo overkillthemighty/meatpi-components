@@ -134,14 +134,36 @@ if(CONFIG_WICAN_WEBUI_V2)
                 "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
         COMMENT "Minifying + gzipping web_ui_v2 addons.js chunk for embedding"
         VERBATIM)
+    # eleventh chunk (2026-12-28): an add-on's settings page (from the Add-ons page)
+    set(src_addset_js "${CMAKE_CURRENT_LIST_DIR}/web/addons_settings.js")
+    set(gz_addset_js  "${CMAKE_CURRENT_BINARY_DIR}/addons_settings.js.gz")
+    add_custom_command(
+        OUTPUT "${gz_addset_js}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${src_addset_js}" "${gz_addset_js}"
+        DEPENDS "${src_addset_js}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
+        COMMENT "Minifying + gzipping web_ui_v2 addons_settings.js chunk for embedding"
+        VERBATIM)
+    # twelfth chunk (2026-12-28): its field kinds (from the settings page)
+    set(src_addfld_js "${CMAKE_CURRENT_LIST_DIR}/web/addons_fields.js")
+    set(gz_addfld_js  "${CMAKE_CURRENT_BINARY_DIR}/addons_fields.js.gz")
+    add_custom_command(
+        OUTPUT "${gz_addfld_js}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${src_addfld_js}" "${gz_addfld_js}"
+        DEPENDS "${src_addfld_js}" "${CMAKE_CURRENT_LIST_DIR}/gzip_asset.py"
+                "${CMAKE_CURRENT_LIST_DIR}/tools/rjsmin.py"
+        COMMENT "Minifying + gzipping web_ui_v2 addons_fields.js chunk for embedding"
+        VERBATIM)
     add_custom_target(web_ui_v2_gz DEPENDS
         "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
         "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}"
-        "${gz_addons_js}")
+        "${gz_addons_js}" "${gz_addset_js}" "${gz_addfld_js}")
     set(embeds
         "${gz_html}" "${gz_js}" "${gz_files_js}" "${gz_monitor_js}" "${gz_setup_js}"
         "${gz_backup_js}" "${gz_fwu_js}" "${gz_diag_js}" "${gz_share_js}" "${gz_led_js}"
-        "${gz_addons_js}")
+        "${gz_addons_js}" "${gz_addset_js}" "${gz_addfld_js}")
 endif()
 
 idf_component_register(

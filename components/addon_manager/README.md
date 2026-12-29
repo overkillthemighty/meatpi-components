@@ -470,6 +470,7 @@ to PSRAM).
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most, a callback gets no grace while a stop waits); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
+| `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
@@ -539,6 +540,86 @@ to its default, each with one W line `<id>: saved setting <key> <why>`
 the default 10 is used`, ...). The good values are kept and the repaired
 object is persisted. It is the same check for a section that was kept
 through an uninstall and for an upgrade with a new manifest.
+
+### The settings page (ui.json), 2026-12-28
+
+An add-on can ship `ui.json` next to its `manifest.json`. It says how the web
+UI shows the add-on's settings: labels, help, groups, pickers. It is only
+presentation. It changes nothing about validation (the manifest's types and
+limits still decide what the device accepts), costs the add-on no RAM and is
+never read by the engine. Without it the Add-ons page lists the settings by
+key, in manifest order, with a control that fits each type.
+
+`GET /api/addons/<id>/ui` streams the file as `application/json`, unparsed,
+in 1 KB chunks. It works for any add-on folder: running, stopped, crashed or
+disabled. Same sign-in as `GET /api/addons`. Refusals, as `{"error":"..."}`:
+
+| Status | Sentence |
+|---|---|
+| 400 | `id must be 1 to 15 of a-z, 0-9 and _` |
+| 404 | `no add-on with this id` (no folder) |
+| 404 | `this add-on has no ui.json` |
+| 413 | `ui.json is larger than 16 KB` (the cap is 16384 bytes, `ADDON_UI_MAX`) |
+
+The page reads `ui.json`, the settings values (`GET /api/settings/addon_<id>`)
+and the schema (`.../schema`, for min, max and maxLength). Save sends the
+whole section, then offers a restart: an add-on reads its settings when it
+starts.
+
+```json
+{
+  "ui": 1,
+  "intro": "one line shown above the settings",
+  "groups": [
+    { "title": "Radio", "intro": "optional line", "advanced": false,
+      "show_if": { "key": "enabled", "equals": true },
+      "fields": [ { "key": "window_s", "label": "Code valid for", "unit": "s" } ] }
+  ]
+}
+```
+
+- `ui` must be 1. Unknown keys are ignored (a later version may add some). A
+  field whose `key` is not a setting of the manifest is skipped, with a
+  warning in the browser's console.
+- A group has a `title`, an optional `intro`, `fields`, `advanced` (true: folded
+  under "Advanced") and `show_if`.
+- `show_if` (on a group or a field): `{"key": k, "equals": v}` or
+  `{"key": k, "not": v}`, judged live against the values being edited.
+
+Fields. `key` is a setting of the manifest (not for `rows`). `label` (60
+characters at most), `help` (400, shown under the field), `placeholder` and
+`unit` (after a number) are optional. `kind` is optional: left out, it comes
+from the setting's type (bool: `toggle`, int: `number`, string: `text`).
+
+| `kind` | Setting type | What it is |
+|---|---|---|
+| `toggle` | bool | a switch |
+| `number` | int | a box with the unit; a slider when min and max are close |
+| `text` | string | a text box |
+| `choice` | string, int | a list: `choices: [{"value": v, "label": "..."}]`, or `choices_from: "<rows id>"` (the first column of that `rows` field, e.g. the allowed names); `empty_label` names the value "" |
+| `words` | string | a comma list edited as chips. `upper: true` upper-cases entries, `pattern` (a JS regex source) checks each one |
+| `scripts` | string | chips picked from `GET /api/scripts`. `prefix: "mesh_"` lists only scripts that start with it and stores the name without the prefix and `.be` (`mesh_LOCK.be` is `LOCK`). A stored word with no script is kept and marked "no script on the unit"; a name can also be typed |
+| `value` | string | one car value picked from `GET /api/autopid` (with its unit), or typed |
+| `pattern` | string | a text that must match `regex`; `example` is shown in the error ("Write it like !a1b2c3d4.") |
+| `rows` | string, one per key | numbered keys edited as one table, below |
+
+`rows`: `id`, `keys` (for example `["allow1","allow2","allow3","allow4"]`) and
+`columns`. Each key is one row. A row that is empty shows only as the
+"Add" button while a key is free. On load a key's text is split on white
+space into the columns, the last column taking the rest. On save the
+columns that are not empty are joined with one space, and a row with
+nothing in it saves "". So only trailing columns can be `optional`, and
+no column but the last can hold a space. A column has `name`, `label`,
+`placeholder`, `optional`, `pattern` with `example` (as `pattern` above)
+and `convert`. `convert: "pubkey"` takes 64 hex digits or the base64 of 32
+bytes (as the Meshtastic app shows it, with or without `=` padding) and
+stores lower-case hex.
+
+Checks before Save, shown at the field: the schema's min and max, a string's
+length in UTF-8 bytes against `max_len`, no control characters, each
+`pattern`. The device checks again and its refusal is shown at its field
+when it names the key. Texts for people: say what to do, in one short
+sentence.
 
 ### Disable and enable (2026-12-24)
 
@@ -698,7 +779,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (92 tests, under AddressSanitizer and
+`host_test/` (94 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -762,6 +843,13 @@ dropped and counted when taken, even after the next start; and an
 add-on's part of `GET /api/addons` (`addon_http_json.c`): whole when it
 fits, else without its hooks and flagged `hooks_omitted`, the answer's
 head and the parts before it kept, valid JSON each time.
+
+The settings page's route (2026-12-28, `test_uninstall.c`, 2 tests): the
+`/ui` tail of `/api/addons/<id>` (with a query; `uix`, `ui/`, `ui/more`
+and `UI` are no route; `/settings` still parses) and the verdict of
+`GET /api/addons/<id>/ui` (a file of 2600 bytes, of 0 and of exactly 16384
+is sent; 16385 is `413`, a missing file `404`, a missing folder `404`, and
+a missing folder wins over a stale size, each with its exact sentence).
 
 The `logger` and `sd` rules (2026-12-18, `test_logsd.c`, 8 tests in all
 with the permission names): the logger name rule (1 to 31 of `a-z 0-9 _`,

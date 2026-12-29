@@ -2919,7 +2919,7 @@ function buildMenu(active,sub){
         h("a",{href:"#",onclick:async e=>{e.preventDefault();if(await confirmModal("Restart WiCAN now?","Reboot"))await restartNow();}},"reboot to apply"),".")));
 }
 function niceList(names){return names.slice(0,3).map(niceName).join(", ")+(names.length>3?" +"+(names.length-3):"");}
-let cleanup=null,curSection=null;
+let cleanup=null,curSection=null,curHash=null,routeSkip=false;
 async function route(){
   const parts=location.hash.replace(/^#\/?/,"").split("/");
   let section=parts[0]||"status";const sub=parts[1]||null;
@@ -2930,6 +2930,13 @@ async function route(){
      the button, which leaves a mark for it (setupNext) */
   if(!parts[0]&&(setupNext()||(apDefaultPassword()&&!setupSkipped())))section="setup";
   $("#app").classList.toggle("setup-focus",section==="setup");
+  /* a page with edits of its own (an add-on's settings, 2026-12-28) sets window.leaveGuard: an async
+     function, false = stay. The hash goes back without a new route(): the page keeps its edits */
+  if(routeSkip){routeSkip=false;return;}
+  if(window.leaveGuard&&curHash!=null&&location.hash!==curHash&&!await window.leaveGuard()){
+    routeSkip=true;location.hash=curHash;return;
+  }
+  curHash=location.hash;
   if(curSection&&curSection!==section&&store.count()){
     const stay=await new Promise(res=>modal({title:"Unsaved changes",
       body:"You have "+store.count()+" unsaved change(s). Submit them, discard, or stay on this page?",
@@ -7711,7 +7718,7 @@ PAGES.led=async(view)=>{
 };
 
 /* ---- Add-ons: an on-demand chunk (web/addons.js, 2026-12-18) ---- */
-PAGES.addons=async(view)=>{
+PAGES.addons=async(view,sub)=>{
   if(!PAGES.__addons)await loadScript("/ui/addons.js");
   if(!PAGES.__addons){
     const p=page(view,null,"Add-ons","Installed add-ons");
@@ -7719,7 +7726,7 @@ PAGES.addons=async(view)=>{
       "Reload the page, or update the firmware."));
     return null;
   }
-  return PAGES.__addons(view);
+  return PAGES.__addons(view,sub);
 };
 
 /* ---- UDS tool ---- */
