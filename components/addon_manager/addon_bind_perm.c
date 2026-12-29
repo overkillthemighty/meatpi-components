@@ -43,6 +43,7 @@
  */
 #include "addon_manager_private.h"
 #include "addon_lib.h"
+#include "addon_publish.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -340,6 +341,11 @@ void addon_bind_perm_register(bvm *vm, const addon_perms_t *p)
     if ((p->bits & ADDON_PERM_SD) != 0)
     {
         addon_bind_sd_register(vm);         /* addon_bind_sd.c */
+    }
+
+    if ((p->bits & ADDON_PERM_PUBLISH) != 0)
+    {
+        addon_bind_publish_register(vm);    /* addon_bind_publish.c */
     }
 
     /* events.read and secrets: accepted names, no binding yet */

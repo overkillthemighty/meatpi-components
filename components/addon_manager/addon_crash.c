@@ -47,6 +47,7 @@
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
+#include "addon_publish.h"
 
 static const char *TAG = "addon_manager";
 
@@ -58,6 +59,7 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
 {
     addon_reg_stopped(s);
     addon_serial_stopped(s);            /* before its VM: its buffer */
+    addon_publish_stopped(s);           /* 2026-12-29: its values go now */
 
     size_t left = addon_vm_stop(s);
     int64_t now = addon_now_ms();

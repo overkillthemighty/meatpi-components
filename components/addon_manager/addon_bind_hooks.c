@@ -73,7 +73,7 @@ static addon_slot_t *cur(bvm *vm)
  *  log. */
 void addon_warn(addon_slot_t *s, const char *fmt, ...)
 {
-    char line[96];
+    char line[128];                     /* publish's sentences: 2026-12-29 */
     va_list ap;
 
     if (s->warnings >= ADDON_WARN_MAX)

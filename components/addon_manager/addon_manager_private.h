@@ -190,7 +190,7 @@ typedef enum
 
 /** Grant permission @p name in @p p: `serial`, `serial:VID:PID` (1 to 4
  *  hex digits each), `values.read`, `events.read`, `store`, `secrets`,
- *  `logger`, `sd`.
+ *  `logger`, `sd`, `publish`.
  *  A name given twice is granted once. */
 addon_perm_result_t addon_perm_add(addon_perms_t *p, const char *name);
 
@@ -440,6 +440,7 @@ typedef struct
     /* `sd` (addon_sd.c): what its folder holds, scanned on first use */
     addon_sd_acct_t   sd;
     char              sd_why[12];      /* sd.error(): "" none          */
+    struct addon_pub *pub;             /* `publish`: PSRAM (addon_publish.h) */
 } addon_slot_t;
 
 /* addon_manager.c */

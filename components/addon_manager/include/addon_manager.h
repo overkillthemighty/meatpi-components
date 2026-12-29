@@ -115,6 +115,7 @@ typedef enum
 #define ADDON_PERM_SECRETS      (1u << 4) /* reserved: no binding yet      */
 #define ADDON_PERM_LOGGER       (1u << 5) /* logger.write (2026-12-18)     */
 #define ADDON_PERM_SD           (1u << 6) /* sd: its folder on the card    */
+#define ADDON_PERM_PUBLISH      (1u << 7) /* publish() (2026-12-29)        */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct

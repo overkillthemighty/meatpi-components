@@ -47,6 +47,7 @@ static const perm_word_t WORDS[] =
     { "secrets",     ADDON_PERM_SECRETS },
     { "logger",      ADDON_PERM_LOGGER },
     { "sd",          ADDON_PERM_SD },
+    { "publish",     ADDON_PERM_PUBLISH },
 };
 
 #define N_WORDS (sizeof(WORDS) / sizeof(WORDS[0]))
