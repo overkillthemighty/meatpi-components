@@ -64,20 +64,26 @@ typedef enum
 #define ADDON_ERR_INSTALLED \
     "the add-on is installed: uninstall it before deleting its settings"
 
-/* the settings page's ui.json (2026-12-28, addon_ui.c): at most this big */
-#define ADDON_UI_MAX 16384
+/* the settings page's ui.json (2026-12-28, addon_ui.c): at most the
+   setting `ui_max_kb` (section `addons`, 2026-12-29) */
+#define ADDON_UI_KB_DEFAULT 16
+#define ADDON_UI_KB_MIN     4
+#define ADDON_UI_KB_MAX     64
+#define ADDON_UI_MAX (ADDON_UI_KB_DEFAULT * 1024)
 #define ADDON_UI_FILE "ui.json"
 #define ADDON_ERR_UI_NONE "this add-on has no ui.json"
-#define ADDON_ERR_UI_BIG "ui.json is larger than 16 KB"
+#define ADDON_ERR_UI_BIG \
+    "ui.json is larger than the setting ui_max_kb (section addons) allows"
 
 /* addon_settings_check.c (pure) */
 
 /** What GET /api/addons/<id>/ui answers (2026-12-28): the add-on's folder
- *  (@p folder), its ui.json (@p file) and the file's @p size. @return 0
+ *  (@p folder), its ui.json (@p file), the file's @p size and the cap in
+ *  bytes (@p max). @return 0
  *  when the file is to be sent; else the status (404 or 413) and, in
  *  @p sentence, the refusal's text (ADDON_ERR_NO_ADDON, ADDON_ERR_UI_NONE,
  *  ADDON_ERR_UI_BIG). */
-int addon_ui_verdict(bool folder, bool file, size_t size,
+int addon_ui_verdict(bool folder, bool file, size_t size, size_t max,
                      const char **sentence);
 
 /** Split @p uri (`/api/addons/<id>[/settings][?query]`): the id into
