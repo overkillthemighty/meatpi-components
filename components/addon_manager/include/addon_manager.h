@@ -118,6 +118,7 @@ typedef enum
 #define ADDON_PERM_BLE_STATE    (1u << 7) /* `ble.state`: the link state (2026-12-28) */
 #define ADDON_PERM_BLE_SCAN     (1u << 8) /* `ble.scan`: one passive scan; it
                                              includes ble.state            */
+#define ADDON_PERM_PUBLISH      (1u << 9) /* publish() (2026-12-29; 7, 8: ble) */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct

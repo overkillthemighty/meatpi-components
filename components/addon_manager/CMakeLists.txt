@@ -53,6 +53,8 @@ idf_component_register(
          "addon_bind_sd.c"
          "addon_timer.c"
          "addon_hooks.c"
+         "addon_publish_core.c"
+         "addon_bind_publish.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # berry: the VMs and the heap hook; event_manager: emit, the
@@ -71,6 +73,6 @@ idf_component_register(
                   http_server_manager log_manager esp_timer esp_http_server
                   ble_manager interface_manager
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
-                  esp_app_format
+                  esp_app_format autopid
 )
 ext_manager_register_extension(addon_manager)

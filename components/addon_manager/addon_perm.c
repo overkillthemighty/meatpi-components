@@ -51,6 +51,7 @@ static const perm_word_t WORDS[] =
     { "sd",          ADDON_PERM_SD },
     { "ble.state",   ADDON_PERM_BLE_STATE },
     { "ble.scan",    ADDON_PERM_BLE_SCAN },
+    { "publish",     ADDON_PERM_PUBLISH },
 };
 
 #define N_WORDS (sizeof(WORDS) / sizeof(WORDS[0]))
