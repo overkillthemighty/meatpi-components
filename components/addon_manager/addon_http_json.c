@@ -201,6 +201,21 @@ static void put_hooks(addon_out_t *o, const addon_hooks_view_t *v)
     }
 }
 
+void addon_json_ble_check(addon_out_t *o, const addon_bc_finding_t *f, size_t n)
+{
+    put(o, ",\"ble_check\":[");
+
+    for (size_t i = 0; i < n; i++)
+    {
+        put(o, "%s{\"level\":\"%s\",\"text\":", i == 0 ? "" : ",",
+            addon_bc_level_name(f[i].level));
+        put_str(o, f[i].text);
+        put(o, "}");
+    }
+
+    put(o, "]");
+}
+
 addon_part_t addon_json_part(addon_out_t *o, const addon_info_t *a,
                              const addon_hooks_view_t *v, bool first)
 {

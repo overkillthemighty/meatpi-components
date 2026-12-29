@@ -85,6 +85,7 @@ typedef struct
     addon_cpu_class_t cpu;
     uint8_t           n_permissions;          /* names in the list   */
     addon_perms_t     perms;                  /* what they grant     */
+    addon_ble_decl_t  ble;                    /* what it needs of Bluetooth */
     addon_hooks_t     hooks;                      /* all optional        */
 } addon_manifest_t;
 

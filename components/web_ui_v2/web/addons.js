@@ -86,9 +86,18 @@ PAGES.__addons=async(view)=>{
     catch(e){box.replaceChildren(banner("crit","alert",
       "The add-on list could not be read: "+e.message+". Reload the page to try again."));return;}
     const list=d.addons||[];
+    /* 2026-12-28: the add-ons share one Bluetooth scan; say who hears it */
+    const scanners=list.filter(x=>x.ble&&x.ble.scanning).length;
+    const bleText=a=>a.ble&&a.ble.scanning?
+      "Bluetooth: scanning"+(scanners>1?" (shared with "+(scanners-1)+")":""):"";
     const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),
-      h("td",{title:a.detail||""},stateText(a)),h("td",{},buttons(a))));
-    const kids=[card("Installed add-ons","zap",list.length?h("table",{class:"tbl"},
+      h("td",{title:a.detail||""},stateText(a),
+        bleText(a)?h("div",{class:"help"},bleText(a)):""),h("td",{},buttons(a))));
+    /* 2026-12-28: the findings of the combination check (block, warn, info) */
+    const lvl={block:["crit","alert"],warn:["warn","alert"],info:["info","info"]};
+    const checks=(d.ble_check||[]).map(c=>banner((lvl[c.level]||lvl.info)[0],
+      (lvl[c.level]||lvl.info)[1],c.text));
+    const kids=[...checks,card("Installed add-ons","zap",list.length?h("table",{class:"tbl"},
       h("thead",{},h("tr",{},h("th",{},"Add-on"),h("th",{},"Version"),
         h("th",{},"State"),h("th",{},""))),
       h("tbody",{},...rows)):h("p",{class:"help"},"No add-ons are installed."),

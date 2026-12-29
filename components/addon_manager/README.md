@@ -470,6 +470,43 @@ for a fifth add-on `4 add-ons are scanning already: the most that can share
 the scan` (the sentence `another add-on is scanning: one Bluetooth scan at a
 time` is gone).
 
+**Declared needs and the combination check (2026-12-28, scan rows).** The
+manifest may carry a `ble` block, optional (`addon_manifest_ble.c`):
+
+```json
+"ble": { "scan": true, "connect": "none", "lease_s": 20, "every_s": 60 }
+```
+
+Without a block an add-on with any `ble.*` permission counts as `scan: true`;
+with one, its `scan` decides (absent: false). `connect` is `"none"`, `"lease"`
+or `"long"`, but **only `"none"` is accepted in this build**: the other two
+are refused with `ble.connect "lease" is not in this build yet (use "none")`
+so v2 can open them. `lease_s` (1..60, the firmware's cap) and `every_s`
+(1..86400) are read now and checked together: `ble.lease_s must be a whole
+number from 1 to 60`, `ble.every_s must be a whole number from 1 to 86400`,
+`ble.every_s must not be less than ble.lease_s`; `ble must be an object`,
+`ble.scan must be true or false`, `ble.connect must be "none", "lease" or
+"long"`. Unknown keys of the block are skipped.
+
+`addon_ble_check()` (pure, `addon_ble_check.c`) judges the installed and
+enabled add-ons (not invalid, disabled or removed) against the Bluetooth
+settings and answers findings of a level (`block`, `warn`, `info`) and one
+plain sentence. The scan rows: `block` `<names> need Bluetooth, which is off
+(Bluetooth settings)`; `block` `<names> need the full Bluetooth RAM profile
+(Bluetooth settings), then a restart` (the lean profile); `block` `5 add-ons
+want to scan; 4 can share it. Disable one of: <names>` (4 is
+`ADDON_BLE_SUBS_MAX`, the same constant the runtime refuses with); `info`
+`<names> stop hearing Bluetooth while someone is connected to the WiCAN's own
+Wi-Fi` (`interface_manager_ap_ble_exclusive()`). Nothing is said when no
+add-on needs Bluetooth. The connection rows (two long connections, leases
+that add up, a phone) come with the connections. `GET /api/addons` carries
+the findings as `ble_check: [{level, text}]` (empty when clean) and the
+Add-ons page shows them as banners above the list, and "Bluetooth: scanning
+(shared with N)" under a scanning add-on. The firmware has no install route:
+add-ons arrive as files, so there is no install answer to carry the findings;
+the page shows them after the next restart and whenever the list is read.
+The check only predicts: the runtime refusals stay and say exactly why.
+
 **v1 leaves out** an active scan, connecting (a GATT client), advertising
 from an add-on, add-on characteristics and manifest-side filter limits
 (`ble.scan:<uuid>`).
@@ -808,7 +845,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (118 tests, under AddressSanitizer and
+`host_test/` (130 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -967,6 +1004,8 @@ The VM side (the deadline raised from the hook, the refused block as a
 memory error inside the protected call, the meter back to 0 after the
 VM is deleted) was checked against this Berry built natively (the Phase 0
 measurements). On the device: the hello add-on of the Phase 0 notes.
+
+The `ble` block and the combination check (2026-12-28, `test_ble_check.c` 12 tests): the block's defaults (no block: any `ble.*` permission scans), its values and edges, every manifest refusal with its sentence (`connect` lease, long and nonsense, the three ranges, `every_s` below `lease_s` in either key order, the wrong kinds), each check row alone with its whole sentence, a clean combination, nobody needing Bluetooth, the cap at 4 and at 5 (non-scanners neither named nor counted), all rows together in order and cut short, the worst case of 8 ids of 15 characters whole, the states that count, and the `ble_check` JSON.
 
 The shared scan (2026-12-28, `test_ble_share.c` 8 tests): the defaults filled in, the union (the highest duty, a tie to the shorter interval in either order, window and interval from one subscription, the duplicate filter only when all ask), the controller's plan (start, keep, restart on a join and on a leave, the filter going off and back on, stop with the last one), the software duplicate rule and the seen-set (type counts, a new scan starts over, the 65th address takes the oldest place), the cap and both refusal sentences whole in the W line, each filter getting only its matches, and tables that are apart. The stop barrier, the restarts and the busy count run on the device (no NimBLE here) and are the PC harness's.
 

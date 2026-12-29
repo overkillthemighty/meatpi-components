@@ -150,6 +150,18 @@ void test_share_seen_set_full(void);
 void test_share_cap_and_sentences(void);
 void test_share_each_filter_gets_its_matches(void);
 void test_share_tables_are_apart(void);
+void test_check_manifest_default_counts_as_scan(void);
+void test_check_manifest_block_values(void);
+void test_check_manifest_refusals(void);
+void test_check_clean_combination(void);
+void test_check_row_bluetooth_off(void);
+void test_check_row_lean_profile(void);
+void test_check_row_too_many_scanners(void);
+void test_check_row_ap_exclusive(void);
+void test_check_rows_together_and_limits(void);
+void test_check_worst_case_text_whole(void);
+void test_check_levels_and_states(void);
+void test_check_json(void);
 
 void setUp(void)
 {
@@ -280,5 +292,17 @@ void app_main(void)
     RUN_TEST(test_share_cap_and_sentences);
     RUN_TEST(test_share_each_filter_gets_its_matches);
     RUN_TEST(test_share_tables_are_apart);
+    RUN_TEST(test_check_manifest_default_counts_as_scan);
+    RUN_TEST(test_check_manifest_block_values);
+    RUN_TEST(test_check_manifest_refusals);
+    RUN_TEST(test_check_clean_combination);
+    RUN_TEST(test_check_row_bluetooth_off);
+    RUN_TEST(test_check_row_lean_profile);
+    RUN_TEST(test_check_row_too_many_scanners);
+    RUN_TEST(test_check_row_ap_exclusive);
+    RUN_TEST(test_check_rows_together_and_limits);
+    RUN_TEST(test_check_worst_case_text_whole);
+    RUN_TEST(test_check_levels_and_states);
+    RUN_TEST(test_check_json);
     UNITY_END();
 }

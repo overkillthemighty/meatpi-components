@@ -70,6 +70,7 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->emits_dropped = s->emit_dropped;
         a->actions_dropped = s->hs.actions_dropped;
         a->perms = s->man.perms;
+        a->ble_scans = addon_manifest_ble_scans(&s->man);
         a->audits_dropped = s->audits_dropped;
         a->serial_errors = s->serial_errors;
         a->logger_dropped = s->logger_dropped;

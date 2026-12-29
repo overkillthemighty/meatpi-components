@@ -275,6 +275,68 @@ void addon_seen_reset(addon_seen_t *s);
 /** true: first time (now remembered); false: seen. */
 bool addon_seen_add(addon_seen_t *s, const uint8_t addr[6], uint8_t addr_type);
 
+/** The `ble` block (addon_manifest_ble.c): the value of the key `ble`, its
+ *  checks once the whole manifest is read, and whether the add-on counts as
+ *  a scanner (the block's scan, else any `ble.*` permission). */
+esp_err_t addon_manifest_ble_parse(addon_js_t *j, addon_manifest_t *m);
+esp_err_t addon_manifest_ble_check(addon_js_t *j, const addon_manifest_t *m);
+bool addon_manifest_ble_scans(const addon_manifest_t *m);
+
+/* ---- the combination check (addon_ble_check.c, pure; 2026-12-28) ---------
+ * The add-ons together against the Bluetooth settings, before something
+ * fails at run time. The scan rows only; the connection rows come with the
+ * connections. Install goes ahead on any finding. */
+
+#define ADDON_BC_MAX    4       /* findings at most (the scan rows)        */
+#define ADDON_BC_TEXT   256     /* a sentence, 8 ids of 15 at worst        */
+
+typedef enum
+{
+    ADDON_BC_BLOCK = 0,         /* it will not work                        */
+    ADDON_BC_WARN,              /* it will work badly                      */
+    ADDON_BC_INFO,              /* good to know                            */
+} addon_bc_level_t;
+
+typedef struct
+{
+    char id[ADDON_ID_LEN];
+    bool scan;                  /* counts as a scanner (manifest)          */
+} addon_bc_addon_t;
+
+typedef struct
+{
+    bool ble_enabled;           /* ble_manager.enabled                     */
+    bool lean_profile;          /* the lean RAM profile: no scan cache     */
+    bool ap_ble_exclusive;      /* Bluetooth goes off while a station is on
+                                   the WiCAN's own Wi-Fi                   */
+} addon_bc_env_t;
+
+typedef struct
+{
+    addon_bc_level_t level;
+    char             text[ADDON_BC_TEXT];
+} addon_bc_finding_t;
+
+/** The findings for the installed and enabled add-ons @p a (@p n of them),
+ *  block rows first; at most @p max (ADDON_BC_MAX holds them all).
+ *  @return how many. None when no add-on needs Bluetooth. */
+size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
+                       const addon_bc_env_t *env, addon_bc_finding_t *out,
+                       size_t max);
+
+/** The same for the list GET /api/addons gives: the add-ons whose state is
+ *  not invalid, disabled or removed, each as its `ble_scans` says. */
+size_t addon_ble_check_infos(const addon_info_t *list, size_t n,
+                             const addon_bc_env_t *env, addon_bc_finding_t *out,
+                             size_t max);
+
+/** `,"ble_check":[{"level":..,"text":..}]` (2026-12-28), the findings of
+ *  addon_ble_check(); the object's closing brace is the caller's. */
+void addon_json_ble_check(addon_out_t *o, const addon_bc_finding_t *f, size_t n);
+
+/** "block", "warn" or "info". */
+const char *addon_bc_level_name(addon_bc_level_t level);
+
 /* ---- the scan of an add-on (addon_ble.c, device) --------------------------- */
 
 typedef struct

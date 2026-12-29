@@ -161,6 +161,9 @@ typedef struct
     uint32_t          ble_reports;      /* reports given to it, last scan  */
     uint32_t          ble_dropped;      /* held reports lost: the table full */
     uint32_t          ble_errors;       /* exceptions in its ble callbacks   */
+    bool              ble_scans;        /* counts as a Bluetooth scanner: its
+                                           manifest's ble.scan, else any ble.*
+                                           permission (2026-12-28)          */
     addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 

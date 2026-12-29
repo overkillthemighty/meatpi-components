@@ -203,6 +203,13 @@ esp_err_t interface_manager_init(void)
     return im_settings_register();
 }
 
+bool interface_manager_ap_ble_exclusive(void)
+{
+    const im_config_t *cfg = im_settings_config();
+
+    return im_settings_is_configured() && cfg->enabled && cfg->ap_ble_exclusive;
+}
+
 esp_err_t interface_manager_start(void)
 {
     const im_config_t *cfg = im_settings_config();

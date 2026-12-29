@@ -40,7 +40,10 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 
+#include "addon_ble.h"
+#include "ble_manager.h"
 #include "http_server_manager.h"
+#include "interface_manager.h"
 #include "restart_tracker.h"
 
 /* one add-on: its 16 values of 47 characters escaped at worst fit; an
@@ -122,9 +125,27 @@ static esp_err_t list_handler(httpd_req_t *req)
 
         w += (int)addon_leftovers_json(o.buf + w, o.cap - (size_t)w);
         w += snprintf(o.buf + w, o.cap - (size_t)w,
-                      ",\"max\":%d,\"hold\":\"%s\"}", ADDON_MAX, hold);
+                      ",\"max\":%d,\"hold\":\"%s\"", ADDON_MAX, hold);
 
-        err = httpd_resp_send_chunk(req, o.buf, (ssize_t)w);
+        /* the add-ons' Bluetooth needs against its settings (2026-12-28) */
+        addon_bc_env_t env =
+        {
+            .ble_enabled = ble_manager_is_enabled(),
+            .lean_profile = strcmp(ble_manager_ram_profile(), "lean") == 0,
+            .ap_ble_exclusive = interface_manager_ap_ble_exclusive(),
+        };
+        addon_bc_finding_t found[ADDON_BC_MAX];
+        size_t nf = addon_ble_check_infos(list, n, &env, found, ADDON_BC_MAX);
+
+        o.len = (size_t)w;
+        addon_json_ble_check(&o, found, nf);
+
+        if (o.len + 1 < o.cap)
+        {
+            o.buf[o.len++] = '}';
+        }
+
+        err = httpd_resp_send_chunk(req, o.buf, (ssize_t)o.len);
     }
 
     if (err == ESP_OK)

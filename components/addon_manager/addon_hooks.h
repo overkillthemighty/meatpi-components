@@ -36,6 +36,8 @@
 
 #include "esp_err.h"
 
+#include "addon_ble_decl.h"      /* the manifest's `ble` block, a member of addon_manifest_t */
+
 /* ---- what an add-on offers the firmware (Phase 3: the hooks) ---------- */
 
 #define ADDON_STATUSES_PER_ADDON  4

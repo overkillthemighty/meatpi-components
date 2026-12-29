@@ -47,6 +47,8 @@ in `/api/status` and the `status` CLI command: the answer to "why is
 this interface down". `interface_manager_stop()` resumes everything
 (interfaces are never left suspended without their arbiter).
 
+`bool interface_manager_ap_ble_exclusive(void)` (2026-12-28): the setting is on and the manager enabled; addon_manager's combination check reads it.
+
 ## Settings (`interface_manager`, reboot-to-apply)
 
 | Field | Default | Meaning |

@@ -16,6 +16,7 @@ idf_component_register(
          "addon_ble_parse.c"
          "addon_ble_core.c"
          "addon_ble_share_core.c"
+         "addon_ble_check.c"
          "addon_ble_push.c"
          "addon_ble_run.c"
          "addon_bind_ble.c"
@@ -27,6 +28,7 @@ idf_component_register(
          "addon_json.c"
          "addon_manifest.c"
          "addon_manifest_hooks.c"
+         "addon_manifest_ble.c"
          "addon_manifest_settings.c"
          "addon_perm.c"
          "addon_lib.c"
@@ -63,7 +65,7 @@ idf_component_register(
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   external_storage
                   http_server_manager log_manager esp_timer esp_http_server
-                  ble_manager
+                  ble_manager interface_manager
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
 )
 ext_manager_register_extension(addon_manager)
