@@ -883,36 +883,13 @@ response 4). **Dropped, not truncated:** data that is not complete
 (`data_status` incomplete or truncated) or longer than 31 bytes. They are
 counted: `ble_manager_scan_ext_dropped()`, `GET /api/ble` `scan_ext_dropped`.
 
-**Why a scan ends.** The log now says it. On `DISC_COMPLETE`:
-`scan for <owner> ended by the host (reason N)` (reason 0 = the controller's
-scan timeout or a failed master procedure; `BLE_HS_EPREEMPTED`, marked
-`preempted`), on a host reset `scan for <owner> ended: the host was reset`,
-and Bluetooth going down `scan of <owner> ended: Bluetooth goes off`; each
-kind once in 10 s at most. What NimBLE 1.x in IDF 6.1 can end a discovery
-(read in `ble_gap.c`), best candidate first:
+**When a scan ends under its owner** (2026-12-29). On the car the scan ended with reason 0 about 3.6 s after each start, with no host reset (test image 1921): this build's controller ends an extended scan that has no time limit (`ble_gap_rx_le_scan_timeout()`, the only reason-0 path without a reset). NimBLE also aborts discovery for `ble_gap_preempt()` (`BLE_HS_EPREEMPTED`: a phone's identity written to the resolving list, the RPA timer). Either way, while the owner still holds the scan the arbiter starts it again with the same parameters, generation and callback, so the owner's state never says it stopped:
 
-1. **Preemption** (`BLE_HS_EPREEMPTED`, documented as "host aborted the
-   procedure to configure a peer's identity"): `ble_gap_preempt()` cancels
-   discovery, and `ble_gap_preempt_done()` reports `DISC_COMPLETE` with that
-   reason. Callers: `ble_hs_pvcy_add_entry()` (a peer's IRK written to the
-   resolving list, from `ble_store_write_peer_sec()` when a phone pairs or
-   re-bonds, and at sync for stored bonds), `ble_hs_resolv_rpa_timer_cb()`
-   (every `CONFIG_BT_NIMBLE_RPA_TIMEOUT`, 900 s here, while RPA is on) and
-   the stop procedure. It sets no warning, no reset: a quiet end, exactly
-   what the car trial saw. **Fixed, if it is that:** the arbiter now starts
-   the scan again itself on the host task, same owner and generation, when the
-   reason is `BLE_HS_EPREEMPTED` (log: `resumed after the host preempted
-   it`); a stop that comes meanwhile waits at its barrier and cancels the new
-   one.
-2. `ble_gap_rx_le_scan_timeout()`: the controller's scan-timeout event
-   (reason 0). We start with duration 0 (forever), so it should not come.
-3. `ble_gap_master_failed()` (a host reset: `on_reset` warns, none was seen).
-4. A connection from a phone does not end it by itself (a slave connection
-   resets only a matching master connect). Our advertising restarts
-   (`ble_gap_ext_adv_*`) never touch the master state. Report floods with the
-   filter off cost the host task time and the controller may drop reports,
-   not the procedure.
+- **Off the host's callback:** an `esp_timer` (`blm_scan_rs`) runs the restart, because after a master failure NimBLE resets its master state once the callback returns, which would forget a scan started inside it.
+- **Delay:** 20 ms, doubled for each end in a row that came under 1 s after its start, at most 2 s.
+- **Stops:** a stop that comes first leaves another generation, and the restart does nothing. The count in `s_in_cb` keeps a stop's barrier waiting while a restart runs.
+- **Failure:** a restart that fails ends the scan as before, and the owner is told.
+- **Log:** `scan for <owner> ended by the host after N ms (reason R[, preempted]): starting it again` and `scan for <owner> started again (N restarts since boot)`, each kind once in 10 s at most. On a host reset: `scan for <owner> ended: the host was reset`. When Bluetooth goes down: `scan of <owner> ended: Bluetooth goes off`. Neither of those is restarted.
 
-If the new line says `reason 0` repeatedly, the cause is 2 or 3 and is
-not ours to resume blindly: the log line then says which.
+A connection from a phone does not end discovery (a slave connection resets only a matching master connect), and our advertising restarts never touch the master state.
 
