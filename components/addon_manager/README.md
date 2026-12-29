@@ -87,7 +87,7 @@ calls `nil`). There is no prompt at run time.
 | `store` | `store`: a small key/value file of the add-on's own |
 | `logger` | `logger.write(name, n)`: a number into the data logger's params stream as `<id>.<name>` |
 | `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
-| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (18 names together by default, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
+| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (0 to 64 names together, default 18, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
 
