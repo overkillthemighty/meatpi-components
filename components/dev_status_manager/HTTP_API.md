@@ -91,8 +91,8 @@ image identity, and reboot counters (the latter come from `restart_tracker`).
   `no_fix` once the WiCAN has been away on the wire with LTE up and no fix
   for 600 s (`espnetlink_link`'s GPS hint: the page nudges toward WiFi
   modem). For `serial` (a serial device usb_acm_cli bound), `ready` is
-  firmware mesh_link's session and `owner` (added 2026-12-29) who holds the
-  port: `mesh_link`, `addon:<id>` for an add-on, absent while it is free.
+  true while something holds the port, and `owner` (added 2026-12-29) who:
+  `addon:<id>` for an add-on, absent while it is free.
   The composition root provides the object
   (`dev_status_manager_set_usb_provider`); the kind follows the wizard's
   own rule for what is on the connector.

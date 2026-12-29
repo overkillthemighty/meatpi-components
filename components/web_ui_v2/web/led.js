@@ -9,7 +9,7 @@
    whose `when` holds is shown), GET /api/led (what the LED shows, which row
    holds, rows whose condition does not parse), POST /api/led/try (a colour
    for a few seconds), GET /api/events/status (the statuses and their labels:
-   an add-on such as the Meshtastic radio appears on its own). */
+   a status an add-on registers appears on its own). */
 (()=>{
 const CSS=`/* Status LED page (2026-12-15) */
 .led-sw{display:inline-block;flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:var(--c,#888);box-shadow:0 0 8px 1px var(--c,#888);border:1px solid rgba(0,0,0,.25)}

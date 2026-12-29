@@ -46,8 +46,9 @@ typedef enum
     DEV_STATUS_USB_ETH,        /**< a USB Ethernet adapter               */
     DEV_STATUS_USB_OTHER,      /**< something WiCAN does not drive       */
     DEV_STATUS_USB_SERIAL,     /**< a serial device usb_acm_cli bound (a
-                                    mesh radio, 2026-12-10): `product`
-                                    names it, `link` = its session is up */
+                                    radio, 2026-12-10): `product`
+                                    names it, `link` = an owner (an
+                                    add-on) holds its serial claim */
 } dev_status_usb_kind_t;
 
 typedef struct
@@ -71,7 +72,7 @@ typedef struct
     char     product[48];      /**< the enumerated product string, or ""  */
     /* serial (2026-12-29) */
     char     owner[24];        /**< who holds the port (usb_acm_cli's claim:
-                                    "mesh_link", "addon:<id>"), or ""     */
+                                    "addon:<id>" for an add-on), or ""      */
 } dev_status_usb_t;
 
 typedef bool (*dev_status_usb_provider_t)(dev_status_usb_t *out);

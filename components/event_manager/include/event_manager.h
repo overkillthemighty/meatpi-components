@@ -344,7 +344,7 @@ esp_err_t event_manager_publish(const em_event_t *ev);
 
 /**
  * A yes/no state of the device that rules, scripts and the LED can use as a
- * condition: "Wi-Fi connected", "VPN connected", "Meshtastic radio ready". Any
+ * condition: "Wi-Fi connected", "VPN connected", "MQTT broker connected". Any
  * component (an add-on included) registers its own at init; the core knows
  * none of them, so a build without the component has no entry. The reader is
  * a cheap getter: any task, no blocking, no flash.

@@ -27,7 +27,7 @@
  *
  * A component registers a yes/no state of its own (event_manager_register_
  * status) and calls event_manager_status_changed() on every edge. The core
- * knows no provider: a build without mesh_link has no "mesh" entry. The
+ * knows no provider: a build without a component has no entry for it. The
  * pieces the rules see:
  *   - the pull value `status.<id>` ("true"/"false"), one prefix registered
  *     here for all of them: `${status.wifi}` in a `when`, value('status.wifi')
