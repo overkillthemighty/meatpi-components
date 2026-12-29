@@ -120,7 +120,7 @@ typedef enum
 
 typedef struct
 {
-    uint8_t  bits;                        /* ADDON_PERM_*                  */
+    uint16_t bits;                        /* ADDON_PERM_*                  */
     bool     serial_any;                  /* `serial`: any device          */
     uint8_t  n_serial;                    /* `serial:VID:PID` names        */
     uint16_t vid[ADDON_SERIAL_IDS_MAX];

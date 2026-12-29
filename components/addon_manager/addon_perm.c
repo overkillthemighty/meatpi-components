@@ -35,7 +35,7 @@
 typedef struct
 {
     const char *name;
-    uint8_t     bit;
+    uint16_t    bit;
 } perm_word_t;
 
 /* every name but `serial`, in the order GET /api/addons lists them */
