@@ -104,11 +104,22 @@ static void remove_at(addon_pub_t *p, int i)
     p->n--;
 }
 
-void addon_pub_note(addon_pub_t *p, const char *name)
+void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live)
 {
     if (find(p, name) >= 0 || strlen(name) >= ADDON_PUB_NAME_LEN)
     {
         return;
+    }
+
+    if (p->n >= ADDON_PUB_NAMES_MAX && live != NULL)
+    {
+        for (int i = p->n - 1; i >= 0; i--)
+        {
+            if (!live(p->name[i]))
+            {
+                remove_at(p, i);
+            }
+        }
     }
 
     if (p->n >= ADDON_PUB_NAMES_MAX)
@@ -117,6 +128,30 @@ void addon_pub_note(addon_pub_t *p, const char *name)
     }
 
     snprintf(p->name[p->n++], ADDON_PUB_NAME_LEN, "%s", name);
+}
+
+void addon_pub_unpublish_refusal(const char *name, char *out, size_t len)
+{
+    snprintf(out, len, "unpublish %.31s: not published by this add-on", name);
+}
+
+bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, char *out,
+                         size_t len)
+{
+    p->dropped++;
+    p->unreported++;
+
+    if (p->reported && now_ms - p->reported_ms < ADDON_PUB_REPORT_MS)
+    {
+        return false;
+    }
+
+    snprintf(out, len, "publish: %u calls over the rate (10 a second) dropped",
+             (unsigned)p->unreported);
+    p->unreported = 0;
+    p->reported = true;
+    p->reported_ms = now_ms;
+    return true;
 }
 
 bool addon_pub_forget(addon_pub_t *p, const char *name)

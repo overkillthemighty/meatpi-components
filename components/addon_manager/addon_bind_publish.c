@@ -36,8 +36,10 @@
  * stops, crashes or is disabled (addon_pub_release(), on addon_run), so
  * HA sees them go unavailable at once. A name a script set again meanwhile
  * belongs to the last setter; it is cleared too, and a script that keeps
- * calling sets it back. The calls are limited to 10 a second per add-on
- * (bursts of 20); past that a call answers false and is counted.
+ * calling sets it back. The calls (publish and unpublish together) are
+ * limited to 10 a second per add-on (bursts of 20); past that a call answers
+ * false and is counted, and one W line says how many (the first time, then
+ * once a minute at most).
  */
 #include "addon_publish.h"
 
@@ -84,6 +86,22 @@ static addon_pub_t *pub_of(addon_slot_t *s)
     return (addon_pub_t *)s->pub;
 }
 
+static bool pub_live(const char *name)
+{
+    return autopid_get_value(name, NULL, NULL) == ESP_OK;
+}
+
+/* The call is over the rate: false is answered; a W line when due. */
+static void over_rate(addon_slot_t *s, addon_pub_t *p)
+{
+    char line[ADDON_PUB_NAME_LEN + 100];
+
+    if (addon_pub_over_rate(p, addon_now_ms(), line, sizeof(line)))
+    {
+        addon_warn(s, "%s", line);
+    }
+}
+
 static int b_publish(bvm *vm)
 {
     addon_slot_t *s = cur(vm);
@@ -126,7 +144,7 @@ static int b_publish(bvm *vm)
     {
         if (p != NULL)
         {
-            p->dropped++;
+            over_rate(s, p);
         }
 
         be_pushbool(vm, false);
@@ -144,7 +162,7 @@ static int b_publish(bvm *vm)
     }
     else
     {
-        addon_pub_note(p, name);
+        addon_pub_note(p, name, pub_live);
     }
 
     be_pushbool(vm, err == ESP_OK);
@@ -161,11 +179,28 @@ static int b_unpublish(bvm *vm)
     }
 
     const char *name = be_tostring(vm, 1);
-    bool ok = autopid_clear_script_value(name) == ESP_OK;
+    addon_pub_t *p = pub_of(s);
+    bool ok = false;
 
-    if (ok && s->pub != NULL)
+    if (p == NULL)
     {
-        (void)addon_pub_forget((addon_pub_t *)s->pub, name);
+        /* no memory for the list: nothing can be owned */
+    }
+    else if (!addon_rate_take(&p->rate, addon_now_ms()))
+    {
+        over_rate(s, p);
+    }
+    else if (!addon_pub_has(p, name))
+    {
+        char line[ADDON_PUB_NAME_LEN + 100];
+
+        addon_pub_unpublish_refusal(name, line, sizeof(line));
+        addon_warn(s, "%s", line);
+    }
+    else
+    {
+        ok = autopid_clear_script_value(name) == ESP_OK;
+        (void)addon_pub_forget(p, name);
     }
 
     be_pushbool(vm, ok);

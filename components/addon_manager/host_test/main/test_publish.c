@@ -37,6 +37,35 @@
 static char s_cleared[ADDON_PUB_NAMES_MAX + 4][ADDON_PUB_NAME_LEN];
 static int  s_n_cleared;
 
+static char s_gone[ADDON_PUB_NAMES_MAX + 4][ADDON_PUB_NAME_LEN];
+static int  s_n_gone;
+
+static bool fake_live(const char *name)
+{
+    for (int i = 0; i < s_n_gone; i++)
+    {
+        if (strcmp(s_gone[i], name) == 0)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void fill(addon_pub_t *p, int n)
+{
+    char nm[16];
+
+    memset(p, 0, sizeof(*p));
+
+    for (int i = 0; i < n; i++)
+    {
+        snprintf(nm, sizeof(nm), "n%d", i);
+        addon_pub_note(p, nm, fake_live);
+    }
+}
+
 static esp_err_t fake_clear(const char *name)
 {
     snprintf(s_cleared[s_n_cleared++], ADDON_PUB_NAME_LEN, "%s", name);
@@ -142,9 +171,9 @@ void test_publish_name_list(void)
     char n[16];
 
     memset(&p, 0, sizeof(p));
-    addon_pub_note(&p, "a");
-    addon_pub_note(&p, "b");
-    addon_pub_note(&p, "a");                        /* kept once */
+    addon_pub_note(&p, "a", NULL);
+    addon_pub_note(&p, "b", NULL);
+    addon_pub_note(&p, "a", NULL);                        /* kept once */
     TEST_ASSERT_EQUAL(2, p.n);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "a"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "c"));
@@ -159,7 +188,7 @@ void test_publish_name_list(void)
     for (int i = 0; i < ADDON_PUB_NAMES_MAX + 1; i++)
     {
         snprintf(n, sizeof(n), "n%d", i);
-        addon_pub_note(&p, n);
+        addon_pub_note(&p, n, NULL);
     }
 
     TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX, p.n);
@@ -168,7 +197,7 @@ void test_publish_name_list(void)
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n12"));
 
     /* a name of 32 characters is never on the list */
-    addon_pub_note(&p, "01234567890123456789012345678901");
+    addon_pub_note(&p, "01234567890123456789012345678901", NULL);
     TEST_ASSERT_FALSE(addon_pub_has(&p, "01234567890123456789012345678901"));
 }
 
@@ -180,9 +209,9 @@ void test_publish_clear_all_on_stop(void)
     s_n_cleared = 0;
     TEST_ASSERT_EQUAL(0, addon_pub_clear_all(&p, fake_clear));
 
-    addon_pub_note(&p, "freezer_a");
-    addon_pub_note(&p, "freezer_b");
-    addon_pub_note(&p, "gone");
+    addon_pub_note(&p, "freezer_a", NULL);
+    addon_pub_note(&p, "freezer_b", NULL);
+    addon_pub_note(&p, "gone", NULL);
     TEST_ASSERT_TRUE(addon_pub_forget(&p, "gone"));     /* unpublished */
     TEST_ASSERT_EQUAL(2, addon_pub_clear_all(&p, fake_clear));
     TEST_ASSERT_EQUAL(2, s_n_cleared);
@@ -207,4 +236,107 @@ void test_publish_rate(void)
     TEST_ASSERT_EQUAL(20, sent);                        /* the burst */
     TEST_ASSERT_FALSE(addon_rate_take(&p.rate, 1099));
     TEST_ASSERT_TRUE(addon_rate_take(&p.rate, 1100));   /* 10 a second */
+}
+
+void test_publish_note_prunes_gone_names(void)
+{
+    addon_pub_t p;
+
+    /* full, n3 and n7 expired: the 13th name takes a free place and the
+       oldest (n0, still live) stays */
+    fill(&p, ADDON_PUB_NAMES_MAX);
+    s_n_gone = 0;
+    snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n3");
+    snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n7");
+    addon_pub_note(&p, "new", fake_live);
+    TEST_ASSERT_EQUAL(11, p.n);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n0"));
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "n3"));
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "n7"));
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n11"));
+    TEST_ASSERT_EQUAL_STRING("new", p.name[10]);
+
+    /* the order of the others is kept */
+    TEST_ASSERT_EQUAL_STRING("n4", p.name[3]);
+
+    /* nothing gone: the oldest drops, as before */
+    fill(&p, ADDON_PUB_NAMES_MAX);
+    s_n_gone = 0;
+    addon_pub_note(&p, "new", fake_live);
+    TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX, p.n);
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "n0"));
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n1"));
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "new"));
+
+    /* the callback is not asked while the list has room */
+    fill(&p, 3);
+    s_n_gone = 1;
+    snprintf(s_gone[0], ADDON_PUB_NAME_LEN, "n1");
+    addon_pub_note(&p, "x", fake_live);
+    TEST_ASSERT_EQUAL(4, p.n);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n1"));
+    s_n_gone = 0;
+}
+
+void test_publish_unpublish_refusal(void)
+{
+    addon_pub_t p;
+    char line[160];
+
+    memset(&p, 0, sizeof(p));
+    addon_pub_note(&p, "mine", NULL);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "mine"));
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "theirs"));    /* refused */
+
+    addon_pub_unpublish_refusal("theirs", line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("unpublish theirs: not published by this add-on",
+                             line);
+    addon_pub_unpublish_refusal("0123456789012345678901234567890123456789",
+                                line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("unpublish 0123456789012345678901234567890: "
+                             "not published by this add-on", line);
+    TEST_ASSERT_TRUE(strlen(line) < 128);
+
+    /* the call takes a token of the same bucket as publish */
+    memset(&p, 0, sizeof(p));
+
+    for (int i = 0; i < 20; i++)
+    {
+        TEST_ASSERT_TRUE(addon_rate_take(&p.rate, 5000));
+    }
+
+    TEST_ASSERT_FALSE(addon_rate_take(&p.rate, 5000));
+}
+
+void test_publish_over_rate_line(void)
+{
+    addon_pub_t p;
+    char line[160];
+
+    memset(&p, 0, sizeof(p));
+
+    /* the first drop gives a line at once */
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING(
+        "publish: 1 calls over the rate (10 a second) dropped", line);
+
+    /* then none for a minute, the count goes on */
+    for (int i = 0; i < 36; i++)
+    {
+        TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 1001 + i * 1000, line,
+                                              sizeof(line)));
+    }
+
+    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 60999, line, sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 61000, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING(
+        "publish: 38 calls over the rate (10 a second) dropped", line);
+    TEST_ASSERT_EQUAL_UINT32(39, p.dropped);
+    TEST_ASSERT_EQUAL_UINT32(0, p.unreported);
+
+    /* the count restarts after each line */
+    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 70000, line, sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 121000, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING(
+        "publish: 2 calls over the rate (10 a second) dropped", line);
 }
