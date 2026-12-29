@@ -48,6 +48,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -70,6 +71,10 @@ static int s_in_cb;                 /* the host task is in the callback    */
 static char s_why_buf[64];
 static const char *s_why = "";
 static bool s_cost_logged;
+static uint32_t s_ext_dropped;      /* extended reports not given (2026-12-28) */
+static struct ble_gap_disc_params s_dp;     /* what a resume starts again with */
+
+static int disc_event(struct ble_gap_event *event, void *arg);
 
 void blm_scan_init(void)
 {
@@ -110,7 +115,8 @@ bool ble_manager_scanning(char *owner, size_t len)
 
 /* ---- the host task's side ----------------------------------------------- */
 
-static void report(const struct ble_gap_disc_desc *d, uint32_t gen)
+static void deliver(const ble_addr_t *a, int8_t rssi, uint8_t event_type,
+                    const uint8_t *data, uint8_t len, uint32_t gen)
 {
     ble_manager_adv_t adv;
 
@@ -123,19 +129,19 @@ static void report(const struct ble_gap_disc_desc *d, uint32_t gen)
     /* only a report of the scan that runs: after a stop, a host reset or a
        DISC_COMPLETE (the word is off or in a newer generation) nothing
        reaches the callback, whatever the stack still delivers (2026-12-28) */
-    if (cb != NULL && d->length_data <= sizeof(adv.data) &&
+    if (cb != NULL && len <= sizeof(adv.data) &&
         blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
     {
         for (int i = 0; i < 6; i++)
         {
-            adv.addr[i] = d->addr.val[5 - i];   /* NimBLE is little endian */
+            adv.addr[i] = a->val[5 - i];        /* NimBLE is little endian */
         }
 
-        adv.addr_type = d->addr.type;
-        adv.rssi = d->rssi;
-        adv.event_type = d->event_type;
-        adv.len = d->length_data;
-        memcpy(adv.data, d->data, d->length_data);
+        adv.addr_type = a->type;
+        adv.rssi = rssi;
+        adv.event_type = event_type;
+        adv.len = len;
+        memcpy(adv.data, data, len);
         cb(&adv, s_ctx);
     }
 
@@ -161,22 +167,101 @@ static void ended(uint32_t gen)
     }
 }
 
+/* a log line of @p kind (0 host ended it, 1 host reset), one in 10 s */
+static bool log_due(int kind)
+{
+    static int64_t last[2];
+
+    return blm_scan_log_due(&last[kind], esp_timer_get_time() / 1000);
+}
+
+/* NimBLE aborted the scan to change the resolving list (a phone's identity
+   stored, the RPA timer): BLE_GAP_EVENT_DISC_COMPLETE with reason
+   BLE_HS_EPREEMPTED, which the stack's header says the application starts
+   again. Done here, on the host task, in the generation that runs; a stop
+   that comes meanwhile waits for it at its barrier and cancels the new one */
+static bool resume(uint32_t gen)
+{
+    bool ok = false;
+
+    __atomic_store_n(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+
+    if (blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
+    {
+        ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
+                          disc_event, (void *)(uintptr_t)gen) == 0;
+        ESP_LOGI(TAG, "scan for %s %s after the host preempted it", s_owner,
+                 ok ? "resumed" : "could not be resumed");
+    }
+
+    __atomic_store_n(&s_in_cb, 0, __ATOMIC_SEQ_CST);
+    return ok;
+}
+
 static int disc_event(struct ble_gap_event *event, void *arg)
 {
+    uint32_t gen = (uint32_t)(uintptr_t)arg;
+
     if (event->type == BLE_GAP_EVENT_DISC)
     {
-        report(&event->disc, (uint32_t)(uintptr_t)arg);
+        const struct ble_gap_disc_desc *d = &event->disc;
+
+        deliver(&d->addr, d->rssi, d->event_type, d->data, d->length_data, gen);
     }
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    else if (event->type == BLE_GAP_EVENT_EXT_DISC)
+    {
+        /* every report of this build's host (2026-12-28: nothing reached the
+           add-on before this branch) */
+        const struct ble_gap_ext_disc_desc *d = &event->ext_disc;
+        uint8_t type;
+
+        if (blm_ext_report(d->props, d->data_status, d->legacy_event_type,
+                           d->length_data, &type) == BLM_RPT_OK)
+        {
+            deliver(&d->addr, d->rssi, type, d->data, (uint8_t)d->length_data,
+                    gen);
+        }
+        else
+        {
+            __atomic_fetch_add(&s_ext_dropped, 1, __ATOMIC_RELAXED);
+        }
+    }
+#endif
     else if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
     {
-        ended((uint32_t)(uintptr_t)arg);
+        int reason = event->disc_complete.reason;
+
+        if (reason == BLE_HS_EPREEMPTED && resume(gen))
+        {
+            return 0;
+        }
+
+        if (log_due(0))
+        {
+            ESP_LOGI(TAG, "scan for %s ended by the host (reason %d%s)",
+                     s_owner, reason,
+                     reason == BLE_HS_EPREEMPTED ? ", preempted" : "");
+        }
+
+        ended(gen);
     }
 
     return 0;
 }
 
+uint32_t ble_manager_scan_ext_dropped(void)
+{
+    return __atomic_load_n(&s_ext_dropped, __ATOMIC_RELAXED);
+}
+
 void blm_scan_host_reset(void)
 {
+    if (is_on() && log_due(1))
+    {
+        ESP_LOGI(TAG, "scan for %s ended: the host was reset", s_owner);
+    }
+
     /* the host's procedures are gone with the reset: the scan with them */
     ended(blm_scan_word_gen(__atomic_load_n(&s_word, __ATOMIC_ACQUIRE)));
 }
@@ -250,6 +335,9 @@ esp_err_t ble_manager_scan_start(const char *owner,
         .filter_duplicates = r.dup_filter ? 1 : 0,
     };
     size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+
+    s_dp = dp;                          /* for a resume (the old scan is over) */
+
     uint32_t w = blm_scan_word_start(__atomic_load_n(&s_word, __ATOMIC_ACQUIRE));
 
     strlcpy(s_owner, owner, sizeof(s_owner));
@@ -382,8 +470,14 @@ void blm_scan_stack_down(void)
 
     if (was_on)
     {
+        static int64_t last;
+
         (void)ble_gap_disc_cancel();    /* the host still runs here */
-        ESP_LOGI(TAG, "scan of %s ended: Bluetooth goes off", s_owner);
+
+        if (blm_scan_log_due(&last, esp_timer_get_time() / 1000))
+        {
+            ESP_LOGI(TAG, "scan of %s ended: Bluetooth goes off", s_owner);
+        }
     }
 
     s_owner[0] = '\0';

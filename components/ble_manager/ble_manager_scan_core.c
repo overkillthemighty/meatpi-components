@@ -204,3 +204,52 @@ bool blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out)
     return true;
 }
 
+blm_rpt_t blm_ext_report(uint8_t props, uint8_t data_status,
+                         uint8_t legacy_type, uint16_t len,
+                         uint8_t *event_type)
+{
+    if (data_status != BLM_DATA_COMPLETE)
+    {
+        return BLM_RPT_INCOMPLETE;
+    }
+
+    if (len > 31)
+    {
+        return BLM_RPT_TOO_LONG;
+    }
+
+    if ((props & BLM_PROP_LEGACY) != 0)
+    {
+        *event_type = legacy_type;
+    }
+    else if ((props & BLM_PROP_SCAN_RSP) != 0)
+    {
+        *event_type = 4;
+    }
+    else if ((props & BLM_PROP_DIRECT) != 0)
+    {
+        *event_type = 1;
+    }
+    else if ((props & BLM_PROP_CONN) != 0 && (props & BLM_PROP_SCAN) != 0)
+    {
+        *event_type = 0;
+    }
+    else
+    {
+        *event_type = ((props & BLM_PROP_SCAN) != 0) ? 2 : 3;
+    }
+
+    return BLM_RPT_OK;
+}
+
+bool blm_scan_log_due(int64_t *last_ms, int64_t now_ms)
+{
+    if (*last_ms != 0 && now_ms - *last_ms < 10000)
+    {
+        return false;
+    }
+
+    *last_ms = (now_ms > 0) ? now_ms : 1;
+    return true;
+}
+

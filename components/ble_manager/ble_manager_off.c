@@ -60,6 +60,11 @@ bool ble_manager_scanning(char *owner, size_t len)
     return false;
 }
 
+uint32_t ble_manager_scan_ext_dropped(void)
+{
+    return 0;
+}
+
 const char *ble_manager_scan_error(void)
 {
     return NOT_HERE;

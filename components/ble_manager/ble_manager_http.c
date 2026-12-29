@@ -76,6 +76,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         bool scanning = ble_manager_scanning(owner, sizeof(owner));
 
         cJSON_AddBoolToObject(o, "scanning", scanning);
+        cJSON_AddNumberToObject(o, "scan_ext_dropped", ble_manager_scan_ext_dropped());
 
         if (scanning)
         {

@@ -193,6 +193,67 @@ static void test_scan_report_gate(void)
     TEST_ASSERT_TRUE(blm_scan_word_accepts(w, blm_scan_word_gen(w)));
 }
 
+static void test_scan_ext_reports(void)
+{
+    uint8_t t = 99;
+
+    /* a legacy PDU keeps its own type, whatever its props say */
+    TEST_ASSERT_EQUAL(BLM_RPT_OK, blm_ext_report(BLM_PROP_LEGACY | BLM_PROP_CONN |
+                                                 BLM_PROP_SCAN, 0, 0, 31, &t));
+    TEST_ASSERT_EQUAL(0, t);
+    TEST_ASSERT_EQUAL(BLM_RPT_OK, blm_ext_report(BLM_PROP_LEGACY | BLM_PROP_SCAN,
+                                                 0, 2, 20, &t));
+    TEST_ASSERT_EQUAL(2, t);
+    TEST_ASSERT_EQUAL(BLM_RPT_OK, blm_ext_report(BLM_PROP_LEGACY, 0, 3, 0, &t));
+    TEST_ASSERT_EQUAL(3, t);
+    TEST_ASSERT_EQUAL(BLM_RPT_OK, blm_ext_report(BLM_PROP_LEGACY | BLM_PROP_SCAN_RSP,
+                                                 0, 4, 5, &t));
+    TEST_ASSERT_EQUAL(4, t);
+
+    /* the data is incomplete or truncated: dropped, whatever the length */
+    TEST_ASSERT_EQUAL(BLM_RPT_INCOMPLETE,
+                      blm_ext_report(BLM_PROP_LEGACY, 1, 0, 10, &t));
+    TEST_ASSERT_EQUAL(BLM_RPT_INCOMPLETE,
+                      blm_ext_report(BLM_PROP_LEGACY, 2, 0, 10, &t));
+    TEST_ASSERT_EQUAL(BLM_RPT_INCOMPLETE, blm_ext_report(0, 1, 0, 100, &t));
+
+    /* more than 31 bytes: dropped; 31 passes */
+    TEST_ASSERT_EQUAL(BLM_RPT_TOO_LONG, blm_ext_report(0, 0, 0, 32, &t));
+    TEST_ASSERT_EQUAL(BLM_RPT_TOO_LONG, blm_ext_report(BLM_PROP_LEGACY, 0, 0, 255, &t));
+    TEST_ASSERT_EQUAL(BLM_RPT_OK, blm_ext_report(0, 0, 0, 31, &t));
+
+    /* an extended PDU that is not legacy: the nearest legacy type */
+    TEST_ASSERT_EQUAL(BLM_RPT_OK,
+                      blm_ext_report(BLM_PROP_CONN | BLM_PROP_SCAN, 0, 9, 12, &t));
+    TEST_ASSERT_EQUAL(0, t);
+    blm_ext_report(BLM_PROP_CONN, 0, 9, 12, &t);
+    TEST_ASSERT_EQUAL(3, t);
+    blm_ext_report(BLM_PROP_SCAN, 0, 9, 12, &t);
+    TEST_ASSERT_EQUAL(2, t);
+    blm_ext_report(0, 0, 9, 12, &t);
+    TEST_ASSERT_EQUAL(3, t);
+    blm_ext_report(BLM_PROP_DIRECT | BLM_PROP_CONN, 0, 9, 12, &t);
+    TEST_ASSERT_EQUAL(1, t);
+    blm_ext_report(BLM_PROP_SCAN_RSP | BLM_PROP_SCAN, 0, 9, 12, &t);
+    TEST_ASSERT_EQUAL(4, t);
+}
+
+static void test_scan_log_pace(void)
+{
+    int64_t last = 0;
+
+    TEST_ASSERT_TRUE(blm_scan_log_due(&last, 5000));
+    TEST_ASSERT_FALSE(blm_scan_log_due(&last, 5000));
+    TEST_ASSERT_FALSE(blm_scan_log_due(&last, 14999));
+    TEST_ASSERT_TRUE(blm_scan_log_due(&last, 15000));
+    TEST_ASSERT_FALSE(blm_scan_log_due(&last, 16000));
+
+    int64_t zero = 0;
+
+    TEST_ASSERT_TRUE(blm_scan_log_due(&zero, 0));    /* the first at time 0 */
+    TEST_ASSERT_FALSE(blm_scan_log_due(&zero, 100));
+}
+
 static void test_scan_sentences(void)
 {
     TEST_ASSERT_EQUAL_STRING("Bluetooth is off (ble_manager.enabled)",
@@ -254,6 +315,8 @@ void run_scan_tests(void)
     RUN_TEST(test_scan_host_errors);
     RUN_TEST(test_scan_generation_word);
     RUN_TEST(test_scan_report_gate);
+    RUN_TEST(test_scan_ext_reports);
+    RUN_TEST(test_scan_log_pace);
     RUN_TEST(test_scan_sentences);
     RUN_TEST(test_scan_error_codes);
     RUN_TEST(test_scan_units);

@@ -382,6 +382,36 @@ bool     blm_scan_word_on(uint32_t w);
 uint32_t blm_scan_word_start(uint32_t w);
 /** The word after a stop: a new generation, off. */
 uint32_t blm_scan_word_stop(uint32_t w);
+/** An extended-advertising report (BLE_GAP_EVENT_EXT_DISC, which is what
+ *  every report is when the host is built with BLE_EXT_ADV) as what
+ *  ble_manager_adv_t carries (2026-12-28). A legacy PDU (props bit 0x10)
+ *  keeps its own type in @p legacy_type; an extended one gets the nearest
+ *  legacy type from its props (connectable and scannable ADV_IND 0, directed
+ *  1, scannable 2, else 3, a scan response 4). Only complete data of 31
+ *  bytes at most is delivered: BLM_RPT_INCOMPLETE and BLM_RPT_TOO_LONG are
+ *  dropped (the arbiter counts them: README "Extended reports"). */
+typedef enum
+{
+    BLM_RPT_OK = 0,
+    BLM_RPT_INCOMPLETE,     /* data_status is not "complete"              */
+    BLM_RPT_TOO_LONG,       /* more than 31 bytes of data                 */
+} blm_rpt_t;
+
+#define BLM_PROP_CONN      0x01u    /* BLE_HCI_ADV_CONN_MASK     */
+#define BLM_PROP_SCAN      0x02u    /* BLE_HCI_ADV_SCAN_MASK     */
+#define BLM_PROP_DIRECT    0x04u    /* BLE_HCI_ADV_DIRECT_MASK   */
+#define BLM_PROP_SCAN_RSP  0x08u    /* BLE_HCI_ADV_SCAN_RSP_MASK */
+#define BLM_PROP_LEGACY    0x10u    /* BLE_HCI_ADV_LEGACY_MASK   */
+#define BLM_DATA_COMPLETE  0u       /* BLE_GAP_EXT_ADV_DATA_STATUS_COMPLETE */
+
+blm_rpt_t blm_ext_report(uint8_t props, uint8_t data_status,
+                         uint8_t legacy_type, uint16_t len,
+                         uint8_t *event_type);
+
+/** Whether a log line of one kind is due: at most one in 10 s. @p last_ms
+ *  is the kind's last (0: never). */
+bool blm_scan_log_due(int64_t *last_ms, int64_t now_ms);
+
 /** A report of scan @p gen may reach the callback: @p w says that scan runs. */
 bool     blm_scan_word_accepts(uint32_t w, uint32_t gen);
 /** The controller ended scan @p gen: true and @p out (the same generation,

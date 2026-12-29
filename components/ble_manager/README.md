@@ -849,7 +849,7 @@ The order of the checks is the order of the table down to the last host-side one
 what the controller was started with (`blm_ctrl_applied()`), so a setting
 changed since the boot does not count until the restart.
 
-`GET /api/ble` has `scanning` and, while it runs, `scan_owner`.
+`GET /api/ble` has `scanning`, `scan_ext_dropped` and, while it runs, `scan_owner`.
 
 **RAM.** The controller's own cost of a scan is measured on the device and
 logged once, at the first start: `scan started for <owner> ...: internal
@@ -860,11 +860,59 @@ data is internal: that is `addon_manager`'s PSRAM).
 
 Without Bluetooth in the build (`CONFIG_BT_ENABLED=n`) `ble_manager_off.c` stands in for the calls other components make: the scan answers ESP_ERR_NOT_SUPPORTED with `Bluetooth is not in this build`, `is_running` and `is_ready` are false, the profile `lean`, the listener a no-op.
 
-**Tests** (`host_test/main/test_scan.c`, 10 tests, 47 in the suite): the
+**Tests** (`host_test/main/test_scan.c`, 12 tests, 49 in the suite): the
 defaults (100/30, a short interval takes a window as long as itself), the
 bounds (20, 10240, 3; one past each; a window past the interval; a window
 alone past the default interval), every refusal in the order of the table,
-the exact sentences, the error code of each, and the stopping refusal and its place in the order, the host-error sentences, the generation word (a late completion of an old scan changes nothing, a completion ends its scan once), and the 0.625 ms units
+the exact sentences, the error code of each, and the stopping refusal and its place in the order, the host-error sentences, the generation word (a late completion of an old scan changes nothing, a completion ends its scan once), the extended reports (legacy complete, incomplete, truncated, 32 bytes, an extended PDU's type), the pace of the log lines, and the 0.625 ms units
 (100 ms = 160, the 3 ms floor = 4, the 10240 ms ceiling = 0x4000). The
 NimBLE half (`ble_manager_scan.c`) runs on the device.
+
+### Extended reports, and why a scan can end (2026-12-28, the car trial)
+
+**Every report is an extended one on this build.** `CONFIG_BT_NIMBLE_EXT_ADV=y`
+makes `ble_gap_disc()` run `ble_gap_ext_disc()`, and NimBLE then delivers
+`BLE_GAP_EVENT_EXT_DISC` (with `ble_gap_ext_disc_desc`), never
+`BLE_GAP_EVENT_DISC`: the first version handled only the second and the
+add-on saw nothing. The arbiter handles both (the legacy one for a host
+built without EXT_ADV). `blm_ext_report()` (pure, host-tested) turns a
+descriptor into `ble_manager_adv_t`: a legacy PDU (the props' legacy bit)
+keeps `legacy_event_type`; an extended one gets the nearest legacy type
+(connectable and scannable 0, directed 1, scannable 2, else 3, scan
+response 4). **Dropped, not truncated:** data that is not complete
+(`data_status` incomplete or truncated) or longer than 31 bytes. They are
+counted: `ble_manager_scan_ext_dropped()`, `GET /api/ble` `scan_ext_dropped`.
+
+**Why a scan ends.** The log now says it. On `DISC_COMPLETE`:
+`scan for <owner> ended by the host (reason N)` (reason 0 = the controller's
+scan timeout or a failed master procedure; `BLE_HS_EPREEMPTED`, marked
+`preempted`), on a host reset `scan for <owner> ended: the host was reset`,
+and Bluetooth going down `scan of <owner> ended: Bluetooth goes off`; each
+kind once in 10 s at most. What NimBLE 1.x in IDF 6.1 can end a discovery
+(read in `ble_gap.c`), best candidate first:
+
+1. **Preemption** (`BLE_HS_EPREEMPTED`, documented as "host aborted the
+   procedure to configure a peer's identity"): `ble_gap_preempt()` cancels
+   discovery, and `ble_gap_preempt_done()` reports `DISC_COMPLETE` with that
+   reason. Callers: `ble_hs_pvcy_add_entry()` (a peer's IRK written to the
+   resolving list, from `ble_store_write_peer_sec()` when a phone pairs or
+   re-bonds, and at sync for stored bonds), `ble_hs_resolv_rpa_timer_cb()`
+   (every `CONFIG_BT_NIMBLE_RPA_TIMEOUT`, 900 s here, while RPA is on) and
+   the stop procedure. It sets no warning, no reset: a quiet end, exactly
+   what the car trial saw. **Fixed, if it is that:** the arbiter now starts
+   the scan again itself on the host task, same owner and generation, when the
+   reason is `BLE_HS_EPREEMPTED` (log: `resumed after the host preempted
+   it`); a stop that comes meanwhile waits at its barrier and cancels the new
+   one.
+2. `ble_gap_rx_le_scan_timeout()`: the controller's scan-timeout event
+   (reason 0). We start with duration 0 (forever), so it should not come.
+3. `ble_gap_master_failed()` (a host reset: `on_reset` warns, none was seen).
+4. A connection from a phone does not end it by itself (a slave connection
+   resets only a matching master connect). Our advertising restarts
+   (`ble_gap_ext_adv_*`) never touch the master state. Report floods with the
+   filter off cost the host task time and the controller may drop reports,
+   not the procedure.
+
+If the new line says `reason 0` repeatedly, the cause is 2 or 3 and is
+not ours to resume blindly: the log line then says which.
 

@@ -352,6 +352,11 @@ esp_err_t ble_manager_scan_stop(const char *owner);
 /** A scan runs; @p owner (may be NULL) gets its name. */
 bool ble_manager_scanning(char *owner, size_t len);
 
+/** Extended reports (more than 31 bytes, or not complete) dropped since boot:
+ *  this build's host delivers every report as an extended one and the
+ *  callback takes legacy-size payloads (2026-12-28). */
+uint32_t ble_manager_scan_ext_dropped(void);
+
 /** The sentence of the last refused ble_manager_scan_start(): valid until
  *  the next refusal. */
 const char *ble_manager_scan_error(void);
