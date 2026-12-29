@@ -33,7 +33,7 @@
  *
  * The values share the 12 names scripts' `setvalue()` has (owner SCRIPT).
  * The names an add-on published are listed in its slot and cleared when it
- * stops, crashes or is disabled (addon_publish_stopped(), on addon_run), so
+ * stops, crashes or is disabled (addon_pub_release(), on addon_run), so
  * HA sees them go unavailable at once. A name a script set again meanwhile
  * belongs to the last setter; it is cleared too, and a script that keeps
  * calling sets it back. The calls are limited to 10 a second per add-on
@@ -178,7 +178,7 @@ void addon_bind_publish_register(bvm *vm)
     be_regfunc(vm, "unpublish", b_unpublish);
 }
 
-void addon_publish_stopped(addon_slot_t *s)
+void addon_pub_release(addon_slot_t *s)
 {
     if (s->pub != NULL)
     {
