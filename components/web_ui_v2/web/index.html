@@ -1942,9 +1942,23 @@ async function followToHttps(){
     if(r.type==="opaqueredirect")location.replace("https://"+location.hostname+location.pathname+location.search+location.hash);
   }catch{}
 }
+/* new firmware under an open page (2026-12-29): the page's own code is the
+   old build's until it is loaded again, so a feature of the new build stays
+   missing (the add-on on the USB pill showed only after a refresh). The
+   page reloads itself; with changes not submitted it says so instead. */
+const pageFw={version:null,told:false};
+function checkPageFw(st){
+  const v=st&&st.version;if(!v)return false;
+  if(pageFw.version===null){pageFw.version=v;return false;}
+  if(v===pageFw.version)return false;
+  /* a page with an editor of its own sets window.leaveGuard: never reloaded under it */
+  if(!store.count()&&!window.leaveGuard){location.reload();return true;}
+  if(!pageFw.told){pageFw.told=true;toast("The firmware was updated. Save or discard your changes, then reload the page.","warn");}
+  return false;
+}
 async function ping(){
   if($("#login"))return; /* the login form is up: nothing is asked behind it */
-  try{const st=await api("/api/status");conn.status=st;
+  try{const st=await api("/api/status");if(checkPageFw(st))return;conn.status=st;
     conn.wifi=await tryGet("/api/wifi/status");
     paintApWarn();paintNlBar();paintSdBar();paintVehBar();
     setConn("online");
