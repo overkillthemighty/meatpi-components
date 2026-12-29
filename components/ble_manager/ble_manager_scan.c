@@ -78,6 +78,8 @@ static uint32_t s_rs_gen;           /* the generation the restart is for    */
 static uint32_t s_started_ms;       /* when the scan last (re)started       */
 static uint32_t s_quick;            /* ends in a row under 1 s after a start */
 static uint32_t s_restarts;         /* since boot, for the log line         */
+static uint32_t s_resets;           /* host resets under a scan, since boot */
+static bool s_rs_after_sync;        /* a restart waits for the host's sync  */
 
 static int disc_event(struct ble_gap_event *event, void *arg);
 static void restart_cb(void *arg);
@@ -201,11 +203,14 @@ static uint32_t now_ms(void)
 /* A scan that a wanted owner still holds can end under it: NimBLE aborts
    it to change the resolving list (reason BLE_HS_EPREEMPTED, a phone's
    identity stored), and on this build's controller an extended scan with
-   no time limit also ends after a few seconds (2026-12-29, the car: reason
-   0 at 3.6 s, no host reset). It is started again with the same parameters,
-   generation and callback, so the owner sees no gap in its state. Not in
-   the host's callback: after a master failure NimBLE resets its master
-   state once the callback returns, which would forget a scan started there.
+   no time limit can end too. A host reset also ends it (reason 0 too:
+   NimBLE completes the scan before it calls the reset callback; the car,
+   2026-12-29, every few seconds while Wi-Fi was away): that restart waits
+   for the host's sync (blm_scan_host_synced). It is started again with
+   the same parameters, generation and callback, so the owner sees no gap
+   in its state. Not in the host's callback: after a master failure
+   NimBLE resets its master state once the callback returns, which would
+   forget a scan started there.
    The esp_timer task runs it; the count in s_in_cb keeps a stop's barrier
    waiting while it runs, and a stop that comes first leaves another
    generation, which it then ignores */
@@ -223,6 +228,14 @@ static void restart_cb(void *arg)
     if (__atomic_load_n(&s_cb, __ATOMIC_SEQ_CST) != NULL &&
         blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
     {
+        if (!ble_hs_synced())
+        {
+            /* the host is being reset: its sync starts the scan again */
+            __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
+            __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+            return;
+        }
+
         mine = true;
         ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
                           disc_event, (void *)(uintptr_t)gen) == 0;
@@ -295,6 +308,16 @@ static int disc_event(struct ble_gap_event *event, void *arg)
                                                      __ATOMIC_ACQUIRE);
         bool again = s_rs_timer != NULL &&
             blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen);
+
+        if (again && !ble_hs_synced())
+        {
+            /* a host reset (it is unsynced before it completes the scan):
+               blm_scan_host_reset() says so, the sync starts it again */
+            __atomic_store_n(&s_rs_gen, gen, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
+            return 0;
+        }
+
         uint32_t delay = again ? blm_scan_restart_delay(&s_quick, ran_ms) : 0;
 
         if (log_due(0))
@@ -331,13 +354,60 @@ uint32_t ble_manager_scan_ext_dropped(void)
 
 void blm_scan_host_reset(void)
 {
-    if (is_on() && log_due(1))
+    uint32_t w = __atomic_load_n(&s_word, __ATOMIC_ACQUIRE);
+
+    if (!blm_scan_word_on(w))
+    {
+        return;
+    }
+
+    s_resets++;
+
+    if (s_rs_timer != NULL)
+    {
+        /* the owner keeps its scan: the host's sync starts it again */
+        __atomic_store_n(&s_rs_gen, blm_scan_word_gen(w), __ATOMIC_RELEASE);
+        __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
+
+        if (log_due(1))
+        {
+            ESP_LOGI(TAG, "scan for %s paused: the host was reset (%u since "
+                     "boot); it starts again after the reset", s_owner,
+                     (unsigned)s_resets);
+        }
+
+        return;
+    }
+
+    if (log_due(1))
     {
         ESP_LOGI(TAG, "scan for %s ended: the host was reset", s_owner);
     }
 
-    /* the host's procedures are gone with the reset: the scan with them */
-    ended(blm_scan_word_gen(__atomic_load_n(&s_word, __ATOMIC_ACQUIRE)));
+    ended(blm_scan_word_gen(w));
+}
+
+void blm_scan_host_synced(void)
+{
+    if (!__atomic_exchange_n(&s_rs_after_sync, false, __ATOMIC_ACQ_REL))
+    {
+        return;
+    }
+
+    uint32_t gen = __atomic_load_n(&s_rs_gen, __ATOMIC_ACQUIRE);
+
+    if (!blm_scan_word_accepts(__atomic_load_n(&s_word, __ATOMIC_SEQ_CST), gen))
+    {
+        return;                         /* stopped meanwhile */
+    }
+
+    /* a restart already pending (ESP_ERR_INVALID_STATE) does it */
+    esp_err_t e = esp_timer_start_once(s_rs_timer, 20 * 1000);
+
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE)
+    {
+        ended(gen);
+    }
 }
 
 /* ---- start and stop ------------------------------------------------------ */
@@ -519,6 +589,7 @@ esp_err_t ble_manager_scan_stop(const char *owner)
     /* its events are stale from now on (a new generation, off) */
     __atomic_store_n(&s_word, blm_scan_word_stop(
         __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_rs_after_sync, false, __ATOMIC_RELEASE);
     barrier();
     (void)ble_gap_disc_cancel();        /* BLE_HS_EALREADY: it had ended */
     s_owner[0] = '\0';
@@ -542,6 +613,7 @@ void blm_scan_stack_down(void)
 
     __atomic_store_n(&s_word, blm_scan_word_stop(
         __atomic_load_n(&s_word, __ATOMIC_ACQUIRE)), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_rs_after_sync, false, __ATOMIC_RELEASE);
     barrier();
 
     if (was_on)

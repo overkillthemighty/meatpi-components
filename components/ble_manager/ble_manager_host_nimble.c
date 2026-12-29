@@ -163,6 +163,7 @@ static void on_sync(void)
 
     /* from here a scan can start: tell the listener (an add-on's on_state) */
     __atomic_store_n(&s_synced, true, __ATOMIC_RELEASE);
+    blm_scan_host_synced();          /* a scan held over a reset */
     blm_state_changed();
 }
 
