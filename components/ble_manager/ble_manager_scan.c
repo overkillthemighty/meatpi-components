@@ -200,6 +200,38 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+/* the restart waits for the host's sync (blm_scan_host_synced). If the
+   sync came between the caller's look and the flag, it is armed here */
+static void wait_for_sync(void)
+{
+    __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_SEQ_CST);
+
+    if (ble_hs_synced() &&
+        __atomic_exchange_n(&s_rs_after_sync, false, __ATOMIC_ACQ_REL))
+    {
+        (void)esp_timer_start_once(s_rs_timer, 20 * 1000);
+    }
+}
+
+/* a host reset under scan @p gen (the host task): the owner keeps it. Said
+   and counted once per wait, whether the end or on_reset comes first */
+static void pause_for_reset(uint32_t gen)
+{
+    __atomic_store_n(&s_rs_gen, gen, __ATOMIC_RELEASE);
+
+    if (!__atomic_exchange_n(&s_rs_after_sync, true, __ATOMIC_ACQ_REL))
+    {
+        s_resets++;
+
+        if (log_due(1))
+        {
+            ESP_LOGI(TAG, "scan for %s paused: the host was reset (%u since "
+                     "boot); it starts again after the reset", s_owner,
+                     (unsigned)s_resets);
+        }
+    }
+}
+
 /* A scan that a wanted owner still holds can end under it: NimBLE aborts
    it to change the resolving list (reason BLE_HS_EPREEMPTED, a phone's
    identity stored), and on this build's controller an extended scan with
@@ -231,14 +263,40 @@ static void restart_cb(void *arg)
         if (!ble_hs_synced())
         {
             /* the host is being reset: its sync starts the scan again */
-            __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
+            wait_for_sync();
             __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
             return;
         }
 
         mine = true;
-        ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
-                          disc_event, (void *)(uintptr_t)gen) == 0;
+
+        int rc = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
+                              disc_event, (void *)(uintptr_t)gen);
+        /* EALREADY: a restart before this one started it (the timer and
+           the sync both armed one); only this generation's scan runs */
+        bool already = (rc == BLE_HS_EALREADY);
+
+        ok = (rc == 0 || already);
+
+        if (!ok && !ble_hs_synced())
+        {
+            /* a reset began meanwhile: its sync starts it again */
+            wait_for_sync();
+            __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+            return;
+        }
+
+        if (ok)
+        {
+            /* the wait for the sync, if any, is answered */
+            (void)__atomic_exchange_n(&s_rs_after_sync, false, __ATOMIC_ACQ_REL);
+        }
+
+        if (already)
+        {
+            __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+            return;
+        }
 
         if (ok && !blm_scan_word_accepts(__atomic_load_n(&s_word,
                                                          __ATOMIC_SEQ_CST), gen))
@@ -311,10 +369,9 @@ static int disc_event(struct ble_gap_event *event, void *arg)
 
         if (again && !ble_hs_synced())
         {
-            /* a host reset (it is unsynced before it completes the scan):
-               blm_scan_host_reset() says so, the sync starts it again */
-            __atomic_store_n(&s_rs_gen, gen, __ATOMIC_RELEASE);
-            __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
+            /* a host reset: it is unsynced before it completes the scan,
+               and on_reset comes after (or never, for reason 0) */
+            pause_for_reset(gen);
             return 0;
         }
 
@@ -361,21 +418,10 @@ void blm_scan_host_reset(void)
         return;
     }
 
-    s_resets++;
-
     if (s_rs_timer != NULL)
     {
         /* the owner keeps its scan: the host's sync starts it again */
-        __atomic_store_n(&s_rs_gen, blm_scan_word_gen(w), __ATOMIC_RELEASE);
-        __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_RELEASE);
-
-        if (log_due(1))
-        {
-            ESP_LOGI(TAG, "scan for %s paused: the host was reset (%u since "
-                     "boot); it starts again after the reset", s_owner,
-                     (unsigned)s_resets);
-        }
-
+        pause_for_reset(blm_scan_word_gen(w));
         return;
     }
 
