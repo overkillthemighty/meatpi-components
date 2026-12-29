@@ -52,6 +52,14 @@ static const char *TAG = "ble_manager";
 static volatile bool     s_blast_running;
 static volatile uint32_t s_blast_bytes, s_blast_target, s_blast_ms;
 
+#define ADDON_USERS_MAX 8
+static ble_manager_scan_users_fn s_scan_users;
+
+void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn)
+{
+    s_scan_users = fn;
+}
+
 /* esp_http_server has no 409 helper: a JSON error with an explicit status */
 static esp_err_t send_conflict(httpd_req_t *req, const char *why)
 {
@@ -81,6 +89,21 @@ static esp_err_t status_handler(httpd_req_t *req)
         if (scanning)
         {
             cJSON_AddStringToObject(o, "scan_owner", owner);
+
+            /* the add-ons that share the owner "addons" (2026-12-28) */
+            ble_manager_scan_users_fn users = s_scan_users;
+
+            if (users != NULL)
+            {
+                char ids[ADDON_USERS_MAX][BLE_MANAGER_SCAN_USER_LEN];
+                size_t n = users(ids, ADDON_USERS_MAX);
+                cJSON *a = cJSON_AddArrayToObject(o, "scan_addons");
+
+                for (size_t i = 0; a != NULL && i < n && i < ADDON_USERS_MAX; i++)
+                {
+                    cJSON_AddItemToArray(a, cJSON_CreateString(ids[i]));
+                }
+            }
         }
     }
     /* the pairing window (2026-12-05): open now, the seconds it still

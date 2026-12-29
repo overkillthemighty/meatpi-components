@@ -849,7 +849,7 @@ The order of the checks is the order of the table down to the last host-side one
 what the controller was started with (`blm_ctrl_applied()`), so a setting
 changed since the boot does not count until the restart.
 
-`GET /api/ble` has `scanning`, `scan_ext_dropped` and, while it runs, `scan_owner`.
+`GET /api/ble` has `scanning`, `scan_ext_dropped` and, while it runs, `scan_owner`. The add-ons share one scan as the owner `addons` (2026-12-28); while it runs `scan_addons` lists their ids, asked of addon_manager through `ble_manager_set_scan_users_cb(fn)` (`size_t fn(char (*ids)[BLE_MANAGER_SCAN_USER_LEN], size_t max)`, called on the HTTP task; no callback: no list).
 
 **RAM.** The controller's own cost of a scan is measured on the device and
 logged once, at the first start: `scan started for <owner> ...: internal

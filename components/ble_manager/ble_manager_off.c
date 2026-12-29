@@ -90,6 +90,11 @@ void ble_manager_set_state_cb(ble_manager_state_cb_t cb)
     (void)cb;
 }
 
+void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn)
+{
+    (void)fn;
+}
+
 bool ble_manager_is_connected(void)
 {
     return false;

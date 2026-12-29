@@ -380,6 +380,15 @@ const char *ble_manager_ram_profile(void);
 typedef void (*ble_manager_state_cb_t)(void);
 void ble_manager_set_state_cb(ble_manager_state_cb_t cb);
 
+/** Who is behind a shared scan owner (2026-12-28): the add-ons share one
+ *  scan as the owner "addons". @p fn copies up to @p max ids into @p ids
+ *  and returns how many; GET /api/ble shows them as scan_addons. NULL takes
+ *  it away. Called from the HTTP task: short, no blocking. */
+#define BLE_MANAGER_SCAN_USER_LEN 16
+typedef size_t (*ble_manager_scan_users_fn)(char (*ids)[BLE_MANAGER_SCAN_USER_LEN],
+                                            size_t max);
+void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn);
+
 /** GET /api/ble: link state + the channel registry with its counters
  *  (components/HTTP_API.md 6e15). Call before http_server_manager_start(). */
 esp_err_t ble_manager_register_http(void);
