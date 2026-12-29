@@ -31,7 +31,7 @@
  *                 86400, 300 by default (an add-on's value always expires).
  *   unpublish(name) -> bool                         the value goes now
  *
- * The values share the 12 names scripts' `setvalue()` has (owner SCRIPT).
+ * The values share the 18 names scripts' `setvalue()` has (owner SCRIPT).
  * The names an add-on published are listed in its slot and cleared when it
  * stops, crashes or is disabled (addon_pub_release(), on addon_run), so
  * HA sees them go unavailable at once. A name a script set again meanwhile

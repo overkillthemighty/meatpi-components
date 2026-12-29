@@ -23,7 +23,7 @@
 /**
  * @file test_ext.c
  * @brief The external-value table (2026-12-16): put / get / expiry / reuse,
- *        the cap of 12 script values beside the 6 GPS names, every refusal,
+ *        the cap of 18 script values beside the 6 GPS names, every refusal,
  *        a system put taking a script's name, clear, and `changed` on
  *        re-appearance.
  */
@@ -145,22 +145,22 @@ static void put_scripts(int first, int last, int64_t now)
     }
 }
 
-static void test_ext_cap_of_twelve_beside_gps(void)
+static void test_ext_cap_beside_gps(void)
 {
     TEST_ASSERT_EQUAL_INT(24, AP_MAX_EXTERNAL);
-    TEST_ASSERT_EQUAL_INT(12, AP_MAX_SCRIPT_VALUES);
+    TEST_ASSERT_EQUAL_INT(18, AP_MAX_SCRIPT_VALUES);
     fresh();
     put_gps();
-    put_scripts(1, 12, 6 * SEC);
-    TEST_ASSERT_EQUAL_INT(18, live_count(6 * SEC));
-    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S13", 13, 60, 6 * SEC, NULL));
+    put_scripts(1, 18, 6 * SEC);
+    TEST_ASSERT_EQUAL_INT(24, live_count(6 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S19", 19, 60, 6 * SEC, NULL));
     /* a live name is updated, not counted again */
-    TEST_ASSERT_TRUE(put_s("S12", 44, 60, 7 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S18", 44, 60, 7 * SEC, NULL) >= 0);
     /* cleared: room for one again; expired: the same */
     TEST_ASSERT_EQUAL_INT(0, ap_ext_table_clear(t, AP_MAX_EXTERNAL, "S1", 8 * SEC));
-    TEST_ASSERT_TRUE(put_s("S13", 13, 60, 8 * SEC, NULL) >= 0);
-    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S14", 14, 60, 8 * SEC, NULL));
-    TEST_ASSERT_TRUE(put_s("S14", 14, 60, 70 * SEC, NULL) >= 0);
+    TEST_ASSERT_TRUE(put_s("S19", 19, 60, 8 * SEC, NULL) >= 0);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_CAP, put_s("S20", 20, 60, 8 * SEC, NULL));
+    TEST_ASSERT_TRUE(put_s("S20", 20, 60, 70 * SEC, NULL) >= 0);
 }
 
 static void test_ext_table_full(void)
@@ -251,7 +251,7 @@ void run_ext_tests(void)
     RUN_TEST(test_ext_put_get_expiry_reuse);
     RUN_TEST(test_ext_refresh_and_changed);
     RUN_TEST(test_ext_ttl_clamp);
-    RUN_TEST(test_ext_cap_of_twelve_beside_gps);
+    RUN_TEST(test_ext_cap_beside_gps);
     RUN_TEST(test_ext_table_full);
     RUN_TEST(test_ext_system_owns_its_names);
     RUN_TEST(test_ext_clear);

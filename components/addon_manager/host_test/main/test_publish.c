@@ -151,7 +151,7 @@ void test_publish_refusal_sentences(void)
                              "parameter or a value of the firmware", line);
     addon_pub_refusal(ESP_ERR_NO_MEM, "t13", line, sizeof(line));
     TEST_ASSERT_EQUAL_STRING("publish t13: the table of published values is "
-                             "full (12 for scripts and add-ons together)",
+                             "full (18 for scripts and add-ons together)",
                              line);
     addon_pub_refusal(ESP_FAIL, "x", line, sizeof(line));
     TEST_ASSERT_EQUAL_STRING("publish x: the value was not taken", line);
@@ -182,7 +182,7 @@ void test_publish_name_list(void)
     TEST_ASSERT_EQUAL(1, p.n);
     TEST_ASSERT_EQUAL_STRING("b", p.name[0]);
 
-    /* a 13th distinct name drops the oldest */
+    /* one name more than the list holds drops the oldest */
     memset(&p, 0, sizeof(p));
 
     for (int i = 0; i < ADDON_PUB_NAMES_MAX + 1; i++)
@@ -194,7 +194,7 @@ void test_publish_name_list(void)
     TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX, p.n);
     TEST_ASSERT_FALSE(addon_pub_has(&p, "n0"));
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n1"));
-    TEST_ASSERT_TRUE(addon_pub_has(&p, "n12"));
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n18"));
 
     /* a name of 32 characters is never on the list */
     addon_pub_note(&p, "01234567890123456789012345678901", NULL);
@@ -242,19 +242,19 @@ void test_publish_note_prunes_gone_names(void)
 {
     addon_pub_t p;
 
-    /* full, n3 and n7 expired: the 13th name takes a free place and the
+    /* full, n3 and n7 expired: one more name takes a free place and the
        oldest (n0, still live) stays */
     fill(&p, ADDON_PUB_NAMES_MAX);
     s_n_gone = 0;
     snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n3");
     snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n7");
     addon_pub_note(&p, "new", fake_live);
-    TEST_ASSERT_EQUAL(11, p.n);
+    TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX - 1, p.n);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n0"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "n3"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "n7"));
-    TEST_ASSERT_TRUE(addon_pub_has(&p, "n11"));
-    TEST_ASSERT_EQUAL_STRING("new", p.name[10]);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n17"));
+    TEST_ASSERT_EQUAL_STRING("new", p.name[ADDON_PUB_NAMES_MAX - 2]);
 
     /* the order of the others is kept */
     TEST_ASSERT_EQUAL_STRING("n4", p.name[3]);

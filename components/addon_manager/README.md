@@ -87,7 +87,7 @@ calls `nil`). There is no prompt at run time.
 | `store` | `store`: a small key/value file of the add-on's own |
 | `logger` | `logger.write(name, n)`: a number into the data logger's params stream as `<id>.<name>` |
 | `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
-| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (12 names together); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
+| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (18 names together); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
 
@@ -324,7 +324,7 @@ do not exist. No manifest declaration is needed.
   with the other notes): `publish <name>: the name must be 1 to 31 of A-Z,
   a-z, 0-9 and _ (or the value is not a number)`, `publish <name>: that
   name is an AutoPID parameter or a value of the firmware`, or `publish
-  <name>: the table of published values is full (12 for scripts and add-ons
+  <name>: the table of published values is full (18 for scripts and add-ons
   together)`.
 - Rate: 10 calls a second per add-on, bursts of 20 (the token bucket
   `emit()` uses), `publish` and `unpublish` together. Past it the call
@@ -344,13 +344,13 @@ do not exist. No manifest declaration is needed.
   refusals held back are counted into the next line: `unpublish <name>: not
   published by this add-on (4 more since the last line)`.
 
-Ownership: the 12 names are one pool shared with scripts (owner SCRIPT).
-The slot keeps the names an add-on published (up to 12, PSRAM, made at the
+Ownership: the 18 names are one pool shared with scripts (owner SCRIPT).
+The slot keeps the names an add-on published (up to 18, PSRAM, made at the
 first call); when it stops, crashes or is disabled, `addon_run` clears each
 with `autopid_clear_script_value()` (so HA sees them unavailable at once,
 not after the TTL) and frees the list. A name a script has meanwhile set
 again belongs to the last setter: it is cleared too, and a script that keeps
-calling `setvalue()` sets it back. If more than 12 different names pass
+calling `setvalue()` sets it back. If more than 18 different names pass
 through one run, a full list first drops the names that are no longer in the
 table (expired by their TTL, or cleared by a script: asked with
 `autopid_get_value()`); only when none is gone does the oldest leave the
@@ -1133,7 +1133,7 @@ apart from the others, a manifest that grants it), `ttl_s` (1 and 86400
 accepted, a whole real accepted; 0, negative, 86401, fractional, NaN and inf
 refused, the sentence), the unit (7 characters, not 8), each refusal line
 with its exact sentence and the 31-character cut, the name list (kept once,
-forget, the 13th name drops the oldest, a 32-character name never listed),
+forget, the 19th name drops the oldest, a 32-character name never listed),
 the prune of a full list (names the table no longer has go first, the order
 of the others kept, the oldest drops only when none is gone, no lookup while
 there is room), the `unpublish` refusal sentence (with the 31-character cut)

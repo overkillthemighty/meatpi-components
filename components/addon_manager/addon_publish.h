@@ -40,7 +40,7 @@
 
 #include "addon_manager_private.h"
 
-#define ADDON_PUB_NAMES_MAX     12          /* the pool scripts share      */
+#define ADDON_PUB_NAMES_MAX     18          /* the pool scripts share      */
 #define ADDON_PUB_NAME_LEN      32          /* 31 characters + NUL         */
 #define ADDON_PUB_UNIT_MAX      7           /* characters of a unit        */
 #define ADDON_PUB_TTL_DEFAULT   300         /* seconds                     */
@@ -89,7 +89,7 @@ bool addon_pub_has(const addon_pub_t *p, const char *name);
 /** Is @p name still in the value table (not cleared, not expired)? */
 typedef bool (*addon_pub_live_fn)(const char *name);
 
-/** @p name was published: kept once. With the list full (12), the names
+/** @p name was published: kept once. With the list full (18), the names
  *  @p live says are gone (expired by their ttl, cleared by a script) are
  *  pruned first (2026-12-29); only when none is gone the oldest is
  *  dropped, though it may be live. @p live NULL: every name counts as live. */
