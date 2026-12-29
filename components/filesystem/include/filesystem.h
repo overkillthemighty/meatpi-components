@@ -185,6 +185,15 @@ esp_err_t filesystem_delete(const char *path);
  */
 esp_err_t filesystem_delete_tree(const char *path, uint32_t *out_files);
 
+/**
+ * Rename (move) the file or directory @p from to @p to, on one backend
+ * (2026-12-29, the add-on install's swap). A directory @p to must not
+ * exist (rename() semantics); a backend root is refused
+ * (ESP_ERR_INVALID_ARG), as is a move between backends.
+ * @return ESP_OK, ESP_ERR_NOT_FOUND, ESP_FAIL, ESP_ERR_INVALID_STATE.
+ */
+esp_err_t filesystem_rename(const char *from, const char *to);
+
 /** Create @p dir_path and any missing parents. Existing dir is ESP_OK. */
 esp_err_t filesystem_mkdirs(const char *dir_path);
 

@@ -8,6 +8,8 @@
    detail,crashes,disabled_by,crashes_in_a_row,disabled_flag}],leftover_settings:[{id,bytes}]};
    DELETE /api/addons/<id>?settings=keep|delete;
    DELETE /api/addons/<id>/settings;
+   POST /api/addons/install (2026-12-29: the body is a .wca package, raw;
+   {installed,version,name,upgrade,from,settings,restart_needed});
    POST /api/addons/<id>/disable and /enable (2026-12-24: {id,state,
    restart_needed}). Errors come back as {"error":"..."}.
    2026-12-28: a Settings button on each row opens the add-on's settings page
@@ -61,10 +63,43 @@ const openSettings=async(view,id)=>{
 };
 PAGES.__addons=async(view,sub)=>{
   if(sub)return openSettings(view,decodeURIComponent(sub));
-  const p=page(view,null,"Add-ons","Installed add-ons, and settings left behind by removed ones");
+  /* 2026-12-29: Install add-on: a .wca package (a tar of manifest.json, ui.json
+     and .be files). The device checks all of it before it changes anything. */
+  const pick=h("input",{type:"file",accept:".wca",style:"display:none"});
+  const instBtn=h("button",{class:"btn pri",title:"Install an add-on from a .wca package",
+    onclick:()=>pick.click()},"Install add-on");
+  const p=page(view,null,"Add-ons","Installed add-ons, and settings left behind by removed ones",
+    [instBtn,pick]);
+  const msg=h("div",{});
   const box=h("div",{});
-  p.append(box);
+  p.append(msg,box);
   const fail=e=>toast(e.message||"The request failed","err");
+  const doInstall=async(f)=>{
+    instBtn.disabled=true;instBtn.textContent="Installing\u2026";
+    msg.replaceChildren();
+    try{
+      const r=await api("/api/addons/install",{method:"POST",
+        headers:{"Content-Type":"application/octet-stream"},body:await f.arrayBuffer()});
+      const nm=r.name||r.installed;
+      await paint();
+      modal({title:r.upgrade?nm+" updated from "+(r.from||"?")+" to "+r.version:
+          nm+" "+r.version+" installed",
+        body:"It starts after a restart.",
+        actions:[{label:"Later"},{label:"Restart now",kind:"pri",fn:()=>restartNow()}]});
+    }catch(e){
+      msg.replaceChildren(banner("crit","alert",e.message||"The install failed"));
+    }
+    instBtn.disabled=false;instBtn.textContent="Install add-on";
+  };
+  pick.onchange=()=>{
+    const f=pick.files[0];
+    pick.value="";
+    if(!f)return;
+    modal({title:"Install "+f.name+"?",
+      body:"The WiCAN checks the package before it changes anything. "+
+        "An add-on that is already installed keeps its settings and saved data.",
+      actions:[{label:"Cancel"},{label:"Install",kind:"pri",fn:()=>doInstall(f)}]});
+  };
   const act=async(path,okMsg)=>{
     try{await api(path,{method:"DELETE"});toast(okMsg,"ok");}catch(e){fail(e);}
     await paint();

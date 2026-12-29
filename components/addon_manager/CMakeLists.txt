@@ -41,6 +41,8 @@ idf_component_register(
          "addon_uninstall.c"
          "addon_disable.c"
          "addon_disable_core.c"
+         "addon_install.c"
+         "addon_wca_core.c"
          "addon_crash.c"
          "addon_load.c"
          "addon_settings_check.c"
@@ -62,11 +64,13 @@ idf_component_register(
     # ext_manager: the boot hooks; http_server_manager: GET /api/addons;
     # ble_manager: the scan arbiter and the link state (`ble.*`, 2026-12-28);
     # the helpers: rtc_manager (clock), security_log (audit), mbedtls
-    # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim
+    # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim;
+    # esp_app_format: the running version (the .wca firmware check)
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   external_storage
                   http_server_manager log_manager esp_timer esp_http_server
                   ble_manager interface_manager
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
+                  esp_app_format
 )
 ext_manager_register_extension(addon_manager)

@@ -31,7 +31,8 @@ rule actions, values and settings**, declared in its manifest and
 registered at init (below, "What an add-on offers the firmware"). Phase
 4 (2026-12-18) enforces the permissions, adds the helpers and the
 permissioned bindings, and gives an add-on the USB serial port.
-Installing a `.wca` package comes in a later phase; uninstalling, and what
+An add-on is installed from one `.wca` package (2026-12-29, "Installing a
+package (.wca)" below); uninstalling, and what
 happens to the saved settings, is below ("Settings on install and uninstall").
 
 ### The manifest
@@ -54,7 +55,7 @@ happens to the saved settings, is below ("Settings on install and uninstall").
 | `version` | required | a text of 1 to 15 characters |
 | `name` | | 31 characters at most |
 | `main` | `main.be` | a file of the folder, ending in `.be`, 96 KB at most |
-| `firmware` | | kept; checked when packages are installed (a later phase) |
+| `firmware` | | checked when a package is installed: empty, or `>=X.Y.Z` (whole numbers) against the running version; any other form is refused (2026-12-29) |
 | `permissions` | `[]` | what it may use beyond the always-allowed bindings (below, "Permissions"); an unknown name refuses the manifest |
 | `resources.psram_kb` | 64 | 16 to 1024: the VM's cap |
 | `resources.sd_kb` | 1024 | 1 to 65536: the quota of its folder on the card (`sd` permission); above, or not a whole number, refuses the manifest |
@@ -119,7 +120,7 @@ add-on's folder.
 | `events` | the source `<id>` with these names: a rule matches `on: "demo.tick"` | each 1 to 15 of `a-z 0-9 _`. `emit()` of a name not declared is still published (the event log shows it) but no rule can match it: one W line a run says so |
 | `actions` | the action `<id>.<name>` (`demo.ping`; event_manager's names are `<owner>.<verb>`) | `name` 1 to 15 of `a-z 0-9 _`, `label` 31 characters at most. Not undoable, not for a rule that runs asleep |
 | `values` | one prefix reader `<id>.` for all of them: `${demo.count}` | `name` 1 to 15 of `a-z 0-9 _`, `unit` 7 characters at most. Missing (not found) until `set_value()` |
-| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. All of them together must fit one save (the settings page sends the whole object, and a `PUT` body is 8 KB at most): their JSON at worst, a text's every byte escaped as two and an int as long as `-2147483648`, is 7,168 bytes at most (api_http's `API_PUT_BODY_MAX` of 8,192 less 1 KB to spare), else the manifest is refused (`settings: a save can take N bytes, more than 7168`); five strings of 600 fit, six do not. The budget assumes escapes of 2 bytes: a text of other control characters (6 bytes each, `\u0001`) or a client that escapes non-ASCII as `\uXXXX` can still pass it, so an add-on settings page (Phase 5) must count a field in UTF-8 bytes and refuse control characters, and settings_manager's own validation of the `PUT` is the final guard. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
+| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. All of them together must fit one save (the settings page sends the whole object, and a `PUT` body is 8 KB at most): their JSON at worst, a text's every byte escaped as two and an int as long as `-2147483648`, is 7,168 bytes at most (api_http's `API_PUT_BODY_MAX` of 8,192 less 1 KB to spare), else the manifest is refused (`settings: a save can take N bytes, more than 7168`); five strings of 600 fit, six do not. The budget assumes escapes of 2 bytes: a text of other control characters (6 bytes each, `\u0001`) or a client that escapes non-ASCII as `\uXXXX` can still pass it, so the add-on settings page must count a field in UTF-8 bytes and refuse control characters, and settings_manager's own validation of the `PUT` is the final guard. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
 
 Each list's items must have different names. **An add-on registers whole
 or not at all**: before it registers anything the engine checks
@@ -629,6 +630,8 @@ to PSRAM).
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
+| `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install.c`, dispatched by the wildcard POST route of `addon_http_register()` |
+| `addon_install_recover()` | boot, before the folder scan: finish or undo an interrupted install (`.old`, `.inst`) |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
 
@@ -642,7 +645,7 @@ Found on the car: deleting an add-on's files left its settings section
 before the add-on loaded, its section could not be reset (`PUT` gave 404:
 settings_manager keeps a section nothing registers, and could neither list
 nor remove it). Design: `docs/PLAN_mesh_addon.md` section 4.6. This half
-is the API; the page and the install (a `.wca` package) come with Phase 5.
+is the API; the install of a `.wca` package is below (2026-12-29).
 
 | Route | Answer |
 |---|---|
@@ -873,16 +876,133 @@ recorded.
 `PUT /api/settings/addon_<id>` is saved at once and answers
 `pending_reboot:true`; the add-on keeps the values it started with.
 
+### Installing a package (.wca), 2026-12-29
+
+An add-on ships as one file, `<id>-<version>.wca`, and the Add-ons page
+has an **Install add-on** button. The device checks the whole package
+before it touches the add-on's folder, and swaps the new folder in with one
+rename, so a bad or cut-off upload never leaves a half-installed add-on.
+Generic and default-deny: only the file kinds an add-on is made of, in one
+flat folder. The reader is `addon_wca_core.c` (pure, host tested), the
+route `addon_install.c`.
+
+**The format.** An uncompressed POSIX ustar tar archive (also GNU
+`ustar  `); the add-on's files sit at the top level, with no folder.
+
+- Entries are 512-byte headers, each followed by its data padded to 512.
+  The end is two zero blocks; an end without them is accepted when the body
+  ends exactly after the last file's padding. After the two zero blocks
+  every further byte must be zero (tar pads an archive to a 10240-byte
+  record) and is ignored; a non-zero byte there, or one zero block with
+  nothing after it, is refused.
+- `magic` must be `ustar\0` (version `00`) or GNU `ustar  \0`, and the
+  checksum must match (the header's bytes with the checksum field counted
+  as spaces); `size` is octal.
+- `typeflag` must be `0` or NUL (a regular file); every other type is
+  refused (folders, links, pax `x`/`g`, GNU `L`/`K`). The `prefix` field
+  must be empty; a leading `./` of a name is stripped, any other `/` and
+  `..` are refused.
+- Allowed names: `manifest.json`, `ui.json`, and a `.be` file (1 to 31
+  characters of `a-z 0-9 _ . -`, not starting with `.`, ending in `.be`).
+  Everything else is refused, which keeps out `kv.json`, `disabled` and
+  anything else the device writes.
+- `manifest.json` must be the first entry; a name may appear once; at most
+  32 files; `manifest.json` at most `ADDON_MANIFEST_MAX` (4 KB); `ui.json`
+  at most the setting `ui_max_kb`; all `.be` files together at most
+  `ADDON_SRC_MAX` (96 KB); the manifest's `main` file must be in the
+  package.
+- The manifest's `firmware` is checked: empty or absent is fine; the only
+  form understood is `>=X.Y.Z` (whole numbers), compared with the leading
+  `X.Y.Z` of the running version (`6.0.0` for `6.0.0-beta.1924`).
+
+Make one by hand, `manifest.json` first:
+
+```
+tar --format=ustar -cf hello-1.0.0.wca manifest.json ui.json main.be
+```
+
+**The route.** `POST /api/addons/install`, the body the package as
+`application/octet-stream`, the same sign-in as the other add-on write
+routes. `/api/addons/install` is a route of its own, so an add-on cannot
+have the id `install` (refused: `manifest.json: the id install is
+reserved`).
+
+| Status | When |
+|---|---|
+| `200` | `{"installed":"<id>","version":"<v>","name":"<name>","upgrade":true\|false,"from":"<old version or empty>","settings":"kept"\|"new","restart_needed":true}`; `settings` is `kept` when a section `addon_<id>` exists already (a leftover or the live one) |
+| `411` | `the package's size is needed (Content-Length)` |
+| `413` | `the package is larger than 190 KB` (`ADDON_WCA_MAX` = 96 KB + 64 KB + 4 KB + 33 x 512 + 1 KB, rounded up to a whole tar record of 10240 bytes: 190 KB) |
+| `409` | `another add-on is being installed`; `another add-on is being uninstalled or disabled: try again`; `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |
+| `400` | the package's refusals below, and `manifest.json: ` + the manifest's own sentence (the manifest section above) |
+| `500` | `the add-on's files could not be written: try again`; `the add-on's own files could not be kept: nothing was changed`; `the add-on could not be put in place: nothing was changed` |
+
+A receive timeout or a closed socket answers nothing, and cleans up. The
+refusals of the package, word for word (400):
+
+- `the package is not a .wca file (a tar archive in ustar format)`
+- `the package holds something other than plain files (folders, links and extended headers are not allowed)`
+- `the package's files must sit at its top level, without folders`
+- `the package holds a file an add-on cannot have: <name> (allowed: manifest.json, ui.json and .be files)` (the name cut to 31 characters, anything outside printable ASCII shown as `?`)
+- `manifest.json must be the first file of the package`
+- `the package holds <name> twice`
+- `the package holds more than 32 files`
+- `manifest.json is larger than 4 KB`
+- `ui.json is larger than the setting ui_max_kb (section addons) allows`
+- `the add-on's .be files together are larger than 96 KB`
+- `the package ends in the middle of a file`
+- `the package has no <main> (the manifest's main file)`
+- `this add-on needs firmware <want>; this unit runs <running>`
+- `the manifest's firmware must be empty or >=X.Y.Z`
+
+**How it works.** One install at a time. `/data/addons/.inst` is removed if
+it exists (an earlier failure) and created; the body is read in chunks of
+1 KB or less into the reader, and each file is written to `.inst/<name>`
+as it ends. At the manifest's end it is parsed (a refusal is the 400 above)
+and its firmware checked, before any other file is written. After the end:
+the main file must be there; for a new id, the add-on folders are counted
+(the 409); the old version is read from the old folder's manifest.
+
+**Upgrade rule.** When the id's folder exists, every file of the old
+folder that is not a package kind (`manifest.json`, `ui.json`, `*.be`) is
+copied into `.inst` first: `kv.json`, the `disabled` flag file and anything
+the add-on wrote stay. Subfolders are not copied. A copy that fails is a
+`500` and nothing is changed. The saved settings section is not touched.
+
+**The swap and boot recovery.** An upgrade is `rename(<id>, .old)`,
+`rename(.inst, <id>)` (renamed back if it fails), then `.old` is removed
+(`filesystem_rename()`, new in the filesystem component); a new add-on is
+`rename(.inst, <id>)`. Every refusal or receive error removes `.inst`. At
+boot, before the folder scan (`addon_install_recover()`): `.old` with no
+`<id>` folder (the id read from `.old/manifest.json`) is renamed back,
+otherwise `.old` is removed; `.inst` is always removed. The folder scan
+skips names that start with `.` without a word.
+
+**A running add-on with the same id** keeps running its old code until the
+restart: its files are replaced underneath it and the VM already holds its
+source. Its own `kv.json` writes go to the new folder. The new version
+starts after a restart (`restart_needed:true`).
+
+**Logging.** A security-log record (`addon_state`, over `http`):
+`<id> installed <version>` or `<id> upgraded <version>` (cut to the 31
+characters of a detail); and one line, `<id> <version> installed (upgrade
+from <old>|new): starts after a restart`.
+
+**The page.** The **Install add-on** button opens a file picker for
+`.wca`; a confirm (`Install <file>?`) leads to the POST with
+"Installing..." on the button; success shows `<name> <version> installed`
+or `<name> updated from <from> to <version>` with Later and Restart now;
+a refusal is a banner with the sentence.
+
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
 filesystem external_storage http_server_manager log_manager esp_timer esp_http_server
-rtc_manager security_log mbedtls usb_acm_cli ble_manager` (ble_manager for
+rtc_manager security_log mbedtls usb_acm_cli restart_tracker esp_app_format ble_manager` (ble_manager for
 the Bluetooth bindings: the scan arbiter and the link state, 2026-12-28; the
 the dependency is unconditional: a build without Bluetooth gets ble_manager's `ble_manager_off.c`, whose scan answers `Bluetooth is not in this build`; rtc_manager,
 security_log and mbedtls for the helpers: `clock()`, `audit()`,
 `sha256()`; usb_acm_cli for the serial port's claim; external_storage for
-`external_storage_is_mounted()`, the `sd` permission's card check).
+`external_storage_is_mounted()`, the `sd` permission's card check; esp_app_format for the running version in the `.wca` firmware check, 2026-12-29).
 Its phases come from ext_manager, so it needs every component's init
 before it (event_manager's registries hold the firmware's entries, the
 HTTP server, the filesystem mounted) and the settings apply pass after
@@ -938,7 +1058,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (136 tests, under AddressSanitizer and
+`host_test/` (153 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1090,6 +1210,27 @@ over more than 10 minutes), an enable while a disable is under way
 not refused), the records of the failures (`partly removed`, `disable
 unsaved`, `auto unsaved`, the 31-character case), and `disabled_by`
 `restart` without a streak against `crashes` with `crashes_in_a_row`.
+
+The `.wca` package (2026-12-29, `test_wca.c`, 17 tests): a valid package (manifest,
+`ui.json`, two `.be` files, an empty one) fed whole and in pieces of 1, 7, 511, 512, 513, 700
+and 1024 bytes with the same callbacks each time, `./` names and the GNU magic, the end
+(no end blocks, two zero blocks, the record padding to 10240 bytes, a non-zero byte in
+or far after the padding refused, one zero block, a header after a zero block), the
+`ADDON_WCA_MAX` arithmetic (190 KB, a whole record), a bad checksum, bad magic, not a tar,
+every non-file type (folder, symlink, hard link, pax `x`/`g`, GNU `L`/`K`, others) and
+a NUL type that is accepted, `a/b.be`, `../x.be`, `./sub/x.be` and a prefix (top-level
+sentence), `kv.json`, `disabled`, a leading `.`, upper case, a space, `.bex`, `..`
+(the not-allowed sentence with the name; 30 and 31 character names pass, a 32 character
+one is cut to 31, non-ASCII shown as `?`), a manifest not first (a `.be` first, a `ui.json`
+first), a duplicate (`.be` and manifest), 32 files pass and a 33rd is refused, each size
+cap at the cap and one over, the package cut inside data, inside padding and inside a
+header, an empty package, a missing main file, the glue's refusals (the begin and the
+manifest's end; sticky; no later file begins), the firmware check (`>=6.0.0` against
+`6.0.0-beta.1924`, older and newer, `10.0.0`, empty and absent, twelve wrong forms
+including `6.0` and `>=6.0`) with both sentences, the route `/api/addons/install` (and the
+paths that are not it), the package kinds an upgrade does not copy, the install's
+sentences, the audit detail (cut to 31) and the 200 answer (escapes, and no overrun at
+any buffer size).
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the
