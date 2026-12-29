@@ -31,8 +31,8 @@
  *        manifest.json, ui.json or a .be file). A running add-on of the
  *        same id keeps its old code until the next restart.
  *
- *        Boot recovery (addon_install_recover): an interrupted swap is
- *        finished or undone before the folder scan.
+ *        Boot recovery (addon_install_recover, addon_install_recover.c): an
+ *        interrupted swap is finished or undone before the folder scan.
  */
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
@@ -47,18 +47,20 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "filesystem.h"
 #include "security_log.h"
 #include "settings_manager.h"
 
-#define INST_DIR  ADDON_ROOT "/.inst"
-#define OLD_DIR   ADDON_ROOT "/.old"
+#define INST_DIR  ADDON_INST_DIR
 #define CHUNK     1024
 #define KEEP_MAX  32            /* the device's own files of one add-on    */
 /* sized from the known buffers, for -Werror=format-truncation */
 #define DIR_LEN   (sizeof(ADDON_ROOT) + ADDON_ID_LEN + 2)
 #define PATH_LEN  (DIR_LEN + ADDON_WCA_NAME_LEN + 2)
+#define OLD_LEN   (DIR_LEN + sizeof(ADDON_OLD_PREFIX))
 
 static const char *TAG = "addon_manager";
 static atomic_bool s_busy;
@@ -280,37 +282,60 @@ static bool keep_files(inst_t *in, const char *dir)
     return true;
 }
 
-/* the old folder is renamed away, the new one put in its place */
-static bool swap(const char *dir, bool upgrade)
+/* the old folder of an upgrade: /data/addons/.old_<id> */
+static void old_path(char *out, size_t cap, const char *id)
 {
+    snprintf(out, cap, ADDON_ROOT "/" ADDON_OLD_PREFIX "%s", id);
+}
+
+typedef enum
+{
+    SWAP_OK = 0,
+    SWAP_NONE,          /* nothing was changed                            */
+    SWAP_BROKEN         /* the old folder could not be put back          */
+} swap_t;
+
+/* the old folder is renamed away, the new one put in its place (the
+   folder lock is held) */
+static swap_t swap(const char *dir, const char *id, bool upgrade)
+{
+    char old[OLD_LEN];
+
     if (!upgrade)
     {
-        return filesystem_rename(INST_DIR, dir) == ESP_OK;
+        return (filesystem_rename(INST_DIR, dir) == ESP_OK) ? SWAP_OK
+                                                            : SWAP_NONE;
     }
 
-    if (filesystem_exists(OLD_DIR))
+    old_path(old, sizeof(old), id);
+
+    if (filesystem_exists(old))
     {
-        (void)filesystem_delete_tree(OLD_DIR, NULL);
+        addon_install_discard(old);
     }
 
-    if (filesystem_rename(dir, OLD_DIR) != ESP_OK)
+    if (filesystem_rename(dir, old) != ESP_OK)
     {
-        return false;
+        return SWAP_NONE;
     }
 
     if (filesystem_rename(INST_DIR, dir) != ESP_OK)
     {
-        (void)filesystem_rename(OLD_DIR, dir);      /* put the old one back */
-        return false;
+        /* put the old one back; if that fails too, boot recovery does it
+           (.old_<id> is still whole, with its manifest) */
+        return (filesystem_rename(old, dir) == ESP_OK) ? SWAP_NONE
+                                                       : SWAP_BROKEN;
     }
 
-    if (filesystem_delete_tree(OLD_DIR, NULL) != ESP_OK)
+    addon_install_discard(old);
+
+    if (filesystem_exists(old))
     {
         ESP_LOGW(TAG, "%s: the old files could not all be removed (they go "
                  "at the next boot)", dir);
     }
 
-    return true;
+    return SWAP_OK;
 }
 
 /* does a settings section addon_<id> exist (stored, or a live add-on's)? */
@@ -422,26 +447,43 @@ static esp_err_t refuse(httpd_req_t *req, inst_t *in, int status,
     return addon_send_error(req, status_text(status), sentence);
 }
 
-/* the package is in .inst: put it in place and answer */
-static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
+/* the folder lock, for the install: a few tries (a kv.json write of an
+   add-on holds it for milliseconds) */
+static bool take_folder(void)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        if (addon_folder_trylock())
+        {
+            return true;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+
+    return false;
+}
+
+/* with the folder lock held: the old folder's files kept, the swap made.
+   NULL, or a refusal's sentence (status in in->status) */
+static const char *place(inst_t *in, bool *upgrade)
 {
     char dir[DIR_LEN];
     char path[PATH_LEN];
-    bool upgrade;
 
+    in->status = 500;
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", in->id);
-    upgrade = filesystem_exists(dir);
+    *upgrade = filesystem_exists(dir);
 
-    if (!upgrade)
+    if (!*upgrade)
     {
-        char full[ADDON_WCA_MSG_LEN];
-
         (void)filesystem_list(ADDON_ROOT, on_dir, in);
 
         if (in->n_dirs >= ADDON_MAX)
         {
-            snprintf(full, sizeof(full), ADDON_WCA_FMT_FULL, ADDON_MAX);
-            return refuse(req, in, 409, full);
+            in->status = 409;
+            snprintf(in->err, sizeof(in->err), ADDON_WCA_FMT_FULL, ADDON_MAX);
+            return in->err;
         }
     }
     else
@@ -461,15 +503,36 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
 
         if (!keep_files(in, dir))
         {
-            return refuse(req, in, 500, ADDON_WCA_ERR_KEEP);
+            return ADDON_WCA_ERR_KEEP;
         }
     }
 
-    bool kept = have_settings(in->id);
+    swap_t r = swap(dir, in->id, *upgrade);
 
-    if (!swap(dir, upgrade))
+    return (r == SWAP_OK) ? NULL
+           : (r == SWAP_NONE) ? ADDON_WCA_ERR_SWAP : ADDON_WCA_ERR_PUTBACK;
+}
+
+/* the package is in .inst: put it in place and answer */
+static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
+{
+    bool kept = have_settings(in->id);
+    bool upgrade = false;
+
+    /* 2026-12-29: the folder lock around the copy and the renames only,
+       never over the body's receive */
+    if (!take_folder())
     {
-        return refuse(req, in, 500, ADDON_WCA_ERR_SWAP);
+        return refuse(req, in, 409, ADDON_ERR_BUSY);
+    }
+
+    const char *bad = place(in, &upgrade);
+
+    addon_folder_unlock();
+
+    if (bad != NULL)
+    {
+        return refuse(req, in, in->status, bad);
     }
 
     char detail[SECURITY_LOG_DETAIL_LEN];
@@ -541,75 +604,44 @@ esp_err_t addon_install_handler(httpd_req_t *req)
 {
     char big[ADDON_WCA_MSG_LEN];
 
+    /* 2026-12-29: the early refusals answer, then return ESP_FAIL. In
+       ESP-IDF v6.1.1 (esp_http_server httpd_uri.c, httpd_sess.c) a handler
+       that returns anything but ESP_OK ends httpd_sess_process() before
+       httpd_req_delete(), and the socket is closed; with ESP_OK,
+       httpd_req_delete() reads the rest of the body (remaining_len) into a
+       purge buffer first, which for a 4 GB Content-Length would hold the
+       server task for as long as the sender cares to send. The answer is
+       already in the TCP buffer; a client that is still sending may see the
+       reset first (the same as for the drain after a refusal in receive()) */
     if (req->content_len == 0)
     {
-        return addon_send_error(req, status_text(411), ADDON_WCA_ERR_LENGTH);
+        (void)addon_send_error(req, status_text(411), ADDON_WCA_ERR_LENGTH);
+        return ESP_FAIL;
     }
 
     if (req->content_len > ADDON_WCA_MAX)
     {
         snprintf(big, sizeof(big), ADDON_WCA_FMT_BIG,
                  (unsigned)(ADDON_WCA_MAX / 1024));
-        return addon_send_error(req, status_text(413), big);
+        (void)addon_send_error(req, status_text(413), big);
+        return ESP_FAIL;
     }
 
     /* an uninstall or a disable at work could be under this add-on's folder */
-    if (addon_manager_busy() || atomic_exchange(&s_busy, true))
+    if (addon_manager_busy())
     {
-        return addon_send_error(req, status_text(409), ADDON_WCA_ERR_BUSY);
+        (void)addon_send_error(req, status_text(409), ADDON_ERR_BUSY);
+        return ESP_FAIL;
+    }
+
+    if (atomic_exchange(&s_busy, true))
+    {
+        (void)addon_send_error(req, status_text(409), ADDON_WCA_ERR_BUSY);
+        return ESP_FAIL;
     }
 
     esp_err_t err = install(req);
 
     atomic_store(&s_busy, false);
     return err;
-}
-
-/* ---- boot recovery ------------------------------------------------------- */
-
-void addon_install_recover(void)
-{
-    if (filesystem_exists(OLD_DIR))
-    {
-        addon_manifest_t *man = heap_caps_calloc(1, sizeof(*man),
-                                                 MALLOC_CAP_SPIRAM);
-        char *text = heap_caps_calloc(1, ADDON_MANIFEST_MAX + 1,
-                                      MALLOC_CAP_SPIRAM);
-        char why[96];
-        size_t len = 0;
-        bool back = false;
-        char dir[DIR_LEN];
-
-        if (man != NULL && text != NULL &&
-            filesystem_read(OLD_DIR "/" ADDON_WCA_MANIFEST, text,
-                            ADDON_MANIFEST_MAX, &len) == ESP_OK &&
-            addon_manifest_parse(text, len, man, why, sizeof(why)) == ESP_OK &&
-            addon_id_ok(man->id))
-        {
-            snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", man->id);
-
-            /* the swap was cut after the first rename: the old one returns */
-            back = !filesystem_exists(dir) &&
-                   filesystem_rename(OLD_DIR, dir) == ESP_OK;
-
-            if (back)
-            {
-                ESP_LOGW(TAG, "%s: an interrupted install was undone",
-                         man->id);
-            }
-        }
-
-        if (!back)
-        {
-            (void)filesystem_delete_tree(OLD_DIR, NULL);
-        }
-
-        heap_caps_free(man);
-        heap_caps_free(text);
-    }
-
-    if (filesystem_exists(INST_DIR))
-    {
-        (void)filesystem_delete_tree(INST_DIR, NULL);
-    }
 }

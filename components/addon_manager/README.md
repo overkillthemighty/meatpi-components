@@ -474,7 +474,7 @@ to PSRAM).
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
 | `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install.c`, dispatched by the wildcard POST route of `addon_http_register()` |
-| `addon_install_recover()` | boot, before the folder scan: finish or undo an interrupted install (`.old`, `.inst`) |
+| `addon_install_recover()` | boot, before the folder scan: finish or undo an interrupted install (`.old_<id>`, `.inst`; `addon_install_recover.c`) |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
 
@@ -774,10 +774,10 @@ reserved`).
 |---|---|
 | `200` | `{"installed":"<id>","version":"<v>","name":"<name>","upgrade":true\|false,"from":"<old version or empty>","settings":"kept"\|"new","restart_needed":true}`; `settings` is `kept` when a section `addon_<id>` exists already (a leftover or the live one) |
 | `411` | `the package's size is needed (Content-Length)` |
-| `413` | `the package is larger than 190 KB` (`ADDON_WCA_MAX` = 96 KB + 64 KB + 4 KB + 33 x 512 + 1 KB, rounded up to a whole tar record of 10240 bytes: 190 KB) |
-| `409` | `another add-on is being installed`; `another add-on is being uninstalled or disabled: try again`; `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |
+| `413` | `the package is larger than 200 KB` (`ADDON_WCA_MAX` = 96 KB + 64 KB + 4 KB + 33 x 512 + 1 KB + 32 x 511 (the data padding of up to 32 files), rounded up to a whole tar record of 10240 bytes: 204800 bytes, 200 KB). The 411, 413 and early 409 answers are sent before any body is read and the handler returns `ESP_FAIL`: esp_http_server then closes the socket instead of reading the rest of the body (with `ESP_OK` it reads and discards it first) |
+| `409` | `another add-on is being installed`; `another add-on is being uninstalled or disabled: try again` (an uninstall, a disable, or a kv.json write holds the folder lock: the install tries for 2 s); `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |
 | `400` | the package's refusals below, and `manifest.json: ` + the manifest's own sentence (the manifest section above) |
-| `500` | `the add-on's files could not be written: try again`; `the add-on's own files could not be kept: nothing was changed`; `the add-on could not be put in place: nothing was changed` |
+| `500` | `the add-on's files could not be written: try again`; `the add-on's own files could not be kept: nothing was changed`; `the add-on could not be put in place: nothing was changed` (said only when the old folder is back in place); `the add-on's folder could not be put back: restart the WiCAN to restore it` (the second rename failed and so did the put-back; boot recovery restores it) |
 
 A receive timeout or a closed socket answers nothing, and cleans up. The
 refusals of the package, word for word (400):
@@ -811,14 +811,39 @@ copied into `.inst` first: `kv.json`, the `disabled` flag file and anything
 the add-on wrote stay. Subfolders are not copied. A copy that fails is a
 `500` and nothing is changed. The saved settings section is not touched.
 
-**The swap and boot recovery.** An upgrade is `rename(<id>, .old)`,
-`rename(.inst, <id>)` (renamed back if it fails), then `.old` is removed
-(`filesystem_rename()`, new in the filesystem component); a new add-on is
-`rename(.inst, <id>)`. Every refusal or receive error removes `.inst`. At
-boot, before the folder scan (`addon_install_recover()`): `.old` with no
-`<id>` folder (the id read from `.old/manifest.json`) is renamed back,
-otherwise `.old` is removed; `.inst` is always removed. The folder scan
-skips names that start with `.` without a word.
+**The swap and boot recovery.** An upgrade is `rename(<id>, .old_<id>)`,
+`rename(.inst, <id>)`; if the second fails, `rename(.old_<id>, <id>)` puts
+the old folder back and the answer is `500 ... nothing was changed`; if that
+fails too the answer is `500 the add-on's folder could not be put back:
+restart the WiCAN to restore it` (boot recovery does it). After a good
+swap `.old_<id>/manifest.json` is deleted first, then the tree. A new
+add-on is `rename(.inst, <id>)`. Every refusal or receive error removes
+`.inst`. At boot, before the folder scan (`addon_install_recover()`, in
+`addon_install_recover.c`), for every entry `.old_<id>` whose `<id>` passes
+the id rule: when `<id>` is missing and `.old_<id>/manifest.json` exists,
+the swap was cut between its two renames and `.old_<id>` is renamed back
+(whatever its manifest holds: it is not parsed); otherwise it is removed,
+manifest first (a removal cut short cannot come back as an add-on).
+`.inst` is always removed. The folder scan skips names that start with `.`
+without a word, and a folder named `install` (the route's id) with one W
+line: `folder install skipped: install is reserved for the install route`.
+
+**The folder lock (2026-12-29).** One recursive mutex, created at init
+(`addon_folder_lock()`, `addon_folder_trylock()`, `addon_folder_unlock()`
+in `addon_disable.h`), is taken by every writer of `/data/addons/<id>/`:
+the install's kept-files copy and renames, the uninstall's removal of the
+folder, the disable and enable flag writes and deletes, the crash
+auto-disable's flag write, and the `kv.json` flush. HTTP handlers use the
+trylock and answer `409` (the disable, enable and uninstall routes:
+`another add-on is being uninstalled or disabled: try again`; the install
+tries 20 times, 100 ms apart, then the same sentence); the `addon_run` task
+(the `kv.json` flush, the auto-disable) takes it blocking. It is held only
+around the file operations, never across an HTTP body, and never while
+waiting for the `addon_run` task: the uninstall looks at it, stops the
+add-on (which writes its `kv.json` under the lock on that task), and takes
+it again for the removal; the disable takes it around the flag's write and
+releases it before the stop. So no holder waits for the task, and the task
+waits only for a holder's short file operation.
 
 **A running add-on with the same id** keeps running its old code until the
 restart: its files are replaced underneath it and the VM already holds its
@@ -899,7 +924,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (111 tests, under AddressSanitizer and
+`host_test/` (115 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1052,12 +1077,12 @@ not refused), the records of the failures (`partly removed`, `disable
 unsaved`, `auto unsaved`, the 31-character case), and `disabled_by`
 `restart` without a streak against `crashes` with `crashes_in_a_row`.
 
-The `.wca` package (2026-12-29, `test_wca.c`, 17 tests): a valid package (manifest,
+The `.wca` package (2026-12-29, `test_wca.c`, 17 tests; four more below): a valid package (manifest,
 `ui.json`, two `.be` files, an empty one) fed whole and in pieces of 1, 7, 511, 512, 513, 700
 and 1024 bytes with the same callbacks each time, `./` names and the GNU magic, the end
 (no end blocks, two zero blocks, the record padding to 10240 bytes, a non-zero byte in
 or far after the padding refused, one zero block, a header after a zero block), the
-`ADDON_WCA_MAX` arithmetic (190 KB, a whole record), a bad checksum, bad magic, not a tar,
+`ADDON_WCA_MAX` arithmetic (200 KB, a whole record), a bad checksum, bad magic, not a tar,
 every non-file type (folder, symlink, hard link, pax `x`/`g`, GNU `L`/`K`, others) and
 a NUL type that is accepted, `a/b.be`, `../x.be`, `./sub/x.be` and a prefix (top-level
 sentence), `kv.json`, `disabled`, a leading `.`, upper case, a space, `.bex`, `..`
@@ -1072,6 +1097,15 @@ including `6.0` and `>=6.0`) with both sentences, the route `/api/addons/install
 paths that are not it), the package kinds an upgrade does not copy, the install's
 sentences, the audit detail (cut to 31) and the 200 answer (escapes, and no overrun at
 any buffer size).
+
+After review (2026-12-29, `test_wca_fields.c`, 4 tests): a name field of 100 bytes with no NUL (the
+not-allowed sentence, cut to 31 characters; `manifest.json` plus 87 more bytes is not the manifest), a
+NUL inside the name field (`manifest.json\0/../y` is judged as `manifest.json`, `x.be\0/../y` as
+`x.be`, a `/` before the NUL is the top-level sentence), the size field (an 8 or 9, a letter, a stray
+byte, blanks, 11 and 12 digits over 4 GiB and GNU base-256: the not-a-.wca sentence; twelve digits
+with no NUL and a small value are read as that number, as tar writers allow), and the sentences and
+constants of the install route (the put-back `500`, `ADDON_WCA_MAX` of 200 KB with the data padding,
+`.inst` and `.old_`). The folder lock and the recovery are glue and run on the device.
 
 The `logger` and `sd` additions (2026-12-18) have no measured footprint
 yet: their statics are PSRAM (`addon_sd.c`: a 16 KB read buffer and the

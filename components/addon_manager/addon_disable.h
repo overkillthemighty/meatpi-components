@@ -198,6 +198,18 @@ esp_err_t addon_manager_disable(uint8_t slot);
 /** An uninstall or a disable is under way (addon_manager.c). */
 bool addon_manager_busy(void);
 
+/** The folder lock (2026-12-29): one recursive mutex for every writer of
+ *  /data/addons/<id>/ (the install's copy and renames, the uninstall's
+ *  removal, the disabled flag, kv.json). Held only around file operations,
+ *  never while waiting for the addon_run task or for an HTTP body: the
+ *  task takes it too (kv.json, the crash auto-disable), so a holder that
+ *  waited for the task would deadlock. HTTP handlers use the trylock and
+ *  answer 409; the task and the auto-disable take it blocking. Before
+ *  addon_manager_init() creates it, all three succeed at once. */
+void addon_folder_lock(void);
+bool addon_folder_trylock(void);
+void addon_folder_unlock(void);
+
 /** Enable: a disabled add-on is marked enabled, to start after a restart
  *  (any task). */
 void addon_manager_enabled(addon_slot_t *s);

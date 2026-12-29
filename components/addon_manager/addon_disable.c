@@ -181,8 +181,11 @@ esp_err_t addon_off_save(addon_slot_t *s)
     }
 
     flag_path(path, sizeof(path), s->dir);
+    addon_folder_lock();                /* 2026-12-29: blocking, see the .h */
 
     esp_err_t err = filesystem_write(path, text, n);
+
+    addon_folder_unlock();
 
     if (err == ESP_OK)
     {
@@ -198,7 +201,9 @@ static esp_err_t off_clear(addon_slot_t *s)
     esp_err_t err;
 
     flag_path(path, sizeof(path), s->dir);
+    addon_folder_lock();
     err = filesystem_delete(path);
+    addon_folder_unlock();
     return (err == ESP_ERR_NOT_FOUND) ? ESP_OK : err;
 }
 
@@ -304,11 +309,22 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
     uint8_t was = s->off_by;
     bool was_saved = s->off_saved;
 
+    /* 2026-12-29: the folder lock only around the flag's write: the stop
+       below waits for the addon_run task, which takes this lock itself */
+    if (!addon_folder_trylock())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
     addon_lock();
     s->off_by = ADDON_OFF_USER;
     addon_unlock();
 
-    if (addon_off_save(s) != ESP_OK)
+    esp_err_t saved = addon_off_save(s);
+
+    addon_folder_unlock();
+
+    if (saved != ESP_OK)
     {
         rollback(s, was, was_saved, false);
         addon_off_audit(s->man.id, ADDON_AUDIT_DISABLE_UNSAVED, true);
@@ -347,7 +363,16 @@ static esp_err_t do_enable(httpd_req_t *req, addon_slot_t *s,
 {
     if (plan->persist)
     {
-        if (off_clear(s) != ESP_OK)
+        if (!addon_folder_trylock())            /* 2026-12-29 */
+        {
+            return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        }
+
+        esp_err_t cleared = off_clear(s);
+
+        addon_folder_unlock();
+
+        if (cleared != ESP_OK)
         {
             return addon_send_error(req, "500 Internal Server Error",
                                     ADDON_ERR_FLAG_CLEAR);

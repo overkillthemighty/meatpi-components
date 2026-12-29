@@ -43,6 +43,7 @@
  */
 #include "addon_manager_private.h"
 #include "addon_lib.h"
+#include "addon_disable.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -410,7 +411,12 @@ void addon_kv_flush(addon_slot_t *s, bool force)
     }
 
     /* atomic: a power cut leaves the old file or the new one */
+    /* 2026-12-29: not while an install or uninstall works in the folder */
+    addon_folder_lock();
+
     esp_err_t err = filesystem_write(kv_path(s), s->kv, s->kv_len);
+
+    addon_folder_unlock();
 
     s->kv_written_ms = (now != 0) ? now : 1;
 
