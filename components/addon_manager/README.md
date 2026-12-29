@@ -89,7 +89,7 @@ calls `nil`). There is no prompt at run time.
 | `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
 | `ble.state` | the `ble` module: `ble.state()` and `ble.on_state(fn)`, the Bluetooth link state (2026-12-28, "Bluetooth" below) |
 | `ble.scan` | the `ble` module with `ble.scan()` and `ble.scan_stop()`: one passive scan; includes `ble.state` |
-| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (18 names together by default, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
+| `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (0 to 64 names together, default 18, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
 

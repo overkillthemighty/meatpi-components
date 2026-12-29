@@ -135,7 +135,8 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
  * from all of them, so a script that stops never leaves a stale number.
  * @p ttl_s 0 = never expires, else clamped to 1..86400. @p name is 1..31
  * characters of [A-Za-z0-9_]; @p unit may be NULL. A value that comes back
- * after expiring counts as changed. Scripts and add-ons may hold 18 names at a time.
+ * after expiring counts as changed. Scripts and add-ons may hold
+ * `script_values_max` names at a time (default 18).
  * ESP_ERR_INVALID_ARG: bad name or a NaN/inf value. ESP_ERR_INVALID_STATE:
  * the name is a configured AutoPID parameter or a live system value (GPS).
  * ESP_ERR_NO_MEM: a 13th script value, or the table (24) is full.
