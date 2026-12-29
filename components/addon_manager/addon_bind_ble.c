@@ -312,7 +312,10 @@ static int m_scan(bvm *vm)
 
     if (why != NULL)
     {
-        addon_ble_note(s, ADDON_NOTE_REFUSED, "ble.scan refused: %s", why);
+        char line[ADDON_WARN_LINE];
+
+        (void)addon_ble_refused_text(line, sizeof(line), why);
+        addon_ble_note(s, ADDON_NOTE_REFUSED, "%s", line);
         be_return_nil(vm);
     }
 

@@ -769,7 +769,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (109 tests, under AddressSanitizer and
+`host_test/` (110 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -929,7 +929,7 @@ memory error inside the protected call, the meter back to 0 after the
 VM is deleted) was checked against this Berry built natively (the Phase 0
 measurements). On the device: the hello add-on of the Phase 0 notes.
 
-The Bluetooth additions (2026-12-28, `test_ble.c` 10 tests and
+The Bluetooth additions (2026-12-28, `test_ble.c` 11 tests and
 `test_ble_core.c` 7): the advertising payload parser (every type: flags,
 both name kinds and which wins, the 16, 32 and 128 bit lists, service data
 of 16, 32 and 128 bits, manufacturer data; malformed: empty and NULL, a
@@ -950,6 +950,6 @@ latest per address in its old place, full: dropped, a freed place reused,
 the order across a wrap of the count), the delivery rate (one token at first and no burst, one
 per period, a quiet minute refills one, no window of a second above the
 rate at 20, 10, 7, 3 and 1 a second, the bounds 1 and 20, a clock that stood still or
-went back), the options of `ble.scan` (every range at its edges and one past it with its sentence, the window past the interval, more than 4 UUIDs, a 16 character prefix, a wrong kind: a fraction, `dup_filter`), the check that a scan is still the owner's after Bluetooth went off and the 100 ms of `on_state`. The binding, the callback and the
+went back), the options of `ble.scan` (every range at its edges and one past it with its sentence, the window past the interval, more than 4 UUIDs, a 16 character prefix, a wrong kind: a fraction, `dup_filter`), the check that a scan is still the owner's after Bluetooth went off, and that every refusal sentence comes whole into the W line (the line of `addon_warn` is 192 characters, it was 96) and the 100 ms of `on_state`. The binding, the callback and the
 deliveries run on the device (no Berry here); the `ble` stand-in for the PC
 harness is the add-on repo's.

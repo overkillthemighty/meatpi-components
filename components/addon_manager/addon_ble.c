@@ -168,7 +168,7 @@ void addon_ble_start_listening(void)
 void addon_ble_note(addon_slot_t *s, addon_note_kind_t kind, const char *fmt,
                     ...)
 {
-    char line[80];
+    char line[ADDON_WARN_LINE];
     va_list ap;
     uint8_t i = addon_slot_index(s);
     int64_t now = addon_now_ms();

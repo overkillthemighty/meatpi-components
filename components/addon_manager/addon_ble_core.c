@@ -327,6 +327,11 @@ bool addon_ble_opt_count_ok(const char *key, size_t count, char *err, size_t n)
     return true;
 }
 
+int addon_ble_refused_text(char *out, size_t n, const char *why)
+{
+    return snprintf(out, n, "ble.scan refused: %s", why);
+}
+
 void addon_ble_opt_uuid_msg(char *out, size_t n)
 {
     snprintf(out, n, "ble.scan: uuids holds a text that is not a UUID");

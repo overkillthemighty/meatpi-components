@@ -531,3 +531,48 @@ void test_ble_options(void)
     addon_ble_opt_type_msg(e, sizeof(e), "name_prefix", ADDON_BO_TEXT);
     TEST_ASSERT_EQUAL_STRING("ble.scan: name_prefix must be a text", e);
 }
+
+/* every sentence a refused scan can carry, whole in the W line (2026-12-28:
+   the line was 80 characters and cut the long ones) */
+void test_ble_refusal_lines_whole(void)
+{
+    static const char *const WHY[] =
+    {
+        "a Bluetooth scan needs an owner name",
+        "Bluetooth is off (ble_manager.enabled)",
+        "scanning needs the full or custom Bluetooth RAM profile with a scan "
+        "cache (ble_manager.ble_ram_profile), then a restart",
+        "active scanning is not available: passive only",
+        "scan interval_ms must be 20..10240 and window_ms 3..interval_ms",
+        "another owner is scanning: one Bluetooth scan at a time",
+        "this owner is scanning already",
+        "Bluetooth is starting: try again in a moment",
+        "Bluetooth is stopping",
+        "a scan is already running in the controller",
+        "Bluetooth is busy (a connection is being set up): try again in a moment",
+        "the scan could not start (NimBLE error -2147483647)",
+        "no free Bluetooth activity: a phone connection and advertising use "
+        "them all",
+        "another add-on is scanning: one Bluetooth scan at a time",
+        "this add-on is scanning already",
+        "no memory for the scan",
+        "Bluetooth is not in this build",
+    };
+    char line[ADDON_WARN_LINE];
+    char want[ADDON_WARN_LINE];
+
+    for (size_t i = 0; i < sizeof(WHY) / sizeof(WHY[0]); i++)
+    {
+        int n = addon_ble_refused_text(line, sizeof(line), WHY[i]);
+
+        snprintf(want, sizeof(want), "ble.scan refused: %s", WHY[i]);
+        TEST_ASSERT_TRUE(n < (int)sizeof(line) - 1);
+        TEST_ASSERT_EQUAL_STRING(want, line);
+        TEST_ASSERT_EQUAL((int)strlen(WHY[i]) + 18, n);
+    }
+
+    /* the longest, with the add-on's id and the W line's own prefix, still
+       fits the buffer of addon_warn (96 before) */
+    TEST_ASSERT_TRUE(strlen("ble.scan refused: ") + strlen(WHY[2]) + 1 <
+                     ADDON_WARN_LINE);
+}

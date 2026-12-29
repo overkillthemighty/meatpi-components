@@ -131,6 +131,11 @@ typedef enum
 } addon_bo_kind_t;
 
 #define ADDON_BO_MSG 80
+#define ADDON_WARN_LINE 192     /* a W line of an add-on, whole (it was 96) */
+
+/** The W line of a refused scan, "ble.scan refused: <why>", into @p out;
+ *  cut only past @p n. @return its length. */
+int addon_ble_refused_text(char *out, size_t n, const char *why);
 
 /** The sentence for @p key given as something other than @p kind. */
 void addon_ble_opt_type_msg(char *out, size_t n, const char *key,

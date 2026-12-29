@@ -41,6 +41,7 @@
  * nothing of what they set.
  */
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -73,7 +74,7 @@ static addon_slot_t *cur(bvm *vm)
  *  log. */
 void addon_warn(addon_slot_t *s, const char *fmt, ...)
 {
-    char line[96];
+    char line[ADDON_WARN_LINE];
     va_list ap;
 
     if (s->warnings >= ADDON_WARN_MAX)
