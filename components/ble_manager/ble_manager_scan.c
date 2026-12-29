@@ -278,6 +278,16 @@ static void restart_cb(void *arg)
 
         ok = (rc == 0 || already);
 
+        if (rc == BLE_HS_ETIMEOUT_HCI || rc == BLE_HS_ECONTROLLER)
+        {
+            /* the controller did not answer: NimBLE has queued a host
+               reset (ble_hs_hci_cmd_tx), still synced now. Its sync starts
+               the scan again; no timer, or it would fail the same way */
+            __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_SEQ_CST);
+            __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+            return;
+        }
+
         if (!ok && !ble_hs_synced())
         {
             /* a reset began meanwhile: its sync starts it again */
@@ -286,12 +296,8 @@ static void restart_cb(void *arg)
             return;
         }
 
-        if (ok)
-        {
-            /* the wait for the sync, if any, is answered */
-            (void)__atomic_exchange_n(&s_rs_after_sync, false, __ATOMIC_ACQ_REL);
-        }
-
+        /* a wait for the sync is left alone: a reset right after this
+           start sets it, and a duplicate restart is EALREADY */
         if (already)
         {
             __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
@@ -537,6 +543,7 @@ esp_err_t ble_manager_scan_start(const char *owner,
 
     strlcpy(s_owner, owner, sizeof(s_owner));
     s_ctx = ctx;
+    __atomic_store_n(&s_rs_after_sync, false, __ATOMIC_SEQ_CST);  /* a stale wait */
     __atomic_store_n(&s_cb, cb, __ATOMIC_SEQ_CST);
     __atomic_store_n(&s_word, w, __ATOMIC_RELEASE);
 
