@@ -772,7 +772,7 @@ reserved`).
 
 | Status | When |
 |---|---|
-| `200` | `{"installed":"<id>","version":"<v>","name":"<name>","upgrade":true\|false,"from":"<old version or empty>","settings":"kept"\|"new","restart_needed":true}`; `settings` is `kept` when a section `addon_<id>` exists already (a leftover or the live one) |
+| `200` | `{"installed":"<id>","version":"<v>","name":"<name>","upgrade":true\|false,"from":"<the version that runs now, else the folder's, or empty>","settings":"kept"\|"new","restart_needed":true}`; `settings` is `kept` when a section `addon_<id>` exists already (a leftover or the live one) |
 | `411` | `the package's size is needed (Content-Length)` |
 | `413` | `the package is larger than 200 KB` (`ADDON_WCA_MAX` = 96 KB + 64 KB + 4 KB + 33 x 512 + 1 KB + 32 x 511 (the data padding of up to 32 files), rounded up to a whole tar record of 10240 bytes: 204800 bytes, 200 KB). The 411, 413 and early 409 answers are sent before any body is read and the handler returns `ESP_FAIL`: esp_http_server then closes the socket instead of reading the rest of the body (with `ESP_OK` it reads and discards it first) |
 | `409` | `another add-on is being installed`; `the add-ons' files are in use (an add-on is starting or being changed): try again in a few seconds` (an uninstall, a disable, a kv.json write or an add-on's start holds the folder lock: the install tries for 5 s); `8 add-ons are installed already: the most this firmware runs` (a new id, with `ADDON_MAX` folders there) |

@@ -515,6 +515,9 @@ static const char *place(inst_t *in, bool *upgrade)
             snprintf(in->from, sizeof(in->from), "%s", in->man.version);
         }
 
+        /* what runs wins over what the folder holds */
+        (void)addon_slot_version(in->id, in->from, sizeof(in->from));
+
         if (!keep_files(in, dir))
         {
             return ADDON_WCA_ERR_KEEP;
