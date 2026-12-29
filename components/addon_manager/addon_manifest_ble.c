@@ -1,0 +1,166 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_manifest_ble.c
+ * @brief The `ble` block of manifest.json (2026-12-28): what the add-on
+ *        says it needs from Bluetooth, for the combination check
+ *        (addon_ble_check.c). Pure. No block with a `ble.*` permission
+ *        counts as `scan: true`.
+ *
+ *   "ble": { "scan": true, "connect": "none", "lease_s": 20, "every_s": 60 }
+ *
+ * `connect` other than "none" is refused for now: connections are not in
+ * this build (v2 opens it). `lease_s` and `every_s` are read and checked so
+ * the manifests written for v2 are already refused when they are wrong.
+ */
+#include "addon_manager_private.h"
+#include "addon_ble.h"
+
+#include <string.h>
+
+static esp_err_t whole(addon_js_t *j, uint32_t lo, uint32_t hi, uint16_t *out,
+                       const char *sentence)
+{
+    double d;
+
+    if (!addon_js_number(j, &d) || d < lo || d > hi || d != (double)(uint32_t)d)
+    {
+        return addon_js_refuse(j, sentence);
+    }
+
+    *out = (uint16_t)d;
+    return ESP_OK;
+}
+
+static esp_err_t connect_value(addon_js_t *j, addon_ble_decl_t *b)
+{
+    char v[8];
+    bool fit;
+
+    if (!addon_js_string(j, v, sizeof(v), &fit) || !fit ||
+        (strcmp(v, "none") != 0 && strcmp(v, "lease") != 0 &&
+         strcmp(v, "long") != 0))
+    {
+        return addon_js_refuse(j, "ble.connect must be \"none\", \"lease\" or "
+                               "\"long\"");
+    }
+
+    if (strcmp(v, "none") != 0)
+    {
+        return addon_js_refusef(j, "ble.connect \"%s\" is not in this build yet "
+                                "(use \"none\")", v);
+    }
+
+    b->connect = ADDON_BLE_CONN_NONE;
+    return ESP_OK;
+}
+
+esp_err_t addon_manifest_ble_parse(addon_js_t *j, addon_manifest_t *m)
+{
+    addon_ble_decl_t *b = &m->ble;
+
+    if (!addon_js_eat(j, '{'))
+    {
+        return addon_js_refuse(j, "ble must be an object");
+    }
+
+    b->declared = true;
+    b->scan = false;
+
+    if (addon_js_eat(j, '}'))
+    {
+        return ESP_OK;
+    }
+
+    do
+    {
+        char key[16];
+        bool fit;
+        esp_err_t e = ESP_OK;
+
+        if (!addon_js_string(j, key, sizeof(key), &fit) || !addon_js_eat(j, ':'))
+        {
+            return addon_js_malformed(j);
+        }
+
+        if (fit && strcmp(key, "scan") == 0)
+        {
+            if (addon_js_literal(j, "true"))
+            {
+                b->scan = true;
+            }
+            else if (!addon_js_literal(j, "false"))
+            {
+                return addon_js_refuse(j, "ble.scan must be true or false");
+            }
+        }
+        else if (fit && strcmp(key, "connect") == 0)
+        {
+            e = connect_value(j, b);
+        }
+        else if (fit && strcmp(key, "lease_s") == 0)
+        {
+            e = whole(j, 1, ADDON_BLE_LEASE_MAX_S, &b->lease_s,
+                      "ble.lease_s must be a whole number from 1 to 60");
+        }
+        else if (fit && strcmp(key, "every_s") == 0)
+        {
+            e = whole(j, 1, ADDON_BLE_EVERY_MAX_S, &b->every_s,
+                      "ble.every_s must be a whole number from 1 to 86400");
+        }
+        else if (!addon_js_skip(j, 2))
+        {
+            return addon_js_malformed(j);
+        }
+
+        if (e != ESP_OK)
+        {
+            return e;
+        }
+    } while (addon_js_eat(j, ','));
+
+    return addon_js_eat(j, '}') ? ESP_OK : addon_js_malformed(j);
+}
+
+esp_err_t addon_manifest_ble_check(addon_js_t *j, const addon_manifest_t *m)
+{
+    const addon_ble_decl_t *b = &m->ble;
+
+    if (b->lease_s != 0 && b->every_s != 0 && b->every_s < b->lease_s)
+    {
+        return addon_js_refuse(j, "ble.every_s must not be less than "
+                               "ble.lease_s");
+    }
+
+    return ESP_OK;
+}
+
+bool addon_manifest_ble_scans(const addon_manifest_t *m)
+{
+    if (m->ble.declared)
+    {
+        return m->ble.scan;
+    }
+
+    return addon_perm_ble_state_ok(&m->perms);  /* state or scan */
+}

@@ -27,6 +27,7 @@
  *        path: its small nodes would land in internal RAM). Host-tested.
  */
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -203,6 +204,11 @@ static esp_err_t parse_key(addon_js_t *j, const char *key, addon_manifest_t *m)
         return parse_permissions(j, m);
     }
 
+    if (strcmp(key, "ble") == 0)
+    {
+        return addon_manifest_ble_parse(j, m);      /* 2026-12-28 */
+    }
+
     bool handled = false;
     esp_err_t e = addon_manifest_hook_key(j, key, m, &handled);
 
@@ -236,7 +242,9 @@ static esp_err_t check(addon_js_t *j, addon_manifest_t *m)
         return addon_js_refuse(j, "main must be a file name ending in .be");
     }
 
-    return addon_manifest_hooks_check(j, m);
+    esp_err_t e = addon_manifest_ble_check(j, m);
+
+    return (e != ESP_OK) ? e : addon_manifest_hooks_check(j, m);
 }
 
 esp_err_t addon_manifest_parse(const char *json, size_t len,

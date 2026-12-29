@@ -45,6 +45,7 @@
 #include "esp_log.h"
 
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
 
@@ -58,6 +59,7 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
 {
     addon_reg_stopped(s);
     addon_serial_stopped(s);            /* before its VM: its buffer */
+    addon_ble_stopped(s);               /* ... and its Bluetooth scan */
 
     size_t left = addon_vm_stop(s);
     int64_t now = addon_now_ms();

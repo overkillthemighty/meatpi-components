@@ -115,11 +115,14 @@ typedef enum
 #define ADDON_PERM_SECRETS      (1u << 4) /* reserved: no binding yet      */
 #define ADDON_PERM_LOGGER       (1u << 5) /* logger.write (2026-12-18)     */
 #define ADDON_PERM_SD           (1u << 6) /* sd: its folder on the card    */
+#define ADDON_PERM_BLE_STATE    (1u << 7) /* `ble.state`: the link state (2026-12-28) */
+#define ADDON_PERM_BLE_SCAN     (1u << 8) /* `ble.scan`: one passive scan; it
+                                             includes ble.state            */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct
 {
-    uint8_t  bits;                        /* ADDON_PERM_*                  */
+    uint16_t bits;                        /* ADDON_PERM_*                  */
     bool     serial_any;                  /* `serial`: any device          */
     uint8_t  n_serial;                    /* `serial:VID:PID` names        */
     uint16_t vid[ADDON_SERIAL_IDS_MAX];
@@ -154,6 +157,13 @@ typedef struct
     uint32_t          audits_dropped;   /* audit() over its rate, since boot */
     uint32_t          serial_errors;    /* exceptions in serial callbacks    */
     uint32_t          logger_dropped;   /* logger.write() refused, since boot */
+    bool              ble_scanning;     /* its passive scan runs (2026-12-28) */
+    uint32_t          ble_reports;      /* reports given to it, last scan  */
+    uint32_t          ble_dropped;      /* held reports lost: the table full */
+    uint32_t          ble_errors;       /* exceptions in its ble callbacks   */
+    bool              ble_scans;        /* counts as a Bluetooth scanner: its
+                                           manifest's ble.scan, else any ble.*
+                                           permission (2026-12-28)          */
     addon_perms_t     perms;            /* what its manifest grants       */
 } addon_info_t;
 

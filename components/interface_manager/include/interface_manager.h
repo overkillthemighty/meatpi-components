@@ -62,6 +62,11 @@ esp_err_t interface_manager_init(void);
 esp_err_t interface_manager_start(void);
 esp_err_t interface_manager_stop(void);
 
+/** The setting ap_ble_exclusive is on and the manager is enabled (2026-12-28):
+ *  Bluetooth goes off while a station is on the WiCAN's own Wi-Fi. False
+ *  before the settings are applied. */
+bool interface_manager_ap_ble_exclusive(void);
+
 #ifdef __cplusplus
 }
 #endif

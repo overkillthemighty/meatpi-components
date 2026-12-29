@@ -459,10 +459,10 @@ setting applied at the next boot, the `wifi_ram_profile` model:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `ble_ram_profile` | enum full / lean / custom | `lean` | `full` = the build's Kconfig sizing (today's behaviour and the BLE 5 options); `lean` = one phone at a time, legacy advertising on the 1M PHY, no scanning: `ble_max_act` 2, the 12 static ACL TX buffers kept, the scan feature and its duplicate caches off; `custom` = the three knobs below |
+| `ble_ram_profile` | enum full / lean / custom | `lean` | `full` = the build's Kconfig sizing (today's behaviour and the BLE 5 options); `lean` = one phone at a time, legacy advertising on the 1M PHY, no scanning (an add-on's scan is refused, 2026-12-28): `ble_max_act` 2, the 12 static ACL TX buffers kept, the scan feature and its duplicate caches off; `custom` = the three knobs below |
 | `ble_max_act` | int 2..10 | 4 | custom only: controller activities = connections plus advertising instances, 828 B each (Kconfig `BT_CTRL_BLE_MAX_ACT`) |
 | `ble_acl_tx_bufs` | int 0..12 | 12 | custom only: static ACL TX buffers, about 270 B each; fewer than 12 brings back the silent notification loss of 2026-09-22 when the heap is low |
-| `ble_scan_cache` | int 0 or 10..1000 | 100 | custom only: the scan duplicate cache; 0 = the scan feature and both caches off (the product never scans); 1..9 refused by `on_validate` |
+| `ble_scan_cache` | int 0 or 10..1000 | 100 | custom only: the scan duplicate cache; 0 = the scan feature and both caches off (no scan possible, see "The scan arbiter"); 1..9 refused by `on_validate` |
 
 Rules: under `lean` the `advertising` and `phy` words must be `legacy` and
 `1m` (`on_validate` refuses the others with a reason the UI and the API
@@ -800,3 +800,96 @@ Conclusions:
 ## Status `ble` (2026-12-15)
 
 The status provider `ble` ("Bluetooth client connected"; `${status.ble}`, event `status.changed {id:ble}`, event_manager README), in `ble_manager_status.c`. The getter is `ble_manager_is_connected()`; the hint (`event_manager_status_changed`; the dispatcher announces the edge) is left from `blm_core_on_connect()` and `blm_core_on_disconnect()`, which both GATT back-ends (Bluedroid and NimBLE) call after their link flag is set. New requirement: `event_manager`. Host tests unchanged.
+
+## The scan arbiter (2026-12-28)
+
+One passive scan for the whole firmware, for the add-ons first
+(`addon_manager`, permission `ble.scan`; that README, "Bluetooth"). Nothing
+else calls `ble_gap_disc()`; `ble_manager` owns the NimBLE host and GAP, a
+caller only binds this API (`ble_manager.h`):
+
+| Call | What |
+|---|---|
+| `ble_manager_scan_start(owner, params, cb, ctx)` | the scan, for `owner` (a name, `addon:<id>`, 23 characters at most). `params`: `interval_ms` and `window_ms` (0 = 100 and 30; interval 20..10240, window 3..interval), `active` (v1: false only), `dup_filter` (the controller's duplicate filter: **on, this build reports each device once per scan** (device-type duplicate filtering with no refresh period), so a beacon's repeats are never seen; off, the host task is called for every advertisement on air, from every device in range, each with a payload copy and the owner's callback: a busy place is hundreds a second, which the owner's C-side filter and rate limit have to absorb. An add-on gets off by default, 2026-12-28). `cb(adv, ctx)` runs on the NimBLE host task for every report, inline: it must copy and wake, never wait |
+| `ble_manager_scan_stop(owner)` | ends it. A barrier: when it returns `cb` is not running and is never called again. ESP_OK when `owner` has no scan, ESP_ERR_INVALID_STATE when another owner has, or when called on the host task (refused and logged: the wait would be for itself). The wait for a report in flight has no limit (the callback only copies and wakes), with a W line each second while it waits |
+| `ble_manager_scanning(owner, len)` | a scan runs, and whose |
+| `ble_manager_scan_error()` | the sentence of the last refusal (a constant) |
+| `ble_manager_is_running()`, `ble_manager_is_ready()`, `ble_manager_ram_profile()` | the stack runs (the setting is on and the start went through); it runs **and its host is in sync** (a scan can start; false while it comes up, during a host reset and while it goes down); the profile word |
+| `ble_manager_set_state_cb(cb)` | one listener, a hint: link up or down, secured, the stack on or off, the host in sync (and again after a host reset), a scan begun or ended. Read the state again; `cb` must not block |
+
+`ble_manager_adv_t`: `addr` (as printed: `addr[0]` is the first octet of
+`aa:bb:cc:dd:ee:ff`), `addr_type`, `rssi`, `len` (0..31), `data` (the raw
+legacy payload), `event_type`. A report with more than 31 bytes (an
+extended one) is not given.
+
+One scanner at a time. The scan is its own controller activity: it never
+stops advertising or a phone link, and it is not restarted when Bluetooth
+comes back (it ends with the stack, the owner is told through the state
+hint, and asks again if it wants). The judgement is pure
+(`ble_manager_scan_core.c`); the refusals, each with an error code and the
+sentence the binding passes on:
+
+| Why | Code | Sentence |
+|---|---|---|
+| no owner name | ESP_ERR_INVALID_ARG | `a Bluetooth scan needs an owner name` |
+| Bluetooth off | ESP_ERR_INVALID_STATE | `Bluetooth is off (ble_manager.enabled)` |
+| lean profile, or `ble_scan_cache` 0 | ESP_ERR_NOT_SUPPORTED | `scanning needs the full or custom Bluetooth RAM profile with a scan cache (ble_manager.ble_ram_profile), then a restart` |
+| `active` asked | ESP_ERR_NOT_SUPPORTED | `active scanning is not available: passive only` |
+| interval or window out of range | ESP_ERR_INVALID_ARG | `scan interval_ms must be 20..10240 and window_ms 3..interval_ms` |
+| another owner scans | ESP_ERR_INVALID_STATE | `another owner is scanning: one Bluetooth scan at a time` |
+| this owner scans | ESP_ERR_INVALID_STATE | `this owner is scanning already` |
+| the host is not in sync yet | ESP_ERR_INVALID_STATE | `Bluetooth is starting: try again in a moment` |
+| the stack is going down (a flag set under the lock in the shutdown, cleared when it is brought up again) | ESP_ERR_INVALID_STATE | `Bluetooth is stopping` |
+| the controller already scans | ESP_ERR_INVALID_STATE | `a scan is already running in the controller` |
+| a connection is being set up | ESP_ERR_INVALID_STATE | `Bluetooth is busy (a connection is being set up): try again in a moment` |
+| any other host error | ESP_FAIL | `the scan could not start (NimBLE error N)` |
+| the controller has no free activity | ESP_FAIL | `no free Bluetooth activity: a phone connection and advertising use them all` (the NimBLE code is in the log) |
+
+The order of the checks is the order of the table down to the last host-side ones, which are the answer of `ble_gap_disc()` (out of memory or the controller's memory capacity error is the activity sentence). A scan never outlives the host: the shutdown ends it under the same lock, and an event of an old scan (a late `DISC_COMPLETE`) finds another generation in the one state word and does nothing. A report is handed to the callback only while the word says that scan (its generation) runs: after a stop, a host reset or a completion nothing reaches it, so freeing what it feeds is safe even when no stop barrier was needed. A host reset ends the scan too and calls the listener; `on_sync` calls it again once the host is in sync. The profile check reads
+what the controller was started with (`blm_ctrl_applied()`), so a setting
+changed since the boot does not count until the restart.
+
+`GET /api/ble` has `scanning`, `scan_ext_dropped` and, while it runs, `scan_owner`. The add-ons share one scan as the owner `addons` (2026-12-28); while it runs `scan_addons` lists their ids, asked of addon_manager through `ble_manager_set_scan_users_cb(fn)` (`size_t fn(char (*ids)[BLE_MANAGER_SCAN_USER_LEN], size_t max)`, called on the HTTP task; no callback: no list).
+
+**RAM.** The controller's own cost of a scan is measured on the device and
+logged once, at the first start: `scan started for <owner> ...: internal
+free <before> -> <after> B`. Not measured yet for this entry (no device in
+this change); the scan is the controller's scan feature that the full and
+custom profiles already carry, plus the report path (none of the add-on's
+data is internal: that is `addon_manager`'s PSRAM).
+
+Without Bluetooth in the build (`CONFIG_BT_ENABLED=n`) `ble_manager_off.c` stands in for the calls other components make: the scan answers ESP_ERR_NOT_SUPPORTED with `Bluetooth is not in this build`, `is_running` and `is_ready` are false, the profile `lean`, the listener a no-op.
+
+**Tests** (`host_test/main/test_scan.c`, 12 tests, 49 in the suite): the
+defaults (100/30, a short interval takes a window as long as itself), the
+bounds (20, 10240, 3; one past each; a window past the interval; a window
+alone past the default interval), every refusal in the order of the table,
+the exact sentences, the error code of each, and the stopping refusal and its place in the order, the host-error sentences, the generation word (a late completion of an old scan changes nothing, a completion ends its scan once), the extended reports (legacy complete, incomplete, truncated, 32 bytes, an extended PDU's type), the pace of the log lines, and the 0.625 ms units
+(100 ms = 160, the 3 ms floor = 4, the 10240 ms ceiling = 0x4000). The
+NimBLE half (`ble_manager_scan.c`) runs on the device.
+
+### Extended reports, and why a scan can end (2026-12-28, the car trial)
+
+**Every report is an extended one on this build.** `CONFIG_BT_NIMBLE_EXT_ADV=y`
+makes `ble_gap_disc()` run `ble_gap_ext_disc()`, and NimBLE then delivers
+`BLE_GAP_EVENT_EXT_DISC` (with `ble_gap_ext_disc_desc`), never
+`BLE_GAP_EVENT_DISC`: the first version handled only the second and the
+add-on saw nothing. The arbiter handles both (the legacy one for a host
+built without EXT_ADV). `blm_ext_report()` (pure, host-tested) turns a
+descriptor into `ble_manager_adv_t`: a legacy PDU (the props' legacy bit)
+keeps `legacy_event_type`; an extended one gets the nearest legacy type
+(connectable and scannable 0, directed 1, scannable 2, else 3, scan
+response 4). **Dropped, not truncated:** data that is not complete
+(`data_status` incomplete or truncated) or longer than 31 bytes. They are
+counted: `ble_manager_scan_ext_dropped()`, `GET /api/ble` `scan_ext_dropped`.
+
+**When a scan ends under its owner** (2026-12-29). On the car the scan ended with reason 0 about 3.6 s after each start, with no host reset (test image 1921): this build's controller ends an extended scan that has no time limit (`ble_gap_rx_le_scan_timeout()`, the only reason-0 path without a reset). NimBLE also aborts discovery for `ble_gap_preempt()` (`BLE_HS_EPREEMPTED`: a phone's identity written to the resolving list, the RPA timer). Either way, while the owner still holds the scan the arbiter starts it again with the same parameters, generation and callback, so the owner's state never says it stopped:
+
+- **Off the host's callback:** an `esp_timer` (`blm_scan_rs`) runs the restart, because after a master failure NimBLE resets its master state once the callback returns, which would forget a scan started inside it.
+- **Delay:** 20 ms, doubled for each end in a row that came under 1 s after its start, at most 2 s.
+- **Stops:** a stop that comes first leaves another generation, and the restart does nothing. The count in `s_in_cb` keeps a stop's barrier waiting while a restart runs.
+- **Failure:** a restart that fails ends the scan as before, and the owner is told.
+- **Log:** `scan for <owner> ended by the host after N ms (reason R[, preempted]): starting it again` and `scan for <owner> started again (N restarts since boot)`, each kind once in 10 s at most. On a host reset: `scan for <owner> ended: the host was reset`. When Bluetooth goes down: `scan of <owner> ended: Bluetooth goes off`. Neither of those is restarted.
+
+A connection from a phone does not end discovery (a slave connection resets only a matching master connect), and our advertising restarts never touch the master state.
+

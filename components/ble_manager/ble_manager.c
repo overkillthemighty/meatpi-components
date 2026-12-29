@@ -44,6 +44,7 @@ static bool s_started;
 static QueueHandle_t s_sub;                 /* the ONE subscriber (bridge) */
 static uint32_t s_sub_drops;
 static ble_cli_handler_t s_cli_handler;
+static ble_manager_state_cb_t s_state_cb;   /* the one listener (2026-12-28) */
 
 /* the live session (2026-11-08): one log line per milestone, a summary at
    the end (ble_manager_diag.c makes the words). The rx side is written on
@@ -87,6 +88,7 @@ esp_err_t ble_manager_init(void)
     log_manager_register(&LOG_DESC);
     log_manager_register(&STACK_LOG);
     blm_status_register();
+    blm_scan_init();
     return blm_settings_register();
 }
 
@@ -150,6 +152,8 @@ esp_err_t ble_manager_start(void)
        (a late registrant would never get characteristics) */
     blm_channel_lock();
 
+    blm_scan_stack_up();                /* starts are heard again (2026-12-28) */
+
     esp_err_t err = blm_gatt_stack_up(name);
 
     if (err != ESP_OK)
@@ -167,6 +171,7 @@ esp_err_t ble_manager_start(void)
 
     s_started = true;
     dev_status_manager_set(DEV_STATUS_BIT_BLE_ENABLED);
+    blm_state_changed();
     ESP_LOGI(TAG, "started as '%s' (tx %d dBm, pairing %s)", name,
              cfg->tx_power_dbm, blm_pair_window_is_open(NULL) ? "open" : "closed");
     return ESP_OK;
@@ -182,12 +187,14 @@ esp_err_t ble_manager_stop(void)
     if (blm_core_config()->enabled)
     {
         blm_io_stop();
+        blm_scan_stack_down();      /* while the host still runs */
         blm_gatt_stack_down();
     }
 
     s_started = false;
     dev_status_manager_clear(DEV_STATUS_BIT_BLE_ENABLED |
                              DEV_STATUS_BIT_BLE_CONNECTED);
+    blm_state_changed();
     ESP_LOGI(TAG, "stopped");
     return ESP_OK;
 }
@@ -252,6 +259,36 @@ bool ble_manager_is_enabled(void)
        the stack stopped (the BLE_ENABLED bit tracks the RUNNING state,
        which is what a runtime stop clears) */
     return blm_settings_is_configured() && blm_core_config()->enabled;
+}
+
+bool ble_manager_is_running(void)
+{
+    return s_started && ble_manager_is_enabled();
+}
+
+bool ble_manager_is_ready(void)
+{
+    return ble_manager_is_running() && blm_gatt_synced();
+}
+
+const char *ble_manager_ram_profile(void)
+{
+    return blm_ident_ram_profile_word(blm_core_config()->ram_profile);
+}
+
+void ble_manager_set_state_cb(ble_manager_state_cb_t cb)
+{
+    s_state_cb = cb;
+}
+
+void blm_state_changed(void)
+{
+    ble_manager_state_cb_t cb = s_state_cb;
+
+    if (cb != NULL)
+    {
+        cb();
+    }
 }
 
 bool ble_manager_is_connected(void)
@@ -401,6 +438,7 @@ void blm_core_on_cli_line(const char *line)
 void blm_core_on_connect(const blm_link_info_t *link)
 {
     blm_status_changed();   /* the "ble" status (2026-12-15) */
+    blm_state_changed();
     const blm_config_t *cfg = blm_core_config();
     char peer[24], win[64];
 
@@ -445,6 +483,8 @@ void blm_core_on_conn_update(const blm_link_info_t *link)
 
 void blm_core_on_secured(void)
 {
+    blm_state_changed();
+
     if (s_sess.live && s_sess.secured_at_ms == BLM_DIAG_NEVER)
     {
         s_sess.secured_at_ms = sess_ms();
@@ -474,6 +514,7 @@ void blm_core_on_tx(size_t len)
 void blm_core_on_disconnect(int reason)
 {
     blm_status_changed();
+    blm_state_changed();
     dev_status_manager_clear(DEV_STATUS_BIT_BLE_CONNECTED);
 
     if (!s_sess.live)

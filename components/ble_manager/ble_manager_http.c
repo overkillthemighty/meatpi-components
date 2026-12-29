@@ -52,6 +52,14 @@ static const char *TAG = "ble_manager";
 static volatile bool     s_blast_running;
 static volatile uint32_t s_blast_bytes, s_blast_target, s_blast_ms;
 
+#define ADDON_USERS_MAX 8
+static ble_manager_scan_users_fn s_scan_users;
+
+void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn)
+{
+    s_scan_users = fn;
+}
+
 /* esp_http_server has no 409 helper: a JSON error with an explicit status */
 static esp_err_t send_conflict(httpd_req_t *req, const char *why)
 {
@@ -70,6 +78,34 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "enabled", ble_manager_is_enabled());
     cJSON_AddBoolToObject(o, "connected", ble_manager_is_connected());
     cJSON_AddBoolToObject(o, "secured", ble_manager_is_secured());
+    /* the scan arbiter (2026-12-28): a scan runs, and whose it is */
+    {
+        char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+        bool scanning = ble_manager_scanning(owner, sizeof(owner));
+
+        cJSON_AddBoolToObject(o, "scanning", scanning);
+        cJSON_AddNumberToObject(o, "scan_ext_dropped", ble_manager_scan_ext_dropped());
+
+        if (scanning)
+        {
+            cJSON_AddStringToObject(o, "scan_owner", owner);
+
+            /* the add-ons that share the owner "addons" (2026-12-28) */
+            ble_manager_scan_users_fn users = s_scan_users;
+
+            if (users != NULL)
+            {
+                char ids[ADDON_USERS_MAX][BLE_MANAGER_SCAN_USER_LEN];
+                size_t n = users(ids, ADDON_USERS_MAX);
+                cJSON *a = cJSON_AddArrayToObject(o, "scan_addons");
+
+                for (size_t i = 0; a != NULL && i < n && i < ADDON_USERS_MAX; i++)
+                {
+                    cJSON_AddItemToArray(a, cJSON_CreateString(ids[i]));
+                }
+            }
+        }
+    }
     /* the pairing window (2026-12-05): open now, the seconds it still
        lasts (0 = closed, or open without an end) and how long an opening
        lasts on this boot (0 = no end) */

@@ -330,6 +330,98 @@ bool     blm_bonds_to_forget(void);
  *  refused nothing. Writes the tag of this boot's passkey when clean. */
 void     blm_bonds_settle(int forgotten, bool clean);
 
+/* ---- the scan arbiter, the pure half (ble_manager_scan_core.c: host-tested;
+   2026-12-28). Which request is refused and with what sentence; the rest
+   (ble_manager_scan.c) is NimBLE. */
+
+#define BLM_SCAN_DEFAULT_INTERVAL_MS 100u
+#define BLM_SCAN_DEFAULT_WINDOW_MS   30u
+#define BLM_SCAN_INTERVAL_MIN_MS     20u
+#define BLM_SCAN_INTERVAL_MAX_MS     10240u
+#define BLM_SCAN_WINDOW_MIN_MS       3u
+
+typedef enum
+{
+    BLM_SCAN_OK = 0,
+    BLM_SCAN_E_OWNER,       /* no owner name                              */
+    BLM_SCAN_E_OFF,         /* Bluetooth is not running                   */
+    BLM_SCAN_E_PROFILE,     /* the controller was started without scanning */
+    BLM_SCAN_E_ACTIVE,      /* active scan: not in v1                     */
+    BLM_SCAN_E_PARAMS,      /* interval or window out of range            */
+    BLM_SCAN_E_BUSY,        /* another owner scans                        */
+    BLM_SCAN_E_SELF,        /* this owner scans already                   */
+    BLM_SCAN_E_NO_ACT,      /* the controller has no free activity        */
+    BLM_SCAN_E_NOT_READY,   /* the host is not in sync yet                */
+    BLM_SCAN_E_STOPPING,    /* the stack is going down                    */
+    BLM_SCAN_E_ALREADY,     /* the controller scans already               */
+    BLM_SCAN_E_HOST_BUSY,   /* a connection is being set up               */
+    BLM_SCAN_E_OTHER,       /* any other host error                       */
+} blm_scan_verdict_t;
+
+/** Judge a start: @p running (the stack runs), @p stopping (it is going
+ *  down), @p scan_cache (the applied
+ *  profile's cache entries, 0 = scanning off), @p cur_owner (who scans now,
+ *  NULL or "" = nobody), @p owner and @p p (NULL = the defaults) asked.
+ *  @p out gets the parameters with the defaults filled in. */
+blm_scan_verdict_t blm_scan_check(bool running, bool stopping,
+                                  uint16_t scan_cache,
+                                  const char *cur_owner, const char *owner,
+                                  const ble_manager_scan_params_t *p,
+                                  ble_manager_scan_params_t *out);
+/** The verdict's sentence (a constant); "" for BLM_SCAN_OK. */
+const char *blm_scan_sentence(blm_scan_verdict_t v);
+/** The sentence of BLM_SCAN_E_OTHER with the NimBLE error @p rc, into @p out. */
+void blm_scan_other_sentence(int rc, char *out, size_t cap);
+
+/** The scan state in one word, so that an event of an old scan can never
+ *  end a newer one: bit 0 = a scan runs, the rest = its generation. */
+#define BLM_SCAN_WORD(gen, on) ((((uint32_t)(gen)) << 1) | ((on) ? 1u : 0u))
+uint32_t blm_scan_word_gen(uint32_t w);
+bool     blm_scan_word_on(uint32_t w);
+/** The word of the scan that starts after @p w (a new generation, on). */
+uint32_t blm_scan_word_start(uint32_t w);
+/** The word after a stop: a new generation, off. */
+uint32_t blm_scan_word_stop(uint32_t w);
+/** An extended-advertising report (BLE_GAP_EVENT_EXT_DISC, which is what
+ *  every report is when the host is built with BLE_EXT_ADV) as what
+ *  ble_manager_adv_t carries (2026-12-28). A legacy PDU (props bit 0x10)
+ *  keeps its own type in @p legacy_type; an extended one gets the nearest
+ *  legacy type from its props (connectable and scannable ADV_IND 0, directed
+ *  1, scannable 2, else 3, a scan response 4). Only complete data of 31
+ *  bytes at most is delivered: BLM_RPT_INCOMPLETE and BLM_RPT_TOO_LONG are
+ *  dropped (the arbiter counts them: README "Extended reports"). */
+typedef enum
+{
+    BLM_RPT_OK = 0,
+    BLM_RPT_INCOMPLETE,     /* data_status is not "complete"              */
+    BLM_RPT_TOO_LONG,       /* more than 31 bytes of data                 */
+} blm_rpt_t;
+
+#define BLM_PROP_CONN      0x01u    /* BLE_HCI_ADV_CONN_MASK     */
+#define BLM_PROP_SCAN      0x02u    /* BLE_HCI_ADV_SCAN_MASK     */
+#define BLM_PROP_DIRECT    0x04u    /* BLE_HCI_ADV_DIRECT_MASK   */
+#define BLM_PROP_SCAN_RSP  0x08u    /* BLE_HCI_ADV_SCAN_RSP_MASK */
+#define BLM_PROP_LEGACY    0x10u    /* BLE_HCI_ADV_LEGACY_MASK   */
+#define BLM_DATA_COMPLETE  0u       /* BLE_GAP_EXT_ADV_DATA_STATUS_COMPLETE */
+
+blm_rpt_t blm_ext_report(uint8_t props, uint8_t data_status,
+                         uint8_t legacy_type, uint16_t len,
+                         uint8_t *event_type);
+
+/** Whether a log line of one kind is due: at most one in 10 s. @p last_ms
+ *  is the kind's last (0: never). */
+bool blm_scan_log_due(int64_t *last_ms, int64_t now_ms);
+
+/** A report of scan @p gen may reach the callback: @p w says that scan runs. */
+bool     blm_scan_word_accepts(uint32_t w, uint32_t gen);
+/** The controller ended scan @p gen: true and @p out (the same generation,
+ *  off) only when @p w is that scan, running. */
+bool     blm_scan_word_complete(uint32_t w, uint32_t gen, uint32_t *out);
+/** The verdict's error code. */
+esp_err_t blm_scan_esp_err(blm_scan_verdict_t v);
+/** Milliseconds to the controller's 0.625 ms units. */
+uint16_t blm_scan_units(uint16_t ms);
+
 /* ---- link diagnostics, the pure half (ble_manager_diag.c: host-tested) -------
    The session log lines of 2026-11-08: who connected, the connection
    window, when the link was secured, when the app first wrote, how much
@@ -406,6 +498,15 @@ typedef struct
 /** Register the "ble_manager" descriptor with settings_manager. */
 esp_err_t blm_settings_register(void);
 
+/** The scan (ble_manager_scan.c, NimBLE only): once at init; the stack is
+ *  going down (ends the scan, before the host stops); a change of what
+ *  ble_manager_set_state_cb()'s listener reads (ble_manager.c). */
+void blm_scan_init(void);
+void blm_scan_stack_down(void);
+void blm_scan_stack_up(void);       /* the stack is brought up again          */
+void blm_scan_host_reset(void);     /* the host reset: the controller's scan is gone */
+void blm_state_changed(void);
+
 /** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
  *  announced from blm_core_on_connect / blm_core_on_disconnect. */
 void blm_status_register(void);
@@ -440,6 +541,8 @@ esp_err_t blm_gatt_stack_up(const char *dev_name);    /* controller..adv    */
 void      blm_gatt_stack_down(void);
 bool      blm_gatt_connected(void);
 bool      blm_gatt_secured(void);
+bool      blm_gatt_synced(void);                      /* host in sync (2026-12-28) */
+bool      blm_gatt_on_host_task(void);                /* the caller is the host task */
 uint16_t  blm_gatt_max_data(void);                    /* min(490, MTU-3)    */
 bool      blm_gatt_congested(void);
 int       blm_gatt_free_packets(void);

@@ -297,6 +297,98 @@ void ble_manager_channel_capacity(size_t *used, size_t *cap);
  *  NULL. `/api/bridges` shows them on the bridge that uses the `ble` jack. */
 void ble_manager_pipe_drops(uint32_t *rx_drops, uint32_t *tx_drops);
 
+/* ---- the scan arbiter (2026-12-28; README "The scan arbiter") ----------------
+ * One passive scan for the whole firmware, owned by name ("addon:<id>").
+ * It never stops advertising or a phone link: the controller runs it in an
+ * activity of its own, or refuses it (ESP_FAIL). It needs the
+ * full or custom memory profile with a scan cache. It ends by itself, with
+ * its owner told through the state callback, when Bluetooth stops. Reports
+ * are delivered inline on the Bluetooth host task: the callback must only
+ * copy and wake, never block. */
+
+#define BLE_MANAGER_SCAN_OWNER_LEN 24   /* "addon:" + 15 + NUL fit        */
+
+typedef struct
+{
+    uint16_t interval_ms, window_ms; /* 0 = the defaults 100 / 30; interval
+                                        20..10240, window 3..interval     */
+    bool active;                     /* v1: false only (passive)          */
+    bool dup_filter;                 /* the controller's duplicate filter: on,
+                                        each device reports once per scan on
+                                        this build (an add-on that wants a
+                                        beacon's repeats asks for false, which
+                                        costs the host task a call for every
+                                        report on air)                    */
+} ble_manager_scan_params_t;
+
+typedef struct
+{
+    uint8_t addr[6];                 /* as printed: addr[0] is the first
+                                        octet of "aa:bb:cc:dd:ee:ff"      */
+    uint8_t addr_type;               /* NimBLE BLE_ADDR_*                 */
+    int8_t  rssi;
+    uint8_t len;                     /* 0..31                             */
+    uint8_t data[31];                /* the raw advertising payload       */
+    uint8_t event_type;              /* BLE_HCI_ADV_RPT_EVTYPE_*          */
+} ble_manager_adv_t;
+
+typedef void (*ble_manager_adv_cb_t)(const ble_manager_adv_t *adv, void *ctx);
+
+/** Start the scan for @p owner. ESP_ERR_INVALID_ARG (no owner, a window past
+ *  the interval, an interval out of range), ESP_ERR_NOT_SUPPORTED (active
+ *  scan asked; or the memory profile has no scan cache), ESP_ERR_INVALID_STATE
+ *  (Bluetooth off, stopping or not ready, or a scan runs already), ESP_FAIL (the
+ *  controller has no free activity). ble_manager_scan_error() has the
+ *  sentence. */
+esp_err_t ble_manager_scan_start(const char *owner,
+                                 const ble_manager_scan_params_t *p,
+                                 ble_manager_adv_cb_t cb, void *ctx);
+
+/** Stop @p owner's scan: when it returns, @p cb is not running and will
+ *  not be called again. ESP_OK when @p owner does not scan;
+ *  ESP_ERR_INVALID_STATE when another owner does. Never from the host task. */
+esp_err_t ble_manager_scan_stop(const char *owner);
+
+/** A scan runs; @p owner (may be NULL) gets its name. */
+bool ble_manager_scanning(char *owner, size_t len);
+
+/** Extended reports (more than 31 bytes, or not complete) dropped since boot:
+ *  this build's host delivers every report as an extended one and the
+ *  callback takes legacy-size payloads (2026-12-28). */
+uint32_t ble_manager_scan_ext_dropped(void);
+
+/** The sentence of the last refused ble_manager_scan_start(): valid until
+ *  the next refusal. */
+const char *ble_manager_scan_error(void);
+
+/** The stack runs (the setting is on and the start went through): the
+ *  runtime truth, where ble_manager_is_enabled() is the setting. */
+bool ble_manager_is_running(void);
+
+/** The stack runs and its host is in sync (2026-12-28): a scan can start
+ *  now, Bluetooth advertises. false while it comes up, during a host reset
+ *  and while it goes down; the state callback fires on each change. */
+bool ble_manager_is_ready(void);
+
+/** The memory profile word: "lean", "full" or "custom". */
+const char *ble_manager_ram_profile(void);
+
+/** The ONE listener for a change of the state above (link up or down,
+ *  secured, the stack on or off, a scan begun or ended): a hint, read the
+ *  state again. Called from the host task and from others: set a flag and
+ *  wake, never block. NULL takes it away. */
+typedef void (*ble_manager_state_cb_t)(void);
+void ble_manager_set_state_cb(ble_manager_state_cb_t cb);
+
+/** Who is behind a shared scan owner (2026-12-28): the add-ons share one
+ *  scan as the owner "addons". @p fn copies up to @p max ids into @p ids
+ *  and returns how many; GET /api/ble shows them as scan_addons. NULL takes
+ *  it away. Called from the HTTP task: short, no blocking. */
+#define BLE_MANAGER_SCAN_USER_LEN 16
+typedef size_t (*ble_manager_scan_users_fn)(char (*ids)[BLE_MANAGER_SCAN_USER_LEN],
+                                            size_t max);
+void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn);
+
 /** GET /api/ble: link state + the channel registry with its counters
  *  (components/HTTP_API.md 6e15). Call before http_server_manager_start(). */
 esp_err_t ble_manager_register_http(void);

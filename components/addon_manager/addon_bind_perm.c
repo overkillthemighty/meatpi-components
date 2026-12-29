@@ -42,6 +42,7 @@
  * most once per 10 s, and when it stops.
  */
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 #include "addon_lib.h"
 
 #include <stdio.h>
@@ -340,6 +341,11 @@ void addon_bind_perm_register(bvm *vm, const addon_perms_t *p)
     if ((p->bits & ADDON_PERM_SD) != 0)
     {
         addon_bind_sd_register(vm);         /* addon_bind_sd.c */
+    }
+
+    if (addon_perm_ble_state_ok(p))
+    {
+        addon_bind_ble_register(vm);        /* addon_bind_ble.c */
     }
 
     /* events.read and secrets: accepted names, no binding yet */

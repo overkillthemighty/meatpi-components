@@ -59,8 +59,9 @@ void blm_ctrl_configure(esp_bt_controller_config_t *bt_cfg)
 
     if (s_applied.scan_cache == 0)
     {
-        /* this device never scans (no central role in the product): the
-           scan feature and both duplicate caches off */
+        /* no scan cache asked (the lean profile): the scan feature and
+           both duplicate caches off; ble_manager_scan_start() refuses
+           (2026-12-28) */
         bt_cfg->scan_en = false;
         bt_cfg->scan_duplicate_mode = 0;
         bt_cfg->normal_adv_size = 0;
