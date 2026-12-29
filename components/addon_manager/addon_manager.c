@@ -358,6 +358,20 @@ bool addon_mgr_stop_wanted(void)
     return stop_waiting();
 }
 
+/* 2026-12-29: the replaced check and the start's file reads under the
+   folder lock (recursive): a swap cannot land between them */
+static void start_unless_replaced(addon_slot_t *s)
+{
+    addon_folder_lock();
+
+    if (!addon_park_replaced(s))
+    {
+        addon_start_one(s);
+    }
+
+    addon_folder_unlock();
+}
+
 static void run_due(int64_t now)
 {
     addon_timer_t t;
@@ -383,9 +397,9 @@ static void run_due(int64_t now)
         addon_kv_flush(s, false);       /* a store's change, 10 s apart */
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
-            s->restart_ms <= now && !stop_waiting() && !addon_park_replaced(s))
+            s->restart_ms <= now && !stop_waiting())
         {
-            addon_start_one(s);
+            start_unless_replaced(s);
         }
     }
 }
@@ -438,10 +452,9 @@ static void addon_task(void *arg)
 
     for (size_t i = 0; i < s_n_slots; i++)
     {
-        if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting() &&
-            !addon_park_replaced(&s_slots[i]))
+        if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting())
         {
-            addon_start_one(&s_slots[i]);
+            start_unless_replaced(&s_slots[i]);
         }
     }
 

@@ -492,6 +492,19 @@ static const char *place(inst_t *in, bool *upgrade)
     {
         size_t len = 0;
 
+        /* 2026-12-29: an .old_<id> left by a failed put-back or discard:
+           no new swap over it (a restart settles it at boot) */
+        snprintf(path, sizeof(path), ADDON_ROOT "/" ADDON_OLD_PREFIX "%s",
+                 in->id);
+
+        if (filesystem_exists(path))
+        {
+            in->status = 409;
+            snprintf(in->err, sizeof(in->err), ADDON_WCA_FMT_UNFINISHED,
+                     in->id);
+            return in->err;
+        }
+
         snprintf(path, sizeof(path), "%s/" ADDON_WCA_MANIFEST, dir);
         in->from[0] = '\0';
 
@@ -510,6 +523,13 @@ static const char *place(inst_t *in, bool *upgrade)
     }
 
     swap_t r = swap(dir, in->id, *upgrade);
+
+    if (r == SWAP_OK && *upgrade)
+    {
+        /* 2026-12-29: marked under the folder lock, before a start can
+           read the new files */
+        addon_slot_replaced(in->id, in->version);
+    }
 
     return (r == SWAP_OK) ? NULL
            : (r == SWAP_NONE) ? ADDON_WCA_ERR_SWAP : ADDON_WCA_ERR_PUTBACK;
@@ -539,11 +559,6 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
 
     char detail[SECURITY_LOG_DETAIL_LEN];
     char body[256];
-
-    if (upgrade)
-    {
-        addon_slot_replaced(in->id, in->version);
-    }
 
     (void)addon_wca_audit(detail, sizeof(detail), in->id, in->version,
                           upgrade);

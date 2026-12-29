@@ -62,13 +62,14 @@ typedef struct
     size_t n;
 } olds_t;
 
-void addon_install_discard(const char *folder)
+bool addon_install_discard(const char *folder)
 {
     char mfile[PATH_LEN];
 
     snprintf(mfile, sizeof(mfile), "%s/" ADDON_WCA_MANIFEST, folder);
     (void)filesystem_delete(mfile);
     (void)filesystem_delete_tree(folder, NULL);
+    return !filesystem_exists(folder);
 }
 
 static esp_err_t on_old(const char *name, bool is_dir, size_t size, void *ctx)
