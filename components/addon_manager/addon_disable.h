@@ -184,9 +184,9 @@ bool addon_off_load(addon_slot_t *s);
  *  slot); sets off_saved. */
 esp_err_t addon_off_save(addon_slot_t *s);
 
-/** A record in the security log (not blocking). @p via: the device, or
- *  the HTTP request. */
-void addon_off_audit(const char *id, addon_audit_t what, bool via_http);
+/** A record in the security log (not blocking). @p req: the HTTP request
+ *  (its peer is the record's who, 2026-12-29), or NULL for the device. */
+void addon_off_audit(const char *id, addon_audit_t what, struct httpd_req *req);
 
 /** The engine disables @p s for good after repeated crashes (addon_run). */
 void addon_auto_disable(addon_slot_t *s);

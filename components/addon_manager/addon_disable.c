@@ -50,6 +50,7 @@
 #include "esp_log.h"
 
 #include "filesystem.h"
+#include "http_server_manager.h"
 #include "security_log.h"
 #include "settings_manager.h"
 
@@ -230,14 +231,21 @@ static esp_err_t off_clear(addon_slot_t *s)
     return (err == ESP_ERR_NOT_FOUND) ? ESP_OK : err;
 }
 
-void addon_off_audit(const char *id, addon_audit_t what, bool via_http)
+void addon_off_audit(const char *id, addon_audit_t what, struct httpd_req *req)
 {
     char detail[SECURITY_LOG_DETAIL_LEN];
+    char who[40] = "";
 
     (void)addon_state_detail(detail, sizeof(detail), id, what);
+
+    if (req != NULL)
+    {
+        http_server_manager_peer_text(req, who, sizeof(who));
+    }
+
     security_log_event(SECURITY_LOG_ADDON_STATE,
-                       via_http ? SECURITY_LOG_VIA_HTTP
-                                : SECURITY_LOG_VIA_DEVICE, NULL, detail);
+                       req != NULL ? SECURITY_LOG_VIA_HTTP
+                                   : SECURITY_LOG_VIA_DEVICE, who, detail);
 }
 
 /* ---- the engine's own disable (addon_run, from addon_crash) ------------ */
@@ -254,7 +262,7 @@ void addon_auto_disable(addon_slot_t *s)
     }
 
     addon_off_audit(s->man.id, saved ? ADDON_AUDIT_AUTO_DISABLED
-                                     : ADDON_AUDIT_AUTO_UNSAVED, false);
+                                     : ADDON_AUDIT_AUTO_UNSAVED, NULL);
 }
 
 /* ---- POST /api/addons/<id>/disable | enable ------------------------------ */
@@ -350,7 +358,7 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
     if (saved != ESP_OK)
     {
         rollback(s, was, was_saved, false);
-        addon_off_audit(s->man.id, ADDON_AUDIT_DISABLE_UNSAVED, true);
+        addon_off_audit(s->man.id, ADDON_AUDIT_DISABLE_UNSAVED, req);
         return addon_send_error(req, "500 Internal Server Error",
                                 ADDON_ERR_FLAG_WRITE);
     }
@@ -368,7 +376,7 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
             : addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
     }
 
-    addon_off_audit(s->man.id, ADDON_AUDIT_DISABLED, true);
+    addon_off_audit(s->man.id, ADDON_AUDIT_DISABLED, req);
 
     if (err != ESP_OK)
     {
@@ -402,7 +410,7 @@ static esp_err_t do_enable(httpd_req_t *req, addon_slot_t *s,
         }
 
         addon_manager_enabled(s);
-        addon_off_audit(s->man.id, ADDON_AUDIT_ENABLED, true);
+        addon_off_audit(s->man.id, ADDON_AUDIT_ENABLED, req);
         ESP_LOGI(TAG, "%s enabled: it starts after a restart", s->man.id);
     }
 
