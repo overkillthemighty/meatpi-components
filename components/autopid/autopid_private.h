@@ -360,12 +360,8 @@ bool ap_settings_is_configured(void);       /* boot apply ran (§4.3)     */
 int  ap_settings_pause_below_mv(void);      /* 0 = never pause           */
 bool ap_settings_pause_follow_sleep(void);  /* legacy parity: pause
                                                requests below sleep_mv   */
-bool ap_settings_pause_all(void);           /* pause_mode "all": the
-                                               voltage pause stops the
-                                               J1939 rows too            */
-int  ap_settings_script_values_max(void);   /* script_values_max: live
-                                               values of scripts and
-                                               add-ons together          */
+bool ap_settings_pause_all(void);           /* pause_mode "all": also J1939 */
+int  ap_settings_script_values_max(void);   /* script + add-on value cap */
 const char *ap_core_std_protocol(void);     /* std_protocol setting      */
 const char *ap_core_specific_init_default(void); /* specific_init knob  */
 uint32_t ap_core_min_event_interval_ms(void);
