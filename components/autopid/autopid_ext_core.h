@@ -35,7 +35,7 @@
 #include "autopid_private.h"
 
 #define AP_MAX_EXTERNAL      24 /* slots: GPS needs 6 of them (2026-12-16) */
-#define AP_MAX_SCRIPT_VALUES 12 /* of them a script may hold, so GPS fits */
+#define AP_MAX_SCRIPT_VALUES 18 /* scripts and add-ons; GPS fits (12 until 12-29) */
 
 #define AP_EXT_OWNER_SYSTEM  0  /* autopid_publish_external(): GPS etc. */
 #define AP_EXT_OWNER_SCRIPT  1  /* autopid_set_script_value() */
