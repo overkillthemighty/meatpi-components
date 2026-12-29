@@ -361,7 +361,8 @@ A component registers a yes/no state of its own at init,
 `label` for the UI, `read` a cheap getter that never blocks), and calls
 `event_manager_status_changed(id)` on every edge: a HINT, nothing more (since
 2026-12-15, see "The registry poll"). The core names none of
-them, so an add-on (mesh_link) appears when it is built in and not otherwise.
+them, so a component appears when it is built in and not otherwise; an add-on
+registers its own through the add-on engine (addon_manager README).
 What the rules and scripts get:
 
 - the pull value `${status.<id>}` (`true`/`false`) in a rule's `when`, and
@@ -392,7 +393,6 @@ Providers (id, label, owner, where it is hooked):
 | `link` | ESPNetLink dongle connected | espnetlink_link | the uplink is the dongle's AP or USB link; `espnl_status_uplink()` |
 | `mqtt` | MQTT broker connected | mqtt_manager | `mm_events_connection()` writes the connection flag |
 | `ble` | Bluetooth client connected | ble_manager | `ble_manager_is_connected()`; `blm_core_on_connect/disconnect` |
-| `mesh` | Meshtastic radio ready | mesh_link | a ready node session (the add-on case); the task's lap |
 
 **The registry poll: one writer (2026-12-15).** Once a second, in the dispatcher's
 own pass (`event_manager_recheck.c`, only while the unit is awake), every provider
@@ -418,7 +418,7 @@ registers one function that is told after each announced edge, from the
 dispatcher's pass (it must only wake something: the LED's status table uses it to
 look again at once). The table of providers is in PSRAM (`EXT_RAM_BSS_ATTR`).
 
-Example: `components/mesh_link/examples/led_status.be` + `rule_led_status.json`.
+Example: `components/script_engine/examples/led_status.be` + `rule_led_status.json`.
 
 ## Behavior notes
 

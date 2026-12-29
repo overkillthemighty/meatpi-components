@@ -27,8 +27,8 @@
  * The same thing as the rule actions led.indicate / led.clear
  * (led_manager_events.c): the ALERT slot of the LED arbiter, never the
  * STATUS or CRITICAL ones. With a rule on `net.changed` that runs one
- * script, the status LED shows Wi-Fi / VPN / USB-node / mesh state
- * (components/mesh_link/examples/led_status.be). Modes: "solid" (default),
+ * script, the status LED shows Wi-Fi / VPN / USB state
+ * (components/script_engine/examples/led_status.be). Modes: "solid" (default),
  * "off", "blink_slow", "blink_fast". r, g, b are integers 0..255; anything
  * else raises led_error. Returns true, or nil when the LED refused.
  */
