@@ -167,10 +167,11 @@ static void ended(uint32_t gen)
     }
 }
 
-/* a log line of @p kind (0 host ended it, 1 host reset), one in 10 s */
+/* a log line of @p kind (0 host ended it, 1 host reset, 2 resumed), one
+   in 10 s */
 static bool log_due(int kind)
 {
-    static int64_t last[2];
+    static int64_t last[3];
 
     return blm_scan_log_due(&last[kind], esp_timer_get_time() / 1000);
 }
@@ -182,6 +183,7 @@ static bool log_due(int kind)
    that comes meanwhile waits for it at its barrier and cancels the new one */
 static bool resume(uint32_t gen)
 {
+    static uint32_t resumes;            /* since boot, for the log line */
     bool ok = false;
 
     __atomic_store_n(&s_in_cb, 1, __ATOMIC_SEQ_CST);
@@ -190,8 +192,15 @@ static bool resume(uint32_t gen)
     {
         ok = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &s_dp,
                           disc_event, (void *)(uintptr_t)gen) == 0;
-        ESP_LOGI(TAG, "scan for %s %s after the host preempted it", s_owner,
-                 ok ? "resumed" : "could not be resumed");
+        resumes += ok ? 1 : 0;
+
+        if (!ok || log_due(2))
+        {
+            ESP_LOGI(TAG, "scan for %s %s after the host preempted it (%u "
+                     "resumes since boot)", s_owner,
+                     ok ? "resumed" : "could not be resumed",
+                     (unsigned)resumes);
+        }
     }
 
     __atomic_store_n(&s_in_cb, 0, __ATOMIC_SEQ_CST);
