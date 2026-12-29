@@ -40,7 +40,11 @@ gzipped at build time (`gzip_asset.py`) and embedded (~39 KB gz).
   deeper diagnostic pages); a warning card at the bottom surfaces
   degraded / restart-pending components. Wraps to a chip row ≤ 860 px.
 - **Connection watchdog**: 3 s `/api/status` poll drives the pill,
-  offline/reboot banners, and page re-render on reconnect.
+  offline/reboot banners, and page re-render on reconnect. When the
+  poll's `version` differs from the one the page first saw (new firmware
+  under an open page, 2026-12-29), the page reloads itself so its code
+  matches the build; with unsaved changes (the Submit bar's, or a page
+  that set `window.leaveGuard`) it shows a toast instead.
 - **Theme**: light-default per the design, full dark theme, follows the
   OS and a manual toggle (persisted).
 - **Schema-driven settings**: forms are generated from
