@@ -186,7 +186,8 @@ static esp_err_t on_entry(const char *name, bool is_dir, size_t size,
     (void)size;
     (void)ctx;
 
-    if (!is_dir)
+    /* 2026-12-29: .inst and .old (the install's folders) are not add-ons */
+    if (!is_dir || name[0] == '.')
     {
         return ESP_OK;
     }
@@ -507,6 +508,8 @@ esp_err_t addon_manager_init(void)
         ESP_LOGW(TAG, "the `addons` settings were not registered: "
                  "auto_disable_crashes stays at %d", ADDON_AUTO_DISABLE_DEFAULT);
     }
+
+    addon_install_recover();            /* 2026-12-29: an install cut short */
 
     if (filesystem_list(ADDON_ROOT, on_entry, NULL) == ESP_OK)
     {

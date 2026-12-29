@@ -5,6 +5,7 @@ idf_component_register(
          "filesystem_stream.c"
          "filesystem_path.c"
          "filesystem_tree.c"
+         "filesystem_rename.c"
          "filesystem_mount.c"
          "filesystem_cli.c"
     INCLUDE_DIRS "include"

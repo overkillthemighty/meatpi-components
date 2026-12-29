@@ -56,6 +56,13 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
     const char *p = uri + base;
     size_t n = 0;
 
+    /* 2026-12-29: exactly /api/addons/install, no id (POST, the .wca) */
+    if (strncmp(p, "install", 7) == 0 && (p[7] == '\0' || p[7] == '?'))
+    {
+        *query = (p[7] == '?') ? p + 8 : "";
+        return ADDON_ROUTE_INSTALL;
+    }
+
     while (p[n] != '\0' && p[n] != '/' && p[n] != '?')
     {
         n++;

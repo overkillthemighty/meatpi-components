@@ -367,6 +367,12 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
     const char *query;
     addon_route_t route = addon_route_parse(req->uri, id, sizeof(id), &query);
 
+    /* 2026-12-29: POST /api/addons/install, the .wca package */
+    if (route == ADDON_ROUTE_INSTALL)
+    {
+        return addon_install_handler(req);
+    }
+
     if (route != ADDON_ROUTE_DISABLE && route != ADDON_ROUTE_ENABLE)
     {
         return addon_send_error(req, "404 Not Found", "no such route");

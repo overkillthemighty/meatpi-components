@@ -39,6 +39,7 @@ Pinned design decisions (closes REVIEW.md §6.1):
 | `filesystem_exists(path)` | `bool`; false on any error. |
 | `filesystem_delete(path)` | Unlink file / remove empty dir. |
 | `filesystem_delete_tree(path, *out_files)` | Remove a directory with everything in it (2026-12-04, the full factory reset's part for the SD card). `ESP_OK` removed, `ESP_ERR_NOT_FOUND` no such directory, `ESP_ERR_INVALID_ARG` a backend's root or a file, `ESP_FAIL` something stayed (`out_files` still says what went). Only for a tree nobody has open. |
+| `filesystem_rename(from, to)` | Move a file or directory on one backend (2026-12-29, the add-on install's folder swap): one `rename()` under the lock, atomic on LittleFS. `ESP_ERR_INVALID_ARG` for a backend root or a move between backends, `ESP_ERR_NOT_FOUND`, `ESP_FAIL`. |
 | `filesystem_mkdirs(path)` | Ensure a directory chain exists. |
 | `filesystem_list(dir, cb, ctx)` | Enumerate entries (name, is_dir, size); cb can stop early. |
 | `filesystem_open(path, mode)` | Validated `FILE*` for streaming (chunked HTTP serving). Streaming writes are **not** atomic. |

@@ -45,6 +45,7 @@ typedef enum
     ADDON_ROUTE_DISABLE,        /* /api/addons/<id>/disable (2026-12-24)    */
     ADDON_ROUTE_ENABLE,         /* /api/addons/<id>/enable                   */
     ADDON_ROUTE_UI,             /* /api/addons/<id>/ui (2026-12-28, GET)     */
+    ADDON_ROUTE_INSTALL,        /* /api/addons/install (2026-12-29, POST)   */
 } addon_route_t;
 
 typedef enum
@@ -129,6 +130,13 @@ size_t addon_leftovers(addon_leftover_t *out, size_t max);
 
 /** `"leftover_settings":[{"id":...,"bytes":n},...]` into @p buf. */
 size_t addon_leftovers_json(char *buf, size_t cap);
+
+/** POST /api/addons/install: a .wca package (addon_install.c). */
+esp_err_t addon_install_handler(struct httpd_req *req);
+
+/** Boot, before the folder scan: finish or undo an interrupted install
+ *  (addon_install.c). */
+void addon_install_recover(void);
 
 /** GET /api/addons/<id>/ui: streams ui.json (addon_ui.c). */
 esp_err_t addon_ui_handler(struct httpd_req *req);
