@@ -445,7 +445,11 @@ its counts and its callback. The controller scan is the **union**:
   ms, are filled in first);
 - the controller's duplicate filter is on only if every subscription asks
   for it. One that asks while the controller runs without it gets the same
-  in software: each address once per scan in its seen-set (64 addresses
+  in software: each address once per **controller scan** in its seen-set
+  (on this build the controller's scan restarts by itself every few seconds,
+  so "once" means once in a few seconds, as with the controller's own filter;
+  the set is emptied whenever the controller scan starts, by us or by
+  `ble_manager`'s restart, which `ble_manager_scan_restarts()` counts; 64 addresses
   with their type; when full the oldest is forgotten, so a busy place repeats
   an address now and then, it is not cut off);
 - a join or a leave that changes the merged parameters **stops the
@@ -460,9 +464,11 @@ it and gives only the matching ones a copy (at most 4, no waiting). A table
 is freed after the host task has let go of it: a subscription is hidden from
 the host task under the spin lock and `addon_run` waits until its busy count
 is 0 (never the host task), then the controller scan's own barrier
-(`ble_manager_scan_stop`) when the last one leaves. A controller scan that ends by itself (its own timeout, a preemption by the host) is restarted
-by `ble_manager` under the owner `addons` with the same parameters and callback, so the
-subscriptions see nothing of it: no `on_state` call, no gap in their state. The scan ends with the
+(`ble_manager_scan_stop`) when the last one leaves. A controller scan
+that ends by itself (its own timeout, a preemption by the host) is
+restarted by `ble_manager` under the owner `addons` with the same
+parameters and callback, so the subscriptions see nothing of it: no
+`on_state` call, no gap in their state. The scan ends with the
 last subscription; Bluetooth going off, a host reset, sleep and a firmware
 owner taking the arbiter end all of them. `GET /api/ble` shows
 `scan_owner: "addons"` and `scan_addons: [ids]` (`ble_manager` asks
@@ -479,8 +485,12 @@ manifest may carry a `ble` block, optional (`addon_manifest_ble.c`):
 "ble": { "scan": true, "connect": "none", "lease_s": 20, "every_s": 60 }
 ```
 
-Without a block an add-on with any `ble.*` permission counts as `scan: true`;
-with one, its `scan` decides (absent: false). `connect` is `"none"`, `"lease"`
+Without a block an add-on counts as `scan: true` when it asks for `ble.scan`
+(`ble.state` alone only listens to the link and is not a scanner). With a
+block the block and the permission must agree: `scan` false with `ble.scan`
+is refused (`ble.scan is false but the permission ble.scan is asked for`),
+and so is `scan` true without it (`ble.scan is true but the permission
+ble.scan is not asked for`). `connect` is `"none"`, `"lease"`
 or `"long"`, but **only `"none"` is accepted in this build**: the other two
 are refused with `ble.connect "lease" is not in this build yet (use "none")`
 so v2 can open them. `lease_s` (1..60, the firmware's cap) and `every_s`
@@ -847,7 +857,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (130 tests, under AddressSanitizer and
+`host_test/` (134 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1007,9 +1017,9 @@ memory error inside the protected call, the meter back to 0 after the
 VM is deleted) was checked against this Berry built natively (the Phase 0
 measurements). On the device: the hello add-on of the Phase 0 notes.
 
-The `ble` block and the combination check (2026-12-28, `test_ble_check.c` 12 tests): the block's defaults (no block: any `ble.*` permission scans), its values and edges, every manifest refusal with its sentence (`connect` lease, long and nonsense, the three ranges, `every_s` below `lease_s` in either key order, the wrong kinds), each check row alone with its whole sentence, a clean combination, nobody needing Bluetooth, the cap at 4 and at 5 (non-scanners neither named nor counted), all rows together in order and cut short, the worst case of 8 ids of 15 characters whole, the states that count, and the `ble_check` JSON.
+The `ble` block and the combination check (2026-12-28, `test_ble_check.c` 13 tests): the block's defaults (no block: any `ble.*` permission scans), its values and edges, every manifest refusal with its sentence (`connect` lease, long and nonsense, the three ranges, `every_s` below `lease_s` in either key order, the wrong kinds), each check row alone with its whole sentence, a clean combination, nobody needing Bluetooth, the cap at 4 and at 5 (non-scanners neither named nor counted), all rows together in order and cut short, the worst case of 8 ids of 15 characters whole, the states that count, and the `ble_check` JSON.
 
-The shared scan (2026-12-28, `test_ble_share.c` 8 tests): the defaults filled in, the union (the highest duty, a tie to the shorter interval in either order, window and interval from one subscription, the duplicate filter only when all ask), the controller's plan (start, keep, restart on a join and on a leave, the filter going off and back on, stop with the last one), the software duplicate rule and the seen-set (type counts, a new scan starts over, the 65th address takes the oldest place), the cap and both refusal sentences whole in the W line, each filter getting only its matches, and tables that are apart. The stop barrier, the restarts and the busy count run on the device (no NimBLE here) and are the PC harness's.
+The shared scan (2026-12-28, `test_ble_share.c` 11 tests): the defaults filled in, the union (the highest duty, a tie to the shorter interval in either order, window and interval from one subscription, the duplicate filter only when all ask), the controller's plan (start, keep, restart on a join and on a leave, the filter going off and back on, stop with the last one), the software duplicate rule and the seen-set (type counts, a new scan starts over, the 65th address takes the oldest place), the cap and both refusal sentences whole in the W line, each filter getting only its matches, and tables that are apart. The stop barrier, the restarts and the busy count run on the device (no NimBLE here) and are the PC harness's.
 
 The Bluetooth additions (2026-12-28, `test_ble.c` 11 tests and
 `test_ble_core.c` 7): the advertising payload parser (every type: flags,

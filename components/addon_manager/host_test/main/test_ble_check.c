@@ -57,12 +57,12 @@ static void refused(const char *block, const char *sentence)
 
 void test_check_manifest_default_counts_as_scan(void)
 {
-    /* no block: a ble.* permission counts as scan, none does not */
+    /* no block: ble.scan counts as scan, ble.state or none does not */
     TEST_ASSERT_EQUAL(ESP_OK, mparse("", "\"ble.scan\""));
     TEST_ASSERT_FALSE(m.ble.declared);
     TEST_ASSERT_TRUE(addon_manifest_ble_scans(&m));
     TEST_ASSERT_EQUAL(ESP_OK, mparse("", "\"ble.state\""));
-    TEST_ASSERT_TRUE(addon_manifest_ble_scans(&m));
+    TEST_ASSERT_FALSE(addon_manifest_ble_scans(&m));   /* the link only */
     TEST_ASSERT_EQUAL(ESP_OK, mparse("", "\"sd\""));
     TEST_ASSERT_FALSE(addon_manifest_ble_scans(&m));
 }
@@ -75,10 +75,10 @@ void test_check_manifest_block_values(void)
     TEST_ASSERT_EQUAL(ADDON_BLE_CONN_NONE, m.ble.connect);
     TEST_ASSERT_TRUE(addon_manifest_ble_scans(&m));
 
-    /* the block wins over the permission */
-    TEST_ASSERT_EQUAL(ESP_OK, mparse("{\"scan\":false}", "\"ble.scan\""));
+    /* a block of an add-on that only listens to the link */
+    TEST_ASSERT_EQUAL(ESP_OK, mparse("{\"scan\":false}", "\"ble.state\""));
     TEST_ASSERT_FALSE(addon_manifest_ble_scans(&m));
-    TEST_ASSERT_EQUAL(ESP_OK, mparse("{}", "\"ble.scan\""));
+    TEST_ASSERT_EQUAL(ESP_OK, mparse("{}", ""));
     TEST_ASSERT_TRUE(m.ble.declared);
     TEST_ASSERT_FALSE(addon_manifest_ble_scans(&m));
 
@@ -127,6 +127,26 @@ void test_check_manifest_refusals(void)
             "ble.every_s must not be less than ble.lease_s");
     refused("{\"every_s\":19,\"lease_s\":20}",
             "ble.every_s must not be less than ble.lease_s");
+}
+
+void test_check_manifest_block_and_permission_agree(void)
+{
+    const char *no = "ble.scan is false but the permission ble.scan is asked for";
+    const char *yes = "ble.scan is true but the permission ble.scan is not asked for";
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mparse("{\"scan\":false}", "\"ble.scan\""));
+    TEST_ASSERT_EQUAL_STRING(no, err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mparse("{}", "\"ble.scan\""));
+    TEST_ASSERT_EQUAL_STRING(no, err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mparse("{\"lease_s\":5}", "\"ble.scan\""));
+    TEST_ASSERT_EQUAL_STRING(no, err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mparse("{\"scan\":true}", ""));
+    TEST_ASSERT_EQUAL_STRING(yes, err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, mparse("{\"scan\":true}", "\"ble.state\""));
+    TEST_ASSERT_EQUAL_STRING(yes, err);
+    TEST_ASSERT_EQUAL(ESP_OK, mparse("{\"scan\":true}", "\"ble.scan\""));
+    TEST_ASSERT_EQUAL(ESP_OK, mparse("{\"scan\":false}", "\"ble.state\""));
+    TEST_ASSERT_EQUAL(ESP_OK, mparse("{\"scan\":false}", ""));
 }
 
 /* ---- the check --------------------------------------------------------------------- */

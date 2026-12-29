@@ -324,6 +324,11 @@ static int disc_event(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
+uint32_t ble_manager_scan_restarts(void)
+{
+    return __atomic_load_n(&s_restarts, __ATOMIC_RELAXED);
+}
+
 uint32_t ble_manager_scan_ext_dropped(void)
 {
     return __atomic_load_n(&s_ext_dropped, __ATOMIC_RELAXED);

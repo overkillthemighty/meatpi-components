@@ -93,7 +93,7 @@ static esp_err_t status_handler(httpd_req_t *req)
             /* the add-ons that share the owner "addons" (2026-12-28) */
             ble_manager_scan_users_fn users = s_scan_users;
 
-            if (users != NULL)
+            if (users != NULL && strcmp(owner, "addons") == 0)
             {
                 char ids[ADDON_USERS_MAX][BLE_MANAGER_SCAN_USER_LEN];
                 size_t n = users(ids, ADDON_USERS_MAX);

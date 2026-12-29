@@ -357,6 +357,12 @@ bool ble_manager_scanning(char *owner, size_t len);
  *  callback takes legacy-size payloads (2026-12-28). */
 uint32_t ble_manager_scan_ext_dropped(void);
 
+/** Times the arbiter started a scan again by itself since boot (a scan that
+ *  ended under its owner, 2026-12-29). A count that changes means the
+ *  controller's duplicate filter started over: add-ons that filter
+ *  duplicates in software start over with it. */
+uint32_t ble_manager_scan_restarts(void);
+
 /** The sentence of the last refused ble_manager_scan_start(): valid until
  *  the next refusal. */
 const char *ble_manager_scan_error(void);

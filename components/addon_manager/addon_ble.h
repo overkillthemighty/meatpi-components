@@ -254,6 +254,18 @@ addon_ble_ctl_t addon_ble_ctl_plan(bool running, const addon_ble_sp_t *cur,
                                    const addon_ble_sp_t *subs, size_t n,
                                    addon_ble_sp_t *want);
 
+/** What a join that the arbiter refused does next, @p was_running being
+ *  whether a controller scan ran before it tried a new one, @p put_back_ok
+ *  whether starting the old one again worked. */
+typedef enum
+{
+    ADDON_BLE_FAIL_NOTHING = 0, /* no scan ran: nothing to put back        */
+    ADDON_BLE_FAIL_PUT_BACK,    /* the old scan runs again                 */
+    ADDON_BLE_FAIL_END_ALL,     /* it could not: every subscription ends   */
+} addon_ble_fail_t;
+
+addon_ble_fail_t addon_ble_join_failed(bool was_running, bool put_back_ok);
+
 /** NULL when an add-on may join @p subs others; else why not: "this add-on
  *  is scanning already" (@p already), or the cap's sentence. */
 const char *addon_ble_join_check(unsigned subs, bool already);
@@ -269,9 +281,15 @@ typedef struct
     uint8_t key[ADDON_BLE_SEEN][7];     /* the address and its type        */
     uint8_t n;
     uint8_t next;                       /* the oldest, once full           */
+    uint32_t epoch;                     /* the controller scan it belongs to */
 } addon_seen_t;
 
 void addon_seen_reset(addon_seen_t *s);
+
+/** "Once per scan": the set belongs to the controller scan @p epoch (a count
+ *  that changes whenever the scan starts, by us or by ble_manager's own
+ *  restart); a new epoch empties it. @return true when it was emptied. */
+bool addon_seen_epoch(addon_seen_t *s, uint32_t epoch);
 /** true: first time (now remembered); false: seen. */
 bool addon_seen_add(addon_seen_t *s, const uint8_t addr[6], uint8_t addr_type);
 

@@ -318,3 +318,56 @@ void test_share_tables_are_apart(void)
     TEST_ASSERT_TRUE(addon_bq_take(&qb, &o));
     TEST_ASSERT_EQUAL_INT8(-40, o.rssi);
 }
+
+void test_share_seen_once_per_controller_scan(void)
+{
+    static addon_seen_t seen;
+    const uint8_t a[6] = { 1, 2, 3, 4, 5, 6 };
+
+    addon_seen_reset(&seen);
+    TEST_ASSERT_FALSE(addon_seen_epoch(&seen, 0));      /* the first, nothing held */
+    TEST_ASSERT_TRUE(addon_seen_add(&seen, a, 0));
+    TEST_ASSERT_FALSE(addon_seen_epoch(&seen, 0));      /* the same scan */
+    TEST_ASSERT_FALSE(addon_seen_add(&seen, a, 0));
+
+    /* the controller scan started again (ours or the arbiter's): over */
+    TEST_ASSERT_TRUE(addon_seen_epoch(&seen, 1));
+    TEST_ASSERT_TRUE(addon_seen_add(&seen, a, 0));
+    TEST_ASSERT_FALSE(addon_seen_add(&seen, a, 0));
+    TEST_ASSERT_FALSE(addon_seen_epoch(&seen, 1));
+    TEST_ASSERT_TRUE(addon_seen_epoch(&seen, 7));       /* any change counts */
+    TEST_ASSERT_TRUE(addon_seen_add(&seen, a, 0));
+
+    /* a reset by hand keeps the epoch: no second reset for the same scan */
+    addon_seen_reset(&seen);
+    TEST_ASSERT_FALSE(addon_seen_epoch(&seen, 7));
+}
+
+void test_share_failed_join(void)
+{
+    TEST_ASSERT_EQUAL(ADDON_BLE_FAIL_NOTHING, addon_ble_join_failed(false, false));
+    TEST_ASSERT_EQUAL(ADDON_BLE_FAIL_NOTHING, addon_ble_join_failed(false, true));
+    TEST_ASSERT_EQUAL(ADDON_BLE_FAIL_PUT_BACK, addon_ble_join_failed(true, true));
+    TEST_ASSERT_EQUAL(ADDON_BLE_FAIL_END_ALL, addon_ble_join_failed(true, false));
+}
+
+/* the memory of a refused join: addon_ble_start() asks addon_mem_admit(),
+   which charges nothing, and charges addon_mem_account() only once the
+   scan runs, so a refusal frees its table without un-charging */
+void test_share_refused_join_keeps_the_charge(void)
+{
+    addon_mem_t m = { .cap = 4000, .enforce = true };
+
+    addon_mem_account(&m, 0, 1200);                     /* a running scan */
+
+    for (int i = 0; i < 10; i++)
+    {
+        TEST_ASSERT_TRUE(addon_mem_admit(&m, 1200));    /* a join, then refused */
+    }
+
+    TEST_ASSERT_EQUAL(1200, m.used);
+    addon_mem_account(&m, 0, 1200);                     /* a join that worked */
+    TEST_ASSERT_EQUAL(2400, m.used);
+    addon_mem_account(&m, 1200, 0);                     /* it leaves */
+    TEST_ASSERT_EQUAL(1200, m.used);
+}
