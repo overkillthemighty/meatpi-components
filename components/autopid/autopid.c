@@ -555,8 +555,8 @@ esp_err_t autopid_set_script_value(const char *name, const char *unit,
     {
         if (rc == AP_EXT_ERR_CAP)
         {
-            ESP_LOGW(TAG, "script value refused: %d script values are "
-                     "already set (the setting script_values_max)",
+            ESP_LOGW(TAG, "script value refused: the limit of %d script "
+                     "values is reached (setting script_values_max)",
                      ap_settings_script_values_max());
         }
         else
