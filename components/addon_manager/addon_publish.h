@@ -40,7 +40,8 @@
 
 #include "addon_manager_private.h"
 
-#define ADDON_PUB_NAMES_MAX     18          /* the pool scripts share      */
+#define ADDON_PUB_NAMES_MAX     64          /* the most of the pool scripts
+                                               share (script_values_max)  */
 #define ADDON_PUB_NAME_LEN      32          /* 31 characters + NUL         */
 #define ADDON_PUB_UNIT_MAX      7           /* characters of a unit        */
 #define ADDON_PUB_TTL_DEFAULT   300         /* seconds                     */

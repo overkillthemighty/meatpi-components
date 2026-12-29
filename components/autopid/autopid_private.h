@@ -363,6 +363,9 @@ bool ap_settings_pause_follow_sleep(void);  /* legacy parity: pause
 bool ap_settings_pause_all(void);           /* pause_mode "all": the
                                                voltage pause stops the
                                                J1939 rows too            */
+int  ap_settings_script_values_max(void);   /* script_values_max: live
+                                               values of scripts and
+                                               add-ons together          */
 const char *ap_core_std_protocol(void);     /* std_protocol setting      */
 const char *ap_core_specific_init_default(void); /* specific_init knob  */
 uint32_t ap_core_min_event_interval_ms(void);
