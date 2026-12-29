@@ -242,6 +242,16 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         return addon_send_error(req, "404 Not Found", ADDON_ERR_NO_ADDON);
     }
 
+    /* 2026-12-29: the folder lock is not held over the stop (the add-on's
+       task takes it to write kv.json): look first, so a busy folder is
+       refused before the add-on is stopped */
+    if (!addon_folder_trylock())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
+    addon_folder_unlock();
+
     if (slot >= 0)
     {
         err = addon_manager_remove((uint8_t)slot);
@@ -256,7 +266,16 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         }
     }
 
+    /* the add-on is stopped: nothing of the task writes here now. Taken
+       again for the removal; the add-on is stopped already, so a 409 here
+       is answered by the same request again */
+    if (!addon_folder_trylock())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
     err = filesystem_delete_tree(path, &files);
+    addon_folder_unlock();
 
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
     {

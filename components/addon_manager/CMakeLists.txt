@@ -42,6 +42,7 @@ idf_component_register(
          "addon_disable.c"
          "addon_disable_core.c"
          "addon_install.c"
+         "addon_install_recover.c"
          "addon_wca_core.c"
          "addon_crash.c"
          "addon_load.c"

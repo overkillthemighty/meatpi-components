@@ -292,7 +292,7 @@ void test_wca_max_is_a_whole_record(void)
     TEST_ASSERT_EQUAL_UINT(0, ADDON_WCA_MAX % 10240);
     TEST_ASSERT_TRUE(ADDON_WCA_MAX >= ADDON_WCA_RAW);
     TEST_ASSERT_TRUE(ADDON_WCA_MAX - ADDON_WCA_RAW < 10240);
-    TEST_ASSERT_EQUAL_UINT(194560, ADDON_WCA_MAX);
+    TEST_ASSERT_EQUAL_UINT(204800, ADDON_WCA_MAX);
 }
 
 /* ---- the headers ------------------------------------------------------- */
@@ -631,7 +631,7 @@ void test_wca_install_text(void)
         ADDON_WCA_ERR_KEEP);
     snprintf(buf, sizeof(buf), ADDON_WCA_FMT_BIG,
              (unsigned)(ADDON_WCA_MAX / 1024));
-    TEST_ASSERT_EQUAL_STRING("the package is larger than 190 KB", buf);
+    TEST_ASSERT_EQUAL_STRING("the package is larger than 200 KB", buf);
     snprintf(buf, sizeof(buf), ADDON_WCA_FMT_FULL, ADDON_MAX);
     TEST_ASSERT_EQUAL_STRING(
         "8 add-ons are installed already: the most this firmware runs", buf);

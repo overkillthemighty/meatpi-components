@@ -28,6 +28,7 @@ idf_component_register(
          "test_ble_check.c"
          "test_wca.c"
          "test_publish.c"
+         "test_wca_fields.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"

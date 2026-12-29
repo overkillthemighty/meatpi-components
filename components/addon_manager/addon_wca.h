@@ -35,8 +35,11 @@
 #define ADDON_WCA_FILES_MAX   32
 #define ADDON_WCA_NAME_LEN    32        /* 31 characters + NUL             */
 #define ADDON_WCA_RECORD      10240     /* tar pads an archive to this     */
+#define ADDON_INST_DIR        ADDON_ROOT "/.inst"
+#define ADDON_OLD_PREFIX      ".old_"   /* + the id: an upgrade's old folder */
 #define ADDON_WCA_RAW \
-    (ADDON_SRC_MAX + 64 * 1024 + ADDON_MANIFEST_MAX + 33 * 512 + 1024)
+    (ADDON_SRC_MAX + 64 * 1024 + ADDON_MANIFEST_MAX + 33 * 512 + 1024 + \
+     ADDON_WCA_FILES_MAX * 511)       /* + the data padding of each file */
 /** The most a package may be: the sum above rounded up to a whole record. */
 #define ADDON_WCA_MAX \
     (((ADDON_WCA_RAW + ADDON_WCA_RECORD - 1) / ADDON_WCA_RECORD) * \
@@ -140,6 +143,8 @@ addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running);
 #define ADDON_WCA_ERR_WRITE "the add-on's files could not be written: try again"
 #define ADDON_WCA_ERR_KEEP \
     "the add-on's own files could not be kept: nothing was changed"
+#define ADDON_WCA_ERR_PUTBACK \
+    "the add-on's folder could not be put back: restart the WiCAN to restore it"
 #define ADDON_WCA_ERR_SWAP \
     "the add-on could not be put in place: nothing was changed"
 #define ADDON_WCA_ERR_RESERVED "manifest.json: the id install is reserved"
@@ -163,3 +168,8 @@ size_t addon_wca_audit(char *buf, size_t cap, const char *id,
 size_t addon_wca_answer(char *buf, size_t cap, const char *id,
                         const char *version, const char *name,
                         const char *from, bool upgrade, bool kept);
+
+/** Remove a folder nobody wants (an .old_<id>, from addon_install_recover.c):
+ *  its manifest.json first, then the tree, so boot recovery can never take
+ *  a half-removed one for a folder to restore. */
+void addon_install_discard(const char *folder);

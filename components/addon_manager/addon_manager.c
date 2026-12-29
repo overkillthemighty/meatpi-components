@@ -90,6 +90,8 @@ static uint8_t s_inbox_buf[ADDON_INBOX_LEN * sizeof(addon_msg_t)]
     EXT_RAM_BSS_ATTR;
 static StaticSemaphore_t s_done_obj;                /* internal: FreeRTOS */
 static StaticSemaphore_t s_rm_obj;                  /* internal: FreeRTOS */
+static StaticSemaphore_t s_folder_obj;              /* internal: FreeRTOS */
+static SemaphoreHandle_t s_folder;                  /* internal: FreeRTOS */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED; /* internal: spinlock */
 
 static QueueHandle_t s_inbox EXT_RAM_BSS_ATTR;
@@ -155,6 +157,28 @@ void addon_unlock(void)
     portEXIT_CRITICAL(&s_mux);
 }
 
+/* 2026-12-29: the folder lock, see addon_disable.h */
+void addon_folder_lock(void)
+{
+    if (s_folder != NULL)
+    {
+        (void)xSemaphoreTakeRecursive(s_folder, portMAX_DELAY);
+    }
+}
+
+bool addon_folder_trylock(void)
+{
+    return s_folder == NULL || xSemaphoreTakeRecursive(s_folder, 0) == pdTRUE;
+}
+
+void addon_folder_unlock(void)
+{
+    if (s_folder != NULL)
+    {
+        (void)xSemaphoreGiveRecursive(s_folder);
+    }
+}
+
 addon_timers_t *addon_timers(void)
 {
     return &s_timers;
@@ -188,9 +212,18 @@ static esp_err_t on_entry(const char *name, bool is_dir, size_t size,
     (void)size;
     (void)ctx;
 
-    /* 2026-12-29: .inst and .old (the install's folders) are not add-ons */
+    /* 2026-12-29: .inst and .old_<id> (the install's folders) are not
+       add-ons */
     if (!is_dir || name[0] == '.')
     {
+        return ESP_OK;
+    }
+
+    /* the install route's own name: such a folder is never loaded */
+    if (strcmp(name, "install") == 0)
+    {
+        ESP_LOGW(TAG, "folder install skipped: install is reserved for the "
+                 "install route");
         return ESP_OK;
     }
 
@@ -503,6 +536,7 @@ esp_err_t addon_manager_init(void)
     }
 
     s_inited = true;
+    s_folder = xSemaphoreCreateRecursiveMutexStatic(&s_folder_obj);
     (void)log_manager_register(&LOG);
     addon_declare_stopped_source();
 
