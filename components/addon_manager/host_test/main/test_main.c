@@ -156,6 +156,9 @@ void test_wca_route(void);
 void test_wca_package_names(void);
 void test_wca_install_text(void);
 void test_wca_answer(void);
+void test_wca_recover_action_table(void);
+void test_wca_recover_action_impossible(void);
+void test_wca_replaced_sentence(void);
 
 void test_ble_parse_every_type(void);
 void test_ble_parse_128_and_lists(void);
@@ -378,5 +381,8 @@ void app_main(void)
     RUN_TEST(test_wca_package_names);
     RUN_TEST(test_wca_install_text);
     RUN_TEST(test_wca_answer);
+    RUN_TEST(test_wca_recover_action_table);
+    RUN_TEST(test_wca_recover_action_impossible);
+    RUN_TEST(test_wca_replaced_sentence);
     UNITY_END();
 }

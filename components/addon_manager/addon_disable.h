@@ -210,6 +210,12 @@ void addon_folder_lock(void);
 bool addon_folder_trylock(void);
 void addon_folder_unlock(void);
 
+/** With the folder lock held (2026-12-29): the add-on's folder has its
+ *  manifest.json. A writer into a folder without one (an uninstall or a
+ *  failed put-back took it) would recreate the folder with a kv.json or a
+ *  disabled flag in it, so it does not write; one W line per slot. */
+bool addon_folder_has_manifest(addon_slot_t *s);
+
 /** Enable: a disabled add-on is marked enabled, to start after a restart
  *  (any task). */
 void addon_manager_enabled(addon_slot_t *s);

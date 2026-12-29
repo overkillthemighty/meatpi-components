@@ -37,6 +37,7 @@
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
+#include "addon_wca.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -231,6 +232,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
                            addon_settings_mode_t mode)
 {
     char path[sizeof(ADDON_ROOT) + ADDON_ID_LEN + 2];
+    char old[sizeof(ADDON_ROOT) + sizeof(ADDON_OLD_PREFIX) + ADDON_ID_LEN + 2];
     int slot = find_slot(id);
     uint32_t files = 0;
     esp_err_t err;
@@ -245,7 +247,8 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     /* 2026-12-29: the folder lock is not held over the stop (the add-on's
        task takes it to write kv.json): look first, so a busy folder is
        refused before the add-on is stopped */
-    if (!addon_folder_trylock())
+    /* 2026-12-29: an install and an uninstall of one add-on do not mix */
+    if (addon_install_busy() || !addon_folder_trylock())
     {
         return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
     }
@@ -272,6 +275,21 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     if (!addon_folder_trylock())
     {
         return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
+    if (addon_install_busy())
+    {
+        addon_folder_unlock();
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
+    /* 2026-12-29: an upgrade's .old_<id> goes too (first: the folder is
+       the last to go, and a boot would put .old_<id> back) */
+    snprintf(old, sizeof(old), ADDON_ROOT "/" ADDON_OLD_PREFIX "%s", id);
+
+    if (filesystem_exists(old))
+    {
+        addon_install_discard(old);
     }
 
     err = filesystem_delete_tree(path, &files);

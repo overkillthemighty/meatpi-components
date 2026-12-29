@@ -40,6 +40,7 @@
  * too often, and while it holds nothing runs, so nothing crashes and
  * nothing is counted.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -68,14 +69,28 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
 
     addon_kv_close(s);                  /* its store written if it changed */
 
-    addon_crash_verdict_t v = addon_crash_judge(&s->crashes, &s->streak, now,
-                                                addon_auto_limit());
-
     if (left > 0)
     {
         ESP_LOGW(TAG, "%s: its VM left %u bytes behind", s->man.id,
                  (unsigned)left);
     }
+
+    char why_text[ADDON_DETAIL_LEN];
+
+    snprintf(why_text, sizeof(why_text), "%s", s->detail);
+
+    if (addon_park_replaced(s))
+    {
+        /* 2026-12-29: its folder was replaced by an upgrade: stopped until a
+           restart, no crash counted, no flag written */
+        ESP_LOGW(TAG, "%s stopped (%s: %s): not started again on the new "
+                 "files", s->man.id, addon_reason_name(why), why_text);
+        addon_publish_stopped(s);
+        return;
+    }
+
+    addon_crash_verdict_t v = addon_crash_judge(&s->crashes, &s->streak, now,
+                                                addon_auto_limit());
 
     s->restart_ms = (v == ADDON_CRASH_RESTART) ? now + ADDON_RESTART_DELAY_MS
                                                : 0;

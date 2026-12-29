@@ -40,6 +40,7 @@
  * live: the add-ons' registrations are made once, at boot.
  */
 #include "addon_disable.h"
+#include "addon_wca.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -160,6 +161,27 @@ bool addon_off_load(addon_slot_t *s)
     return true;
 }
 
+bool addon_folder_has_manifest(addon_slot_t *s)
+{
+    char path[sizeof(ADDON_ROOT) + ADDON_ID_LEN + sizeof(ADDON_WCA_MANIFEST) + 2];
+
+    snprintf(path, sizeof(path), ADDON_ROOT "/%s/" ADDON_WCA_MANIFEST, s->dir);
+
+    if (filesystem_exists(path))
+    {
+        return true;
+    }
+
+    if (!s->gone_warned)
+    {
+        s->gone_warned = true;
+        ESP_LOGW(TAG, "%s: its folder has no manifest.json: nothing is "
+                 "written into it", s->dir);
+    }
+
+    return false;
+}
+
 esp_err_t addon_off_save(addon_slot_t *s)
 {
     char path[sizeof(ADDON_ROOT) + ADDON_ID_LEN + sizeof(ADDON_FLAG_FILE) + 2];
@@ -183,7 +205,8 @@ esp_err_t addon_off_save(addon_slot_t *s)
     flag_path(path, sizeof(path), s->dir);
     addon_folder_lock();                /* 2026-12-29: blocking, see the .h */
 
-    esp_err_t err = filesystem_write(path, text, n);
+    esp_err_t err = addon_folder_has_manifest(s)
+                    ? filesystem_write(path, text, n) : ESP_ERR_NOT_FOUND;
 
     addon_folder_unlock();
 

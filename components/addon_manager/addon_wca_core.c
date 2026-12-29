@@ -639,6 +639,22 @@ static bool put_str(char *buf, size_t cap, size_t *at, const char *s,
     return put_lit(buf, cap, at, tail);
 }
 
+addon_recover_t addon_recover_action(bool dir_exists, bool dir_manifest,
+                                     bool old_manifest)
+{
+    if (!old_manifest)
+    {
+        return ADDON_RECOVER_DISCARD;
+    }
+
+    if (!dir_exists)
+    {
+        return ADDON_RECOVER_RESTORE;
+    }
+
+    return dir_manifest ? ADDON_RECOVER_DISCARD : ADDON_RECOVER_REPLACE;
+}
+
 size_t addon_wca_answer(char *buf, size_t cap, const char *id,
                         const char *version, const char *name,
                         const char *from, bool upgrade, bool kept)
