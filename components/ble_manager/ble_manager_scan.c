@@ -200,8 +200,7 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-/* the restart waits for the host's sync (blm_scan_host_synced). If the
-   sync came between the caller's look and the flag, it is armed here */
+/* the restart waits for the host's sync; one that came already arms it */
 static void wait_for_sync(void)
 {
     __atomic_store_n(&s_rs_after_sync, true, __ATOMIC_SEQ_CST);
