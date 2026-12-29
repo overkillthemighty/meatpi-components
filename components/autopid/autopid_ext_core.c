@@ -116,7 +116,7 @@ static int live_scripts(const ap_ext_slot_t *t, int n, int64_t now_us)
     return count;
 }
 
-int ap_ext_table_put(ap_ext_slot_t *t, int n, const char *name,
+int ap_ext_table_put(ap_ext_slot_t *t, int n, int cap, const char *name,
                      const char *unit, double value, uint8_t owner,
                      int64_t ttl_us, int64_t now_us, bool *out_changed)
 {
@@ -131,7 +131,7 @@ int ap_ext_table_put(ap_ext_slot_t *t, int n, const char *name,
     if (slot < 0)
     {
         if (owner == AP_EXT_OWNER_SCRIPT &&
-            live_scripts(t, n, now_us) >= AP_MAX_SCRIPT_VALUES)
+            live_scripts(t, n, now_us) >= cap)
         {
             return AP_EXT_ERR_CAP;
         }

@@ -102,8 +102,9 @@ int ap_ext_put(const char *name, const char *unit, double value,
     int64_t now = esp_timer_get_time();
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    int slot = ap_ext_table_put(s_ext, AP_MAX_EXTERNAL, name, unit, value,
-                                owner, ttl_us, now, out_changed);
+    int slot = ap_ext_table_put(s_ext, AP_MAX_EXTERNAL,
+                                ap_settings_script_values_max(), name, unit,
+                                value, owner, ttl_us, now, out_changed);
     xSemaphoreGive(s_lock);
     return slot;
 }

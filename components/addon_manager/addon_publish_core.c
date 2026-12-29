@@ -67,8 +67,8 @@ void addon_pub_refusal(esp_err_t err, const char *name, char *out,
             break;
 
         case ESP_ERR_NO_MEM:
-            why = "the table of published values is full (18 for scripts "
-                  "and add-ons together)";
+            why = "the shared value limit is reached (setting "
+                  "script_values_max, section autopid)";
             break;
 
         default:

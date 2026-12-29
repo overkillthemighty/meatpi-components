@@ -34,8 +34,12 @@
 
 #include "autopid_private.h"
 
-#define AP_MAX_EXTERNAL      24 /* slots: GPS needs 6 of them (2026-12-16) */
-#define AP_MAX_SCRIPT_VALUES 18 /* scripts and add-ons; GPS fits (12 until 12-29) */
+/* how many live values scripts and add-ons may hold together: the setting
+   `script_values_max` (section autopid, 2026-12-29; 12, then 18, fixed) */
+#define AP_SCRIPT_VALUES_DEFAULT 18
+#define AP_SCRIPT_VALUES_LIMIT   64
+#define AP_SYSTEM_VALUES         6  /* GPS: always room beside the scripts */
+#define AP_MAX_EXTERNAL      (AP_SCRIPT_VALUES_LIMIT + AP_SYSTEM_VALUES) /* slots */
 
 #define AP_EXT_OWNER_SYSTEM  0  /* autopid_publish_external(): GPS etc. */
 #define AP_EXT_OWNER_SCRIPT  1  /* autopid_set_script_value() */
@@ -72,9 +76,11 @@ int64_t ap_ext_ttl_us(uint32_t ttl_s);
 
 /** Put @p name into @p t[n]. Returns the slot, or an AP_EXT_ERR_*. A system
  *  put takes over a live script slot of the name; a script put onto a live
- *  system slot is AP_EXT_ERR_OWNED. *out_changed: the value differs from the
- *  live one, or there was none (a value back after its expiry is changed). */
-int ap_ext_table_put(ap_ext_slot_t *t, int n, const char *name,
+ *  system slot is AP_EXT_ERR_OWNED. A script put of a new name while @p cap
+ *  script values are live is AP_EXT_ERR_CAP. *out_changed: the value differs
+ *  from the live one, or there was none (a value back after its expiry is
+ *  changed). */
+int ap_ext_table_put(ap_ext_slot_t *t, int n, int cap, const char *name,
                      const char *unit, double value, uint8_t owner,
                      int64_t ttl_us, int64_t now_us, bool *out_changed);
 

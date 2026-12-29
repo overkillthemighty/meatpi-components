@@ -35,6 +35,7 @@
 #include "settings_manager.h"
 
 #include "autopid.h" /* autopid_register_cli (settings-gated §6b) */
+#include "autopid_ext_core.h"
 #include "autopid_hs.h"
 #include "autopid_park.h"
 #include "autopid_private.h"
@@ -121,6 +122,12 @@ static const settings_field_t FIELDS[] =
     SETTINGS_STR("dtc_uds_rxid", 8, "7E8"),
     SETTINGS_BOOL("dtc_uds_ext", false),
     SETTINGS_INT("dtc_uds_mask", 0, 255, 8), /* confirmedDTC           */
+    /* how many live values scripts (setvalue) and add-ons (publish) may
+     * hold together (2026-12-29; a fixed 18 before, 12 before 12-29). A
+     * new key with a default: the version stays. The table always has the
+     * room (autopid_ext_core.h), so a larger number costs no memory. */
+    SETTINGS_INT("script_values_max", 0, AP_SCRIPT_VALUES_LIMIT,
+                 AP_SCRIPT_VALUES_DEFAULT),
 };
 
 /* settings knobs (boot-applied) */
@@ -131,6 +138,7 @@ static int   s_pause_below_mv;
 static bool  s_pause_follow_sleep;
 static bool  s_pause_all;                 /* pause_mode == "all"        */
 static bool  s_configured;
+static int   s_script_values_max = AP_SCRIPT_VALUES_DEFAULT;
 
 bool ap_settings_is_configured(void)
 {
@@ -153,6 +161,11 @@ bool ap_settings_pause_all(void)
        rows gave the voltage pause two things to stop (2026-10-03):
        requests_only keeps the rows that transmit nothing running */
     return s_pause_all;
+}
+
+int ap_settings_script_values_max(void)
+{
+    return s_script_values_max;
 }
 
 const char *ap_core_std_protocol(void)
@@ -236,6 +249,16 @@ static esp_err_t on_apply(const cJSON *settings)
     v = cJSON_GetObjectItemCaseSensitive(settings, "min_event_interval_ms");
     s_min_event_interval_ms = cJSON_IsNumber(v) ? (uint32_t)v->valueint
                                                 : 1000;
+
+    v = cJSON_GetObjectItemCaseSensitive(settings, "script_values_max");
+    s_script_values_max = AP_SCRIPT_VALUES_DEFAULT;
+
+    if (cJSON_IsNumber(v))
+    {
+        s_script_values_max = (v->valueint < 0) ? 0
+            : (v->valueint > AP_SCRIPT_VALUES_LIMIT) ? AP_SCRIPT_VALUES_LIMIT
+            : v->valueint;
+    }
 
     char mode[20];
 
