@@ -336,7 +336,7 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
        below waits for the addon_run task, which takes this lock itself */
     if (!addon_folder_trylock())
     {
-        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_FILES_BUSY);
     }
 
     addon_lock();
@@ -388,7 +388,7 @@ static esp_err_t do_enable(httpd_req_t *req, addon_slot_t *s,
     {
         if (!addon_folder_trylock())            /* 2026-12-29 */
         {
-            return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+            return addon_send_error(req, "409 Conflict", ADDON_ERR_FILES_BUSY);
         }
 
         esp_err_t cleared = off_clear(s);

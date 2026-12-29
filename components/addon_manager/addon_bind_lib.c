@@ -40,6 +40,7 @@
  *   load(file) -> its value          runs a .be file of its own folder
  */
 #include "addon_manager_private.h"
+#include "addon_disable.h"
 #include "addon_lib.h"
 #include "addon_wca.h"
 
@@ -407,21 +408,31 @@ static int b_load(bvm *vm)
                  "1 to 31 of A-Z a-z 0-9 _ - . ending in .be");
     }
 
-    /* 2026-12-29: the folder was replaced by an upgrade: not the new files */
+    /* 2026-12-29: the folder was replaced by an upgrade: not the new files.
+       The check and the read under the folder lock (recursive; this runs on
+       the addon_run task), so a swap cannot land between them; any raise
+       comes after the unlock */
     bool replaced;
+    esp_err_t err = ESP_OK;
+    size_t len = 0;
+    char *src = NULL;
 
+    addon_folder_lock();
     addon_lock();
     replaced = s->replaced[0] != '\0';
     addon_unlock();
+
+    if (!replaced)
+    {
+        src = read_own(s, name, &len, &err);
+    }
+
+    addon_folder_unlock();
 
     if (replaced)
     {
         be_raise(vm, "io_error", ADDON_WCA_LOAD_REPLACED);
     }
-
-    esp_err_t err;
-    size_t len = 0;
-    char *src = read_own(s, name, &len, &err);
 
     if (src == NULL)
     {
