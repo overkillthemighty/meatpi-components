@@ -311,7 +311,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     {
         ESP_LOGW(TAG, "%s: its files could not all be removed (%s)", id,
                  esp_err_to_name(err));
-        addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
+        addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, req);
         return addon_send_error(req, "500 Internal Server Error",
                           "the add-on's files could not all be removed: try again");
     }
@@ -322,7 +322,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
 
         if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
         {
-            addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, true);
+            addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, req);
             return addon_send_error(req, "500 Internal Server Error",
                               "the add-on was uninstalled, but its saved "
                               "settings could not be deleted: delete them "
@@ -330,7 +330,7 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         }
     }
 
-    addon_off_audit(id, ADDON_AUDIT_UNINSTALLED, true);     /* 2026-12-24 */
+    addon_off_audit(id, ADDON_AUDIT_UNINSTALLED, req);     /* 2026-12-24 */
     ESP_LOGI(TAG, "%s uninstalled (%u files removed, settings %s)", id,
              (unsigned)files,
              (mode == ADDON_SETTINGS_DELETE) ? "deleted" : "kept");

@@ -51,6 +51,7 @@
 #include "freertos/task.h"
 
 #include "filesystem.h"
+#include "http_server_manager.h"
 #include "security_log.h"
 #include "settings_manager.h"
 
@@ -557,10 +558,12 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
 
     char detail[SECURITY_LOG_DETAIL_LEN];
     char body[256];
+    char who[40];
 
     (void)addon_wca_audit(detail, sizeof(detail), in->id, in->version,
                           upgrade);
-    security_log_event(SECURITY_LOG_ADDON_STATE, SECURITY_LOG_VIA_HTTP, NULL,
+    http_server_manager_peer_text(req, who, sizeof(who)); /* 2026-12-29 */
+    security_log_event(SECURITY_LOG_ADDON_STATE, SECURITY_LOG_VIA_HTTP, who,
                        detail);
     ESP_LOGI(TAG, "%s %s installed (%s%s): starts after a restart", in->id,
              in->version, upgrade ? "upgrade from " : "new",

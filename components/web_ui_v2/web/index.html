@@ -1372,8 +1372,9 @@ function paintUsbPill(){
   /* 2026-12-10: a serial device usb_acm_cli bound (a Meshtastic radio) */
   /* 2026-12-29: and the add-on that holds the port, if one does */
   else if(kind==="serial"){const o=s.owner||"",a=o.startsWith("addon:")?o.slice(6):"";
-    parts=[h("b",{},s.product||"Serial device"),st(s.ready?"ready":"no session",s.ready?"ok":"warn")];
-    if(a)parts.push(st("add-on "+a,"ok"));}
+    /* "ready" is the firmware's own Meshtastic session: with an add-on on
+       the port that is off by design, so the add-on stands in its place */
+    parts=[h("b",{},s.product||"Serial device"),a?st("add-on "+a,"ok"):st(s.ready?"ready":"no session",s.ready?"ok":"warn")];}
   else parts=[h("b",{},"unsupported device")];
   el.replaceChildren("USB: ",...parts.flatMap((p,i)=>i?[" · ",p]:[p]));
 }
