@@ -146,6 +146,12 @@ bool addon_install_busy(void);
  *  not started again on the new files, until a restart (addon_install.c). */
 void addon_slot_replaced(const char *id, const char *version);
 
+/** The version @p id's slot runs now, into @p out (2026-12-29): after an
+ *  upgrade the folder holds the new files but the slot runs the old ones
+ *  until the restart, and an install's "from" names what runs. false: no
+ *  slot has it (it is copied under addon_lock). */
+bool addon_slot_version(const char *id, char *out, size_t cap);
+
 /** If @p s's folder was replaced: it is set stopped with the sentence and
  *  no restart planned. @return true then (addon_manager.c, addon_run). */
 bool addon_park_replaced(addon_slot_t *s);
