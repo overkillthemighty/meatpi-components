@@ -460,7 +460,9 @@ it and gives only the matching ones a copy (at most 4, no waiting). A table
 is freed after the host task has let go of it: a subscription is hidden from
 the host task under the spin lock and `addon_run` waits until its busy count
 is 0 (never the host task), then the controller scan's own barrier
-(`ble_manager_scan_stop`) when the last one leaves. The scan ends with the
+(`ble_manager_scan_stop`) when the last one leaves. A controller scan that ends by itself (its own timeout, a preemption by the host) is restarted
+by `ble_manager` under the owner `addons` with the same parameters and callback, so the
+subscriptions see nothing of it: no `on_state` call, no gap in their state. The scan ends with the
 last subscription; Bluetooth going off, a host reset, sleep and a firmware
 owner taking the arbiter end all of them. `GET /api/ble` shows
 `scan_owner: "addons"` and `scan_addons: [ids]` (`ble_manager` asks
