@@ -2,7 +2,8 @@
    addons.js (/ui/addons_settings.js) when Settings is pressed. A classic script:
    it shares the page's global scope (h, ic, page, card, banner, chip, api, tryGet,
    toast, confirmModal, restartNow, loadScript, loading) and registers
-   PAGES.__addonsettings(view, addon, {back, stateText}).
+   PAGES.__addonsettings(view, addon, {back, reopen, stateText}) -> stop():
+   the page's cleanup (route() calls it), which also drops window.leaveGuard.
    Reads GET /api/addons/<id>/ui (the add-on's ui.json: addon_manager README,
    "The settings page (ui.json)"; 404 = none, the page then lists the schema's
    fields by key), GET /api/settings/addon_<id> (values) and its /schema (types
@@ -68,31 +69,25 @@ PAGES.__addonsettings=async(view,a,o)=>{
     [backBtn,discBtn,saveBtn]);
   p.append(msg,body);
 
-  /* leaving with unsaved changes: the tab, and the links of the page */
+  /* leaving with unsaved changes: the tab, and any other page (route() in index.html
+     awaits window.leaveGuard; false = stay) */
   const warn=e=>{if(dirty()){e.preventDefault();e.returnValue="";}};
-  const links=async e=>{
-    const t=e.target.closest&&e.target.closest("a[href^='#']");
-    if(!t||!dirty())return;
-    e.preventDefault();e.stopPropagation();
-    if(await confirmModal("Leave without saving? Your changes will be lost.",
-      "Unsaved changes")){stop();location.hash=t.getAttribute("href");}
-  };
+  const guard=async()=>!dirty()||confirmModal(
+    "Leave without saving? Your changes will be lost.","Unsaved changes");
   const timer={t:0};
   function stop(){
     window.removeEventListener("beforeunload",warn);
-    window.removeEventListener("hashchange",stop);
-    document.removeEventListener("click",links,true);
+    if(window.leaveGuard===guard)window.leaveGuard=null;
     clearInterval(timer.t);
   }
   window.addEventListener("beforeunload",warn);
-  window.addEventListener("hashchange",stop);
-  document.addEventListener("click",links,true);
+  window.leaveGuard=guard;
 
   const T=window.ADDON_FIELDS||(await loadScript("/ui/addons_fields.js"),window.ADDON_FIELDS);
   if(!T){
     body.replaceChildren(banner("crit","alert","The settings form could not be loaded. "+
       "Reload the page to try again."));
-    return;
+    return stop;
   }
   let ui=null,vals,schema;
   try{
@@ -103,7 +98,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
       e.status===404?"This add-on has no settings to show yet. Enable it and restart the "+
         "WiCAN, then open this page again.":"The settings could not be read: "+e.message+
         ". Reload the page to try again."));
-    return;
+    return stop;
   }
   for(const k of SKIP)delete vals[k];
   try{ui=await api("/api/addons/"+enc(id)+"/ui");}
@@ -259,9 +254,13 @@ PAGES.__addonsettings=async(view,a,o)=>{
     }catch(e){
       const m=/^([A-Za-z0-9_]+):\s*(.*)$/.exec(e.message||"");
       const f=m&&cx.fields.find(x=>x.keys.includes(m[1]));
-      if(f){f.showErr(m[1],m[2]);showFirst(f);
+      const g=f&&groups.find(x=>x.fs.includes(f));
+      const hidden=f&&(g.on===false||!shows(f.show_if,vals));
+      if(f&&!hidden){f.showErr(m[1],m[2]);showFirst(f);
         msg.append(banner("crit","alert","The WiCAN did not accept one field. "+
           "Fix it and save again."));}
+      else if(f)msg.append(banner("crit","alert","Not saved: "+f.label+": "+m[2]+
+        ". That field is hidden now; turn on what shows it, fix it and save again."));
       else msg.append(banner("crit","alert","Not saved: "+(e.message||"the request failed")+
         ". Try again."));
     }
@@ -270,7 +269,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
   saveBtn.onclick=save;
   discBtn.onclick=async()=>{
     if(await confirmModal("Throw away your changes?","Discard changes")){
-      stop();PAGES.__addonsettings(view,a,o);}};
-  return null;
+      stop();o.reopen();}};
+  return stop;
 };
 })();

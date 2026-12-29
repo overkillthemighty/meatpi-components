@@ -36,16 +36,31 @@ const stateText=a=>{
   if(s==="invalid")return "Refused at start"+(a.detail?": "+a.detail:"");
   return cap(s||"?");
 };
-/* the settings page of one add-on (2026-12-28), in place of the list */
-const openSettings=async(view,a,back)=>{
+/* the settings page of one add-on (2026-12-28): its own route, #/addons/<id>, so the
+   menu and the Back button of the browser work; returns the page's cleanup */
+const openSettings=async(view,id)=>{
   if(!PAGES.__addonsettings)await loadScript("/ui/addons_settings.js");
   if(!PAGES.__addonsettings){
     toast("The settings page could not be loaded. Reload the page and try again.","err");
-    return;
+    return null;
   }
-  await PAGES.__addonsettings(view,a,{back,stateText:stateText(a)});
+  let d;
+  try{d=await api("/api/addons");}
+  catch(e){d={addons:[]};}
+  const a=(d.addons||[]).find(x=>x.id===id);
+  if(!a){
+    page(view,null,"Add-ons","").append(banner("warn","alert",
+      "No add-on named "+id+" is installed. ",h("a",{href:"#/addons"},"Back to the list")));
+    return null;
+  }
+  let stop=null;
+  const o={back:()=>{location.hash="#/addons";},stateText:stateText(a),
+    reopen:async()=>{stop=await PAGES.__addonsettings(view,a,o);}};
+  stop=await PAGES.__addonsettings(view,a,o);
+  return ()=>{if(stop)stop();};
 };
-PAGES.__addons=async(view)=>{
+PAGES.__addons=async(view,sub)=>{
+  if(sub)return openSettings(view,decodeURIComponent(sub));
   const p=page(view,null,"Add-ons","Installed add-ons, and settings left behind by removed ones");
   const box=h("div",{});
   p.append(box);
@@ -90,7 +105,7 @@ PAGES.__addons=async(view)=>{
         onclick:()=>toggle(a,off||bad)},off||bad?"Enable":"Disable"),
       a.state==="invalid"?"":h("button",{class:"btn sm",
         title:"Change this add-on's settings",
-        onclick:()=>openSettings(view,a,()=>PAGES.__addons(view))},"Settings"),
+        onclick:()=>{location.hash="#/addons/"+enc(a.id);}},"Settings"),
       h("button",{class:"btn sm danger",title:"Remove it from this device",
         onclick:()=>ask(a)},"Uninstall"));
   };

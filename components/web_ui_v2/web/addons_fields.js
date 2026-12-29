@@ -56,7 +56,7 @@ const frow=(fd,ctl,err)=>{
 const single=(fd,ctl,run)=>{
   const err=errBox(),el=frow(fd,ctl,err);
   const say=m=>{err.textContent=m;el.classList.toggle("as-bad",!!m);};
-  return {el,keys:[fd.key],showErr:(k,m)=>say(m),
+  return {el,keys:[fd.key],label:label(fd),showErr:(k,m)=>say(m),
     validate:()=>{const m=run();say(m);return m?1:0;},clear:()=>say("")};
 };
 const withUnit=(inp,unit)=>unit
@@ -125,7 +125,14 @@ kinds.choice=(cx,fd,p)=>{
       selected:String(c.value)===String(cur)},c.label)));
   };
   paint();
-  const f=single(fd,sel,()=>"");
+  /* a name taken out of the rows can no longer be picked: say so at Save */
+  const f=single(fd,sel,()=>{
+    const cur=cx.vals[k];
+    if(!fd.choices_from||cur===""||options().some(c=>String(c.value)===String(cur)))
+      return "";
+    return cur+" is no longer in the list: pick another"+
+      (fd.empty_label!=null?" or "+fd.empty_label:"")+".";
+  });
   f.sync=paint;
   return f;
 };
@@ -332,7 +339,11 @@ kinds.rows=(cx,fd)=>{
     });
     return bad;
   };
-  return {el,keys,validate,showErr:(k,m)=>{const i=keys.indexOf(k);opened.add(i);draw();say(i,m);}};
+  const showErr=(k,m)=>{
+    const i=keys.indexOf(k);
+    opened.add(i);draw();say(i,m);
+  };
+  return {el,keys,label:label(fd),validate,showErr};
 };
 
 window.ADDON_FIELDS={kinds,fits,label,check};
