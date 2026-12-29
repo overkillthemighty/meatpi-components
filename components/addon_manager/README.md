@@ -355,10 +355,13 @@ time less the credited waits, and `addon_run`'s own run time (FreeRTOS
 run time stats, brought up to date by a yield) plus the waits past the
 credit: time other tasks took the processor away is left out
 (`addon_cpu_busy()`). At its deadline a callback gets what is left of its
-limit in that time, but at most `ADDON_PREEMPT_GRACE_US` (250 ms) more
-wall time (`addon_deadline_more()`); a main file gets none, so it still
-ends within the 3 s a stop waits. A call stopped with time left logs `it
-could not finish within N ms: other work had the processor`. Without run
+limit in that time, but at most `ADDON_PREEMPT_GRACE_US` (2 s; 250 ms
+until 2026-12-28, which stopped an add-on on the car while other work held
+the processor) more wall time (`addon_deadline_more()`); a main file gets
+none. The longest call of either still ends within the 3 s a stop waits
+(asserted at build time). A call stopped with time left logs `it could
+not finish within N ms: other work had the processor`, and a line with its
+own time and its wall time (`meshtastic: 40 ms of its own time in 2240 ms`). Without run
 time stats on esp_timer the engine logs a warning and charges wall time.
 
 ### How the hooks reach the add-on

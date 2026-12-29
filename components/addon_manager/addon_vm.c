@@ -63,6 +63,15 @@
    deadline holds, so a loop of waits cannot keep addon_run */
 #define ADDON_IO_CREDIT_US  (500 * 1000)
 
+/* a stop waits for the running call: the longest a callback can take
+   (its limit, the I/O credit, the grace) must end within that wait */
+_Static_assert((int64_t)ADDON_CALL_LIMIT_MAX_MS * 1000 + ADDON_IO_CREDIT_US +
+               ADDON_PREEMPT_GRACE_US < (int64_t)ADDON_STOP_WAIT_MS * 1000,
+               "a callback's longest call outlasts a stop's wait");
+_Static_assert((int64_t)ADDON_START_LIMIT_MS * 1000 + ADDON_IO_CREDIT_US <
+               (int64_t)ADDON_STOP_WAIT_MS * 1000,
+               "a main file's longest run outlasts a stop's wait");
+
 typedef void (*vm_body_t)(bvm *vm);
 
 static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
@@ -76,6 +85,8 @@ static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
 static int64_t s_waits_us EXT_RAM_BSS_ATTR;       /* all its I/O waits   */
 static bool s_starved EXT_RAM_BSS_ATTR;           /* stopped at the grace */
+static int64_t s_stop_used_us EXT_RAM_BSS_ATTR;   /* its own time then   */
+static int64_t s_stop_wall_us EXT_RAM_BSS_ATTR;   /* its wall time then  */
 static int64_t s_t0_us EXT_RAM_BSS_ATTR;          /* this call's start   */
 static int64_t s_run0_us EXT_RAM_BSS_ATTR;        /* own run time then   */
 static int64_t s_limit_us EXT_RAM_BSS_ATTR;       /* this call's limit   */
@@ -221,6 +232,8 @@ static void obs_hook(bvm *vm, int event, ...)
         }
 
         s_starved = (used < s_limit_us);
+        s_stop_used_us = used;
+        s_stop_wall_us = now - s_t0_us;
 
         /* be_exit, not be_raise: Berry's except catches BE_EXCEPTION only,
            so a loop that catches every error still ends here (a raised
@@ -260,6 +273,10 @@ static addon_reason_t verdict(addon_slot_t *s, int r, uint32_t refused,
 
     if (s->over_time && s_starved)
     {
+        /* the detail has no room for the times: a line of their own */
+        ESP_LOGW("addon_manager", "%s: %u ms of its own time in %u ms",
+                 s->man.id, (unsigned)(s_stop_used_us / 1000),
+                 (unsigned)(s_stop_wall_us / 1000));
         snprintf(s->detail, sizeof(s->detail), "it could not finish within "
                  "%u ms: other work had the processor", (unsigned)limit_ms);
         return ADDON_REASON_TIMEOUT;

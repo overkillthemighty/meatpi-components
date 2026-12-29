@@ -130,11 +130,19 @@ void test_deadline_more(void)
     /* 30 ms of the 50 taken by other tasks: 30 ms more */
     TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000, 0, 20000, g));
 
-    /* but at most 250 ms past the limit and the I/O waits */
-    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 290000, 0, 1000, g));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 300000, 0, 1000, g));
-    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 300000, 30000, 1000, g));
-    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 330000, 30000, 1000, g));
+    /* but at most the grace past the limit and the I/O waits */
+    TEST_ASSERT_EQUAL(2000000, g);
+    TEST_ASSERT_EQUAL(10000, addon_deadline_more(50000, 50000 + g - 10000, 0,
+                                                 1000, g));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 50000 + g, 0, 1000, g));
+    TEST_ASSERT_EQUAL(30000, addon_deadline_more(50000, 50000 + g, 30000,
+                                                 1000, g));
+    TEST_ASSERT_EQUAL(0, addon_deadline_more(50000, 80000 + g, 30000, 1000, g));
+
+    /* a Wi-Fi change held the processor 300 ms (2026-12-28): 200 ms
+       limit, 40 ms of its own: it goes on, with its 160 ms left */
+    TEST_ASSERT_EQUAL(160000, addon_deadline_more(200000, 500000, 0, 40000,
+                                                  g));
 
     /* no grace (a main file): stopped at its limit plus its I/O waits */
     TEST_ASSERT_EQUAL(0, addon_deadline_more(2000000, 2000000, 0, 10000, 0));

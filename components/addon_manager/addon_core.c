@@ -60,7 +60,7 @@ void addon_mem_account(addon_mem_t *m, size_t freed, size_t taken)
 addon_cpu_limits_t addon_cpu_limits(addon_cpu_class_t cls)
 {
     addon_cpu_limits_t low = { 50, 50 };
-    addon_cpu_limits_t normal = { 200, 200 };
+    addon_cpu_limits_t normal = { ADDON_CALL_LIMIT_MAX_MS, 200 };
 
     return (cls == ADDON_CPU_NORMAL) ? normal : low;
 }

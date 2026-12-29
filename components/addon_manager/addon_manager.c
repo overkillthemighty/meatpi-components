@@ -55,7 +55,6 @@
 #define ADDON_TASK_CORE   1
 #define ADDON_TASK_NAME   ADDON_MANAGER_TASK_NAME /* recovery mode asks */
 #define ADDON_INBOX_LEN   32
-#define ADDON_STOP_WAIT_MS 3000       /* a main file runs 2 s at most */
 #define ADDON_TIMERS_PER_PASS 16        /* then the inbox is looked at   */
 
 static const char *TAG = "addon_manager";
