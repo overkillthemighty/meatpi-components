@@ -17,6 +17,7 @@ if(CONFIG_BT_ENABLED)
                  "ble_manager_diag.c"
                  "ble_manager_pairguard.c"
                  "ble_manager_pairing.c"
+                 "ble_manager_scan_core.c"
                  "ble_manager_bonds.c")
     if(CONFIG_BT_NIMBLE_ENABLED)
         # GAP/security/notify path, the host's task and bring-up + the
@@ -28,9 +29,10 @@ if(CONFIG_BT_ENABLED)
                              "ble_manager_gatt_tx.c"
                              "ble_manager_gatt_svc.c"
                              "ble_manager_gatt_adv.c"
+                             "ble_manager_scan.c"
                              "ble_manager_store_nvs.c")
     else()
-        list(APPEND blm_srcs "ble_manager_gatt.c")
+        list(APPEND blm_srcs "ble_manager_gatt.c" "ble_manager_scan_stub.c")
     endif()
 else()
     set(blm_srcs "")

@@ -70,6 +70,18 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(o, "enabled", ble_manager_is_enabled());
     cJSON_AddBoolToObject(o, "connected", ble_manager_is_connected());
     cJSON_AddBoolToObject(o, "secured", ble_manager_is_secured());
+    /* the scan arbiter (2026-12-28): a scan runs, and whose it is */
+    {
+        char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+        bool scanning = ble_manager_scanning(owner, sizeof(owner));
+
+        cJSON_AddBoolToObject(o, "scanning", scanning);
+
+        if (scanning)
+        {
+            cJSON_AddStringToObject(o, "scan_owner", owner);
+        }
+    }
     /* the pairing window (2026-12-05): open now, the seconds it still
        lasts (0 = closed, or open without an end) and how long an opening
        lasts on this boot (0 = no end) */

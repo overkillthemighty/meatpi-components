@@ -330,6 +330,45 @@ bool     blm_bonds_to_forget(void);
  *  refused nothing. Writes the tag of this boot's passkey when clean. */
 void     blm_bonds_settle(int forgotten, bool clean);
 
+/* ---- the scan arbiter, the pure half (ble_manager_scan_core.c: host-tested;
+   2026-12-28). Which request is refused and with what sentence; the rest
+   (ble_manager_scan.c) is NimBLE. */
+
+#define BLM_SCAN_DEFAULT_INTERVAL_MS 100u
+#define BLM_SCAN_DEFAULT_WINDOW_MS   30u
+#define BLM_SCAN_INTERVAL_MIN_MS     20u
+#define BLM_SCAN_INTERVAL_MAX_MS     10240u
+#define BLM_SCAN_WINDOW_MIN_MS       3u
+
+typedef enum
+{
+    BLM_SCAN_OK = 0,
+    BLM_SCAN_E_OWNER,       /* no owner name                              */
+    BLM_SCAN_E_OFF,         /* Bluetooth is not running                   */
+    BLM_SCAN_E_PROFILE,     /* the controller was started without scanning */
+    BLM_SCAN_E_ACTIVE,      /* active scan: not in v1                     */
+    BLM_SCAN_E_PARAMS,      /* interval or window out of range            */
+    BLM_SCAN_E_BUSY,        /* another owner scans                        */
+    BLM_SCAN_E_SELF,        /* this owner scans already                   */
+    BLM_SCAN_E_NO_ACT,      /* the controller has no free activity        */
+    BLM_SCAN_E_NOT_READY,   /* the host is not in sync yet                */
+} blm_scan_verdict_t;
+
+/** Judge a start: @p running (the stack runs), @p scan_cache (the applied
+ *  profile's cache entries, 0 = scanning off), @p cur_owner (who scans now,
+ *  NULL or "" = nobody), @p owner and @p p (NULL = the defaults) asked.
+ *  @p out gets the parameters with the defaults filled in. */
+blm_scan_verdict_t blm_scan_check(bool running, uint16_t scan_cache,
+                                  const char *cur_owner, const char *owner,
+                                  const ble_manager_scan_params_t *p,
+                                  ble_manager_scan_params_t *out);
+/** The verdict's sentence (a constant); "" for BLM_SCAN_OK. */
+const char *blm_scan_sentence(blm_scan_verdict_t v);
+/** The verdict's error code. */
+esp_err_t blm_scan_esp_err(blm_scan_verdict_t v);
+/** Milliseconds to the controller's 0.625 ms units. */
+uint16_t blm_scan_units(uint16_t ms);
+
 /* ---- link diagnostics, the pure half (ble_manager_diag.c: host-tested) -------
    The session log lines of 2026-11-08: who connected, the connection
    window, when the link was secured, when the app first wrote, how much
@@ -405,6 +444,13 @@ typedef struct
 
 /** Register the "ble_manager" descriptor with settings_manager. */
 esp_err_t blm_settings_register(void);
+
+/** The scan (ble_manager_scan.c, NimBLE only): once at init; the stack is
+ *  going down (ends the scan, before the host stops); a change of what
+ *  ble_manager_set_state_cb()'s listener reads (ble_manager.c). */
+void blm_scan_init(void);
+void blm_scan_stack_down(void);
+void blm_state_changed(void);
 
 /** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
  *  announced from blm_core_on_connect / blm_core_on_disconnect. */

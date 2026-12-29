@@ -640,6 +640,20 @@ channel, `live_rate`, `gyro_range`, `accel_range`.
 `/api/settings/interface_manager`
 (`sta_ble_handover`, `ap_ble_exclusive`) for the WiFi behaviour in 6.
 
+## 7b. Scanning is not part of this contract (2026-12-28)
+
+The device may scan for advertisements (passive, for an add-on that holds
+the permission `ble.scan`; README "The scan arbiter"). It changes nothing
+on this interface: the advertising, the services, the security and the
+phone's link are as above, and a scan never stops them. It needs the full
+or custom memory profile with a scan cache (`ble_ram_profile`, then a
+restart): on the lean profile the controller is started with scanning off
+and a request for a scan is refused. A scan can cost the link some air
+time (one controller activity of its own, 100 ms interval and 30 ms window
+by default): an app that wants every connection event can ask the owner of
+the scan for a smaller window. `GET /api/ble` says `scanning` and
+`scan_owner`.
+
 ## 8. Reference clients
 
 `tools/testbench/ble/ble_bench.py` (pairing agent + echo + CLI),
