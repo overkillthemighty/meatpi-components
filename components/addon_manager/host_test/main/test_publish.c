@@ -316,27 +316,86 @@ void test_publish_over_rate_line(void)
     memset(&p, 0, sizeof(p));
 
     /* the first drop gives a line at once */
-    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, line, sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, "publish", line, sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(
         "publish: 1 calls over the rate (10 a second) dropped", line);
 
     /* then none for a minute, the count goes on */
     for (int i = 0; i < 36; i++)
     {
-        TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 1001 + i * 1000, line,
-                                              sizeof(line)));
+        TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 1001 + i * 1000, "publish", line, sizeof(line)));
     }
 
-    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 60999, line, sizeof(line)));
-    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 61000, line, sizeof(line)));
+    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 60999, "publish", line, sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 61000, "publish", line, sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(
         "publish: 38 calls over the rate (10 a second) dropped", line);
     TEST_ASSERT_EQUAL_UINT32(39, p.dropped);
     TEST_ASSERT_EQUAL_UINT32(0, p.unreported);
 
     /* the count restarts after each line */
-    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 70000, line, sizeof(line)));
-    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 121000, line, sizeof(line)));
+    TEST_ASSERT_FALSE(addon_pub_over_rate(&p, 70000, "publish", line, sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 121000, "publish", line, sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(
         "publish: 2 calls over the rate (10 a second) dropped", line);
+}
+
+void test_publish_over_rate_what(void)
+{
+    addon_pub_t p;
+    char line[160];
+
+    memset(&p, 0, sizeof(p));
+    TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, "unpublish", line,
+                                         sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING(
+        "unpublish: 1 calls over the rate (10 a second) dropped", line);
+    TEST_ASSERT_EQUAL_UINT32(0, p.unreported);
+}
+
+void test_publish_unpublish_refusal_limited(void)
+{
+    addon_pub_t p;
+    char line[160];
+
+    memset(&p, 0, sizeof(p));
+
+    /* the first refusal gives a line at once, with no count */
+    TEST_ASSERT_TRUE(addon_pub_unpublish_refused(&p, 1000, "speed", line,
+                                                 sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING("unpublish speed: not published by this add-on",
+                             line);
+
+    /* then none for a minute, the others are counted */
+    for (int i = 0; i < 4; i++)
+    {
+        TEST_ASSERT_FALSE(addon_pub_unpublish_refused(&p, 2000 + i, "speed",
+                                                      line, sizeof(line)));
+    }
+
+    TEST_ASSERT_FALSE(addon_pub_unpublish_refused(&p, 60999, "x", line,
+                                                  sizeof(line)));
+    TEST_ASSERT_TRUE(addon_pub_unpublish_refused(&p, 61000, "speed", line,
+                                                 sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING("unpublish speed: not published by this add-on "
+                             "(5 more since the last line)", line);
+
+    /* the count restarted; a line a minute later has none */
+    TEST_ASSERT_TRUE(addon_pub_unpublish_refused(&p, 121000, "speed", line,
+                                                 sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING("unpublish speed: not published by this add-on",
+                             line);
+
+    /* apart from the over-rate line's counters */
+    TEST_ASSERT_EQUAL_UINT32(0, p.unreported);
+    TEST_ASSERT_FALSE(p.reported);
+
+    /* the longest name still fits the caller's buffer */
+    memset(&p, 0, sizeof(p));
+    (void)addon_pub_unpublish_refused(&p, 1, "a", line, sizeof(line));
+    (void)addon_pub_unpublish_refused(&p, 2, "a", line, sizeof(line));
+    TEST_ASSERT_TRUE(addon_pub_unpublish_refused(
+        &p, 70000, "0123456789012345678901234567890123456789", line,
+        sizeof(line)));
+    TEST_ASSERT_TRUE(strlen(line) < 128);
 }

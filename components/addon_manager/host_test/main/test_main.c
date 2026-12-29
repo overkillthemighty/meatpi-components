@@ -103,6 +103,8 @@ void test_publish_rate(void);
 void test_publish_note_prunes_gone_names(void);
 void test_publish_unpublish_refusal(void);
 void test_publish_over_rate_line(void);
+void test_publish_over_rate_what(void);
+void test_publish_unpublish_refusal_limited(void);
 void test_uninstall_route(void);
 void test_uninstall_query(void);
 void test_uninstall_sentences(void);
@@ -286,6 +288,8 @@ void app_main(void)
     RUN_TEST(test_publish_note_prunes_gone_names);
     RUN_TEST(test_publish_unpublish_refusal);
     RUN_TEST(test_publish_over_rate_line);
+    RUN_TEST(test_publish_over_rate_what);
+    RUN_TEST(test_publish_unpublish_refusal_limited);
     RUN_TEST(test_uninstall_route);
     RUN_TEST(test_uninstall_query);
     RUN_TEST(test_uninstall_sentences);

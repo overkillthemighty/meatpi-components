@@ -39,14 +39,18 @@
  * calling sets it back. The calls (publish and unpublish together) are
  * limited to 10 a second per add-on (bursts of 20); past that a call answers
  * false and is counted, and one W line says how many (the first time, then
- * once a minute at most).
+ * once a minute at most). Both W lines (over the rate, and an unpublish of a
+ * name not its own) are limited that way and bypass addon_warn's 10 a run.
  */
 #include "addon_publish.h"
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 
 #include "autopid.h"
 #include "berry.h"
+
+static const char *TAG = "addon_manager";
 
 static addon_slot_t *cur(bvm *vm)
 {
@@ -91,14 +95,17 @@ static bool pub_live(const char *name)
     return autopid_get_value(name, NULL, NULL) == ESP_OK;
 }
 
-/* The call is over the rate: false is answered; a W line when due. */
-static void over_rate(addon_slot_t *s, addon_pub_t *p)
+/* The call is over the rate: false is answered; a W line when due. The
+ * line is already limited to one a minute, so it does not go through
+ * addon_warn (10 a run, with the other notes): it would be dropped there
+ * with its count gone. Same format as addon_warn's (2026-12-29). */
+static void over_rate(addon_slot_t *s, addon_pub_t *p, const char *what)
 {
     char line[ADDON_PUB_NAME_LEN + 100];
 
-    if (addon_pub_over_rate(p, addon_now_ms(), line, sizeof(line)))
+    if (addon_pub_over_rate(p, addon_now_ms(), what, line, sizeof(line)))
     {
-        addon_warn(s, "%s", line);
+        ESP_LOGW(TAG, "%s: %s", s->man.id, line);
     }
 }
 
@@ -144,7 +151,7 @@ static int b_publish(bvm *vm)
     {
         if (p != NULL)
         {
-            over_rate(s, p);
+            over_rate(s, p, "publish");
         }
 
         be_pushbool(vm, false);
@@ -188,14 +195,18 @@ static int b_unpublish(bvm *vm)
     }
     else if (!addon_rate_take(&p->rate, addon_now_ms()))
     {
-        over_rate(s, p);
+        over_rate(s, p, "unpublish");
     }
     else if (!addon_pub_has(p, name))
     {
         char line[ADDON_PUB_NAME_LEN + 100];
 
-        addon_pub_unpublish_refusal(name, line, sizeof(line));
-        addon_warn(s, "%s", line);
+        /* one such line a minute, the rest counted into the next */
+        if (addon_pub_unpublish_refused(p, addon_now_ms(), name, line,
+                                        sizeof(line)))
+        {
+            ESP_LOGW(TAG, "%s: %s", s->man.id, line);
+        }
     }
     else
     {
