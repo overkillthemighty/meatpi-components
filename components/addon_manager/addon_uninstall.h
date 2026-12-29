@@ -149,7 +149,7 @@ void addon_slot_replaced(const char *id, const char *version);
 /** The version @p id's slot runs now, into @p out (2026-12-29): after an
  *  upgrade the folder holds the new files but the slot runs the old ones
  *  until the restart, and an install's "from" names what runs. false: no
- *  slot has it (it is copied under addon_lock). */
+ *  slot has it (copied under addon_lock; addon_install_recover.c). */
 bool addon_slot_version(const char *id, char *out, size_t cap);
 
 /** If @p s's folder was replaced: it is set stopped with the sentence and

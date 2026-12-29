@@ -112,29 +112,6 @@ addon_slot_t *addon_slot(uint8_t i)
     return (i < ADDON_MAX) ? &s_slots[i] : NULL;
 }
 
-/* the version a slot runs (addon_uninstall.h) */
-bool addon_slot_version(const char *id, char *out, size_t cap)
-{
-    bool found = false;
-
-    addon_lock();
-
-    for (size_t i = 0; i < addon_slot_count() && !found; i++)
-    {
-        addon_slot_t *s = addon_slot((uint8_t)i);
-
-        if (strcmp(s->dir, id) == 0 && s->state != ADDON_STATE_REMOVED &&
-            s->man.version[0] != '\0')
-        {
-            snprintf(out, cap, "%s", s->man.version);
-            found = true;
-        }
-    }
-
-    addon_unlock();
-    return found;
-}
-
 uint8_t addon_slot_index(const addon_slot_t *s)
 {
     return (uint8_t)(s - s_slots);
