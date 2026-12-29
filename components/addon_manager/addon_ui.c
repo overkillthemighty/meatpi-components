@@ -102,8 +102,10 @@ esp_err_t addon_ui_handler(httpd_req_t *req)
         return addon_send_error(req, "400 Bad Request", ADDON_ERR_ID);
     }
 
-    char dir[sizeof(ADDON_ROOT) + ADDON_ID_LEN + 2];
-    char path[sizeof(ADDON_ROOT) + ADDON_ID_LEN + sizeof(ADDON_UI_FILE) + 3];
+    /* sized from id's buffer, not ADDON_ID_LEN: the compiler cannot see
+       that addon_id_ok() bounded it, and -Werror=format-truncation */
+    char dir[sizeof(ADDON_ROOT) + sizeof(id) + 1];
+    char path[sizeof(ADDON_ROOT) + sizeof(id) + sizeof(ADDON_UI_FILE) + 1];
     size_t size = 0;
 
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", id);
