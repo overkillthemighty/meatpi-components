@@ -69,6 +69,9 @@ typedef struct
     char     ip[16];
     /* gps, eth, other */
     char     product[48];      /**< the enumerated product string, or ""  */
+    /* serial (2026-12-29) */
+    char     owner[24];        /**< who holds the port (usb_acm_cli's claim:
+                                    "mesh_link", "addon:<id>"), or ""     */
 } dev_status_usb_t;
 
 typedef bool (*dev_status_usb_provider_t)(dev_status_usb_t *out);

@@ -1370,7 +1370,10 @@ function paintUsbPill(){
   else if(kind==="gps")parts=[h("b",{},"GPS"),st(s.fix?"fix"+(s.sats?", "+s.sats+" sats":""):"no fix",s.fix?"ok":"")];
   else if(kind==="eth")parts=[h("b",{},"Ethernet adapter"),st(s.link&&s.ip?s.ip:"no link",s.link&&s.ip?"ok":"warn")];
   /* 2026-12-10: a serial device usb_acm_cli bound (a Meshtastic radio) */
-  else if(kind==="serial")parts=[h("b",{},s.product||"Serial device"),st(s.ready?"ready":"no session",s.ready?"ok":"warn")];
+  /* 2026-12-29: and the add-on that holds the port, if one does */
+  else if(kind==="serial"){const o=s.owner||"",a=o.startsWith("addon:")?o.slice(6):"";
+    parts=[h("b",{},s.product||"Serial device"),st(s.ready?"ready":"no session",s.ready?"ok":"warn")];
+    if(a)parts.push(st("add-on "+a,"ok"));}
   else parts=[h("b",{},"unsupported device")];
   el.replaceChildren("USB: ",...parts.flatMap((p,i)=>i?[" · ",p]:[p]));
 }
