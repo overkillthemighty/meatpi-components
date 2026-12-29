@@ -24,8 +24,10 @@
  * @file addon_manifest_ble.c
  * @brief The `ble` block of manifest.json (2026-12-28): what the add-on
  *        says it needs from Bluetooth, for the combination check
- *        (addon_ble_check.c). Pure. No block with a `ble.*` permission
- *        counts as `scan: true`.
+ *        (addon_ble_check.c). Pure. No block: an add-on counts as `scan:
+ *        true` when it asks for ble.scan (ble.state alone
+ *        listens to the link and does not scan); the block and the
+ *        permission must agree.
  *
  *   "ble": { "scan": true, "connect": "none", "lease_s": 20, "every_s": 60 }
  *
@@ -152,6 +154,23 @@ esp_err_t addon_manifest_ble_check(addon_js_t *j, const addon_manifest_t *m)
                                "ble.lease_s");
     }
 
+    /* the block and the permission say the same (2026-12-28): a block that
+       says scan false while ble.scan is asked for would scan unseen by the
+       check, and one that says true without it never scans */
+    bool perm = addon_perm_ble_scan_ok(&m->perms);
+
+    if (b->declared && !b->scan && perm)
+    {
+        return addon_js_refuse(j, "ble.scan is false but the permission "
+                               "ble.scan is asked for");
+    }
+
+    if (b->declared && b->scan && !perm)
+    {
+        return addon_js_refuse(j, "ble.scan is true but the permission "
+                               "ble.scan is not asked for");
+    }
+
     return ESP_OK;
 }
 
@@ -162,5 +181,5 @@ bool addon_manifest_ble_scans(const addon_manifest_t *m)
         return m->ble.scan;
     }
 
-    return addon_perm_ble_state_ok(&m->perms);  /* state or scan */
+    return addon_perm_ble_scan_ok(&m->perms);   /* ble.state alone does not scan */
 }

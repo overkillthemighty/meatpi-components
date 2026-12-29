@@ -83,6 +83,7 @@ portMUX_TYPE ble_mux = portMUX_INITIALIZER_UNLOCKED;
 static unsigned s_nsubs;                    /* subscriptions now           */
 static bool s_ctl;                          /* our controller scan runs    */
 static addon_ble_sp_t s_cur;                /* its parameters              */
+static uint32_t s_ctl_gen;                  /* +1 whenever we start the controller scan */
 static bool s_ctl_dup;                      /* its duplicate filter, for the
                                                host task                   */
 
@@ -99,6 +100,8 @@ uint32_t ble_errors[ADDON_MAX];
 
 /* ---- the host task's side: never blocks ------------------------------------ */
 
+static char s_why[160];                     /* a refusal's sentence, kept whole */
+
 static void post(void)
 {
     if (!__atomic_exchange_n(&ble_posted, true, __ATOMIC_ACQ_REL))
@@ -109,7 +112,7 @@ static void post(void)
 
 /* one subscription's share of a report */
 static void to_sub(scan_t *sc, const addon_ad_t *ad, const ble_manager_adv_t *a,
-                   bool ctl_dup)
+                   bool ctl_dup, uint32_t epoch)
 {
     addon_ble_rep_t rep;
 
@@ -118,12 +121,18 @@ static void to_sub(scan_t *sc, const addon_ad_t *ad, const ble_manager_adv_t *a,
         return;                         /* filtered before the table */
     }
 
-    /* each address once per scan, from software when the controller's
-       filter is off because another add-on wants every report */
-    if (addon_ble_sw_dup(sc->sp.dup_filter, ctl_dup) &&
-        !addon_seen_add(&sc->seen, a->addr, a->addr_type))
+    /* each address once per controller scan (on this build the scan
+       restarts by itself every few seconds), from software when the
+       controller's filter is off because another add-on wants every
+       report; a new scan empties the set */
+    if (addon_ble_sw_dup(sc->sp.dup_filter, ctl_dup))
     {
-        return;
+        (void)addon_seen_epoch(&sc->seen, epoch);
+
+        if (!addon_seen_add(&sc->seen, a->addr, a->addr_type))
+        {
+            return;
+        }
     }
 
     memcpy(rep.addr, a->addr, 6);
@@ -180,10 +189,12 @@ static void on_adv(const ble_manager_adv_t *a, void *ctx)
     addon_ad_parse(a->data, a->len, &ad);        /* once, for all of them */
 
     bool ctl_dup = __atomic_load_n(&s_ctl_dup, __ATOMIC_ACQUIRE);
+    uint32_t epoch = __atomic_load_n(&s_ctl_gen, __ATOMIC_ACQUIRE) +
+                     ble_manager_scan_restarts();
 
     for (unsigned k = 0; k < n; k++)
     {
-        to_sub(snap[k], &ad, a, ctl_dup);
+        to_sub(snap[k], &ad, a, ctl_dup, epoch);
     }
 
     portENTER_CRITICAL(&ble_mux);
@@ -271,6 +282,7 @@ static esp_err_t ctl_start(const addon_ble_sp_t *p)
     };
 
     __atomic_store_n(&s_ctl_dup, p->dup_filter, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&s_ctl_gen, 1, __ATOMIC_RELEASE);   /* a new scan: new sets */
 
     int64_t t0 = esp_timer_get_time();
     esp_err_t err = ble_manager_scan_start(OWNER, &bp, on_adv, NULL);
@@ -468,24 +480,28 @@ const char *addon_ble_start(addon_slot_t *s, const addon_ble_scan_cfg_t *c)
 
         if (err != ESP_OK)
         {
-            const char *why = ble_manager_scan_error();
-
+            /* the arbiter's sentence is in its buffer, which the put-back
+               below may write again */
+            snprintf(s_why, sizeof(s_why), "%s", ble_manager_scan_error());
             unpublish(sc);
-            release(sc);
+            heap_caps_free(sc);     /* never charged: no account here */
 
             /* a join that changed the scan put it back as it was */
-            if (was && ctl_start(&old) != ESP_OK)
+            bool back = was && ctl_start(&old) == ESP_OK;
+
+            if (addon_ble_join_failed(was, back) == ADDON_BLE_FAIL_END_ALL)
             {
                 end_all("it could not be put back");
             }
 
-            return why;
+            return s_why;
         }
     }
 
     addon_mem_account(&s->mem, 0, sizeof(scan_t));
     ble_reports[i] = 0;
     s_dropped[i] = 0;
+    ble_errors[i] = 0;                  /* the counts are of its last scan */
     return NULL;
 }
 

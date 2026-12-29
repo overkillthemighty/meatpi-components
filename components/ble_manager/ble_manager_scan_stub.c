@@ -82,6 +82,11 @@ bool ble_manager_scanning(char *owner, size_t len)
     return false;
 }
 
+uint32_t ble_manager_scan_restarts(void)
+{
+    return 0;
+}
+
 uint32_t ble_manager_scan_ext_dropped(void)
 {
     return 0;

@@ -137,7 +137,32 @@ bool addon_ble_sw_dup(bool sub_dup, bool controller_dup)
 
 void addon_seen_reset(addon_seen_t *s)
 {
+    uint32_t epoch = s->epoch;
+
     memset(s, 0, sizeof(*s));
+    s->epoch = epoch;
+}
+
+bool addon_seen_epoch(addon_seen_t *s, uint32_t epoch)
+{
+    if (s->epoch == epoch)
+    {
+        return false;
+    }
+
+    addon_seen_reset(s);
+    s->epoch = epoch;
+    return true;
+}
+
+addon_ble_fail_t addon_ble_join_failed(bool was_running, bool put_back_ok)
+{
+    if (!was_running)
+    {
+        return ADDON_BLE_FAIL_NOTHING;
+    }
+
+    return put_back_ok ? ADDON_BLE_FAIL_PUT_BACK : ADDON_BLE_FAIL_END_ALL;
 }
 
 bool addon_seen_add(addon_seen_t *s, const uint8_t addr[6], uint8_t addr_type)

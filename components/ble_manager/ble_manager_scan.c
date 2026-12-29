@@ -193,6 +193,11 @@ static bool log_due(int kind)
     return blm_scan_log_due(&last[kind], esp_timer_get_time() / 1000);
 }
 
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
 /* A scan that a wanted owner still holds can end under it: NimBLE aborts
    it to change the resolving list (reason BLE_HS_EPREEMPTED, a phone's
    identity stored), and on this build's controller an extended scan with
@@ -251,11 +256,6 @@ static void restart_cb(void *arg)
     {
         ended(gen);
     }
-}
-
-static uint32_t now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 static int disc_event(struct ble_gap_event *event, void *arg)
@@ -322,6 +322,11 @@ static int disc_event(struct ble_gap_event *event, void *arg)
     }
 
     return 0;
+}
+
+uint32_t ble_manager_scan_restarts(void)
+{
+    return __atomic_load_n(&s_restarts, __ATOMIC_RELAXED);
 }
 
 uint32_t ble_manager_scan_ext_dropped(void)
