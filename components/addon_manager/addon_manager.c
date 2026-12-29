@@ -224,7 +224,7 @@ static void stop_one(addon_slot_t *s, addon_reason_t why)
         addon_reg_stopped(s);
         addon_serial_stopped(s);
         addon_ble_stopped(s);
-        addon_publish_stopped(s);       /* 2026-12-29: its values go now */
+        addon_pub_release(s);           /* 2026-12-29: its values go now */
         (void)addon_vm_stop(s);
         addon_kv_close(s);
         s->restart_ms = 0;

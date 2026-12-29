@@ -98,4 +98,4 @@ void addon_bind_publish_register(struct bvm *vm);
 
 /** @p s stopped, crashed or was disabled (addon_run): what it published is
  *  cleared now, its list freed. */
-void addon_publish_stopped(addon_slot_t *s);
+void addon_pub_release(addon_slot_t *s);
