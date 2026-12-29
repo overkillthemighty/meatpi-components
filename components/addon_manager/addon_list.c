@@ -34,6 +34,7 @@
 #include "restart_tracker.h"
 
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 #include "addon_uninstall.h"
 
 static const char *TAG = "addon_manager";
@@ -72,6 +73,8 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->audits_dropped = s->audits_dropped;
         a->serial_errors = s->serial_errors;
         a->logger_dropped = s->logger_dropped;
+        addon_ble_info(addon_slot_index(s), &a->ble_scanning, &a->ble_reports,
+                       &a->ble_dropped, &a->ble_errors);
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

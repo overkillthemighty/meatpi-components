@@ -28,6 +28,7 @@
  *        stays whole JSON. Host-tested.
  */
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 #include "addon_disable.h"
 
 #include <stdarg.h>
@@ -117,6 +118,16 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     put(o, ",\"audits_dropped\":%u", (unsigned)a->audits_dropped);
     put(o, ",\"serial_errors\":%u", (unsigned)a->serial_errors);
     put(o, ",\"logger_dropped\":%u", (unsigned)a->logger_dropped);
+
+    if (addon_perm_ble_state_ok(&a->perms))
+    {
+        /* (2026-12-28) its Bluetooth scan: the counts are of its last scan */
+        put(o, ",\"ble\":{\"scanning\":%s,\"reports\":%u,\"dropped\":%u,"
+            "\"errors\":%u}", a->ble_scanning ? "true" : "false",
+            (unsigned)a->ble_reports, (unsigned)a->ble_dropped,
+            (unsigned)a->ble_errors);
+    }
+
     put(o, ",\"permissions\":[");
 
     char name[24];

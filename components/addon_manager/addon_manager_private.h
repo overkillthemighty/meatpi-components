@@ -190,7 +190,7 @@ typedef enum
 
 /** Grant permission @p name in @p p: `serial`, `serial:VID:PID` (1 to 4
  *  hex digits each), `values.read`, `events.read`, `store`, `secrets`,
- *  `logger`, `sd`.
+ *  `logger`, `sd`, `ble.state`, `ble.scan`.
  *  A name given twice is granted once. */
 addon_perm_result_t addon_perm_add(addon_perms_t *p, const char *name);
 

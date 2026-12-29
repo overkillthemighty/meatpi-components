@@ -47,6 +47,7 @@
 #include "restart_tracker.h"
 
 #include "addon_manager_private.h"
+#include "addon_ble.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
 
@@ -220,6 +221,7 @@ static void stop_one(addon_slot_t *s, addon_reason_t why)
     {
         addon_reg_stopped(s);
         addon_serial_stopped(s);
+        addon_ble_stopped(s);
         (void)addon_vm_stop(s);
         addon_kv_close(s);
         s->restart_ms = 0;
@@ -341,7 +343,8 @@ static TickType_t next_wait(void)
         return pdMS_TO_TICKS(10) + 1;
     }
 
-    if (addon_reg_actions_waiting() || addon_serial_waiting())
+    if (addon_reg_actions_waiting() || addon_serial_waiting() ||
+        addon_ble_waiting())
     {
         return 0;
     }
@@ -349,6 +352,11 @@ static TickType_t next_wait(void)
     if (addon_timers_next(&s_timers, &t) && t < due)
     {
         due = t;
+    }
+
+    if (addon_ble_due(&t) && t < due)
+    {
+        due = t;                        /* a report held back, an on_state */
     }
 
     for (size_t i = 0; i < s_n_slots; i++)
@@ -403,6 +411,7 @@ static void addon_task(void *arg)
             /* the rules' actions first: a rule waits on them */
             addon_reg_run_actions(stop_waiting);
             addon_serial_run(stop_waiting);
+            addon_ble_run(stop_waiting);
             run_due(addon_now_ms());
         }
     }
@@ -553,6 +562,7 @@ esp_err_t addon_manager_start(void)
         return ESP_FAIL;
     }
 
+    addon_ble_start_listening();        /* when an add-on holds a ble permission */
     ESP_LOGI(TAG, "%u add-on(s) found in " ADDON_ROOT, (unsigned)s_n_slots);
     return ESP_OK;
 }

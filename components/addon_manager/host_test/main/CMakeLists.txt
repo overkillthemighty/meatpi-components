@@ -22,6 +22,8 @@ idf_component_register(
          "test_uninstall.c"
          "test_disable.c"
          "test_disable_more.c"
+         "test_ble.c"
+         "test_ble_core.c"
          "${comp_dir}/addon_json.c"
          "${comp_dir}/addon_manifest.c"
          "${comp_dir}/addon_manifest_hooks.c"
@@ -39,6 +41,8 @@ idf_component_register(
          "${comp_dir}/addon_sd_core.c"
          "${comp_dir}/addon_settings_check.c"
          "${comp_dir}/addon_disable_core.c"
+         "${comp_dir}/addon_ble_parse.c"
+         "${comp_dir}/addon_ble_core.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )

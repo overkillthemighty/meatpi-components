@@ -124,6 +124,22 @@ void test_disable_list_restart_and_streak(void);
 void test_disable_flag_keeps_total_and_streak_apart(void);
 void test_disable_list_flag_on_a_refused_addon(void);
 
+void test_ble_parse_every_type(void);
+void test_ble_parse_128_and_lists(void);
+void test_ble_parse_malformed(void);
+void test_ble_parse_oversize_and_limits(void);
+void test_ble_uuid_text(void);
+void test_ble_filter_matching(void);
+void test_ble_filter_no_data(void);
+void test_ble_permissions(void);
+void test_ble_list_fields(void);
+void test_ble_queue_order_and_latest(void);
+void test_ble_queue_full_drops(void);
+void test_ble_queue_order_survives_a_wrap(void);
+void test_ble_rate_limit(void);
+void test_ble_rate_bounds(void);
+void test_ble_state_coalescing(void);
+
 void setUp(void)
 {
 }
@@ -227,5 +243,20 @@ void app_main(void)
     RUN_TEST(test_disable_list_restart_and_streak);
     RUN_TEST(test_disable_flag_keeps_total_and_streak_apart);
     RUN_TEST(test_disable_list_flag_on_a_refused_addon);
+    RUN_TEST(test_ble_parse_every_type);
+    RUN_TEST(test_ble_parse_128_and_lists);
+    RUN_TEST(test_ble_parse_malformed);
+    RUN_TEST(test_ble_parse_oversize_and_limits);
+    RUN_TEST(test_ble_uuid_text);
+    RUN_TEST(test_ble_filter_matching);
+    RUN_TEST(test_ble_filter_no_data);
+    RUN_TEST(test_ble_permissions);
+    RUN_TEST(test_ble_list_fields);
+    RUN_TEST(test_ble_queue_order_and_latest);
+    RUN_TEST(test_ble_queue_full_drops);
+    RUN_TEST(test_ble_queue_order_survives_a_wrap);
+    RUN_TEST(test_ble_rate_limit);
+    RUN_TEST(test_ble_rate_bounds);
+    RUN_TEST(test_ble_state_coalescing);
     UNITY_END();
 }

@@ -12,6 +12,10 @@ idf_component_register(
          "addon_bind_serial.c"
          "addon_serial.c"
          "addon_sbuf.c"
+         "addon_ble.c"
+         "addon_ble_parse.c"
+         "addon_ble_core.c"
+         "addon_bind_ble.c"
          "addon_http.c"
          "addon_http_json.c"
          "addon_reg.c"
@@ -50,11 +54,13 @@ idf_component_register(
     # an add-on's folder on the card; external_storage: whether the card is
     # mounted (the `sd` permission);
     # ext_manager: the boot hooks; http_server_manager: GET /api/addons;
+    # ble_manager: the scan arbiter and the link state (`ble.*`, 2026-12-28);
     # the helpers: rtc_manager (clock), security_log (audit), mbedtls
     # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   external_storage
                   http_server_manager log_manager esp_timer esp_http_server
+                  ble_manager
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
 )
 ext_manager_register_extension(addon_manager)

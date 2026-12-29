@@ -1,0 +1,230 @@
+/*
+ * This file is part of the MeatPi components project.
+ *
+ * Copyright (C) 2022-2026 MeatPi Electronics.
+ * Written by Ali Slim <ali@meatpi.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file addon_ble.h
+ * @brief Bluetooth for add-ons, v1 (2026-12-28): link state and one passive
+ *        scan. Permissions `ble.state` and `ble.scan`; the Berry module
+ *        `ble` is addon_bind_ble.c, the scan's glue addon_ble.c. The pure
+ *        parts are host-tested: the advertising-data parser and the UUID
+ *        text (addon_ble_parse.c), the filter, the report queue and the
+ *        delivery rate (addon_ble_core.c).
+ *
+ * The NimBLE host task calls on_adv() for every report: it parses, filters
+ * and puts the report in a small PSRAM table (a report of an address the
+ * table holds replaces it: the latest wins), then wakes addon_run, which
+ * delivers at most `max_rate` a second to Berry. The host task never waits
+ * on an add-on.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "addon_manager_private.h"
+
+/* ---- UUIDs and the advertising payload (addon_ble_parse.c, pure) -------- */
+
+/** A UUID as 128 bits in the order on the air (least significant byte
+ *  first); 16 and 32 bit UUIDs are expanded onto the Bluetooth base. */
+typedef struct
+{
+    uint8_t b[16];
+} addon_uuid_t;
+
+#define ADDON_UUID_TEXT_MAX 37  /* 36 + NUL                              */
+
+/** @p raw of 2, 4 or 16 bytes (as on the air) as a UUID. false: other size. */
+bool addon_uuid_expand(const uint8_t *raw, size_t n, addon_uuid_t *out);
+
+/** "180F" (4 hex), "0000180F" (8 hex), or the 36 characters
+ *  8-4-4-4-12 (32 hex without dashes too), any case. */
+bool addon_uuid_parse(const char *text, addon_uuid_t *out);
+
+/** The shortest text: "180F" for a 16 bit one, 8 upper case hex for a 32
+ *  bit one, else 8-4-4-4-12 in lower case. */
+void addon_uuid_format(const addon_uuid_t *u, char *out, size_t cap);
+
+#define ADDON_AD_MAX        31  /* a legacy payload; the parser takes no more */
+#define ADDON_AD_UUIDS_MAX  8   /* kept of a payload's UUIDs                */
+#define ADDON_AD_SVC_MAX    4   /* kept of its service data                 */
+
+typedef struct
+{
+    bool         has_flags;
+    uint8_t      flags;
+    bool         has_name;
+    bool         name_complete;     /* a complete name wins over a short one */
+    uint8_t      name_off, name_len;
+    uint8_t      n_uuids;           /* every UUID list, expanded             */
+    addon_uuid_t uuid[ADDON_AD_UUIDS_MAX];
+    uint8_t      n_svc;             /* service data: the UUID and where the
+                                       bytes are (offset into the payload)   */
+    struct
+    {
+        addon_uuid_t uuid;
+        uint8_t      off, len;
+    } svc[ADDON_AD_SVC_MAX];
+    bool         has_mfg;           /* manufacturer data, company id first   */
+    uint8_t      mfg_off, mfg_len;
+} addon_ad_t;
+
+/** Read the AD structures of @p d (@p len bytes, at most ADDON_AD_MAX are
+ *  looked at). A zero length ends it, a structure that runs past the end is
+ *  dropped with the rest, a list whose length does not fit its UUID size
+ *  keeps the whole UUIDs, manufacturer data under 2 bytes is skipped. */
+void addon_ad_parse(const uint8_t *d, size_t len, addon_ad_t *out);
+
+/* ---- the filter (addon_ble_core.c, pure) --------------------------------- */
+
+#define ADDON_BLE_F_UUIDS   4
+#define ADDON_BLE_PREFIX    15  /* name_prefix: 15 characters at most       */
+
+typedef struct
+{
+    uint8_t      n_uuids;           /* any of them                           */
+    addon_uuid_t uuid[ADDON_BLE_F_UUIDS];
+    int32_t      mfg;               /* a company id (0..65535), -1: any      */
+    uint8_t      prefix_len;        /* 0: any name                           */
+    char         prefix[ADDON_BLE_PREFIX + 1];
+    bool         has_rssi;
+    int8_t       rssi_min;
+} addon_ble_filter_t;
+
+void addon_ble_filter_init(addon_ble_filter_t *f);
+
+/** Every filter that is set must match (the UUIDs: any one of them, in a
+ *  UUID list or as service data); none set: every report. @p raw is the
+ *  payload @p ad was read from. */
+bool addon_ble_match(const addon_ble_filter_t *f, const addon_ad_t *ad,
+                     const uint8_t *raw, int8_t rssi);
+
+/* ---- the report table and the delivery rate (pure) ----------------------- */
+
+#define ADDON_BQ_SLOTS      16
+#define ADDON_BLE_RATE_DEF  10
+#define ADDON_BLE_RATE_MAX  20
+#define ADDON_BLE_STATE_GAP_MS 100  /* on_state: one call per 100 ms     */
+
+typedef struct
+{
+    uint8_t addr[6];
+    uint8_t addr_type;
+    int8_t  rssi;
+    uint8_t len;
+    uint8_t data[ADDON_AD_MAX];
+    uint8_t event_type;
+} addon_ble_rep_t;
+
+typedef struct
+{
+    addon_ble_rep_t rep[ADDON_BQ_SLOTS];
+    uint32_t        seq[ADDON_BQ_SLOTS];    /* arrival order of a held one  */
+    bool            used[ADDON_BQ_SLOTS];
+    uint32_t        next_seq;
+} addon_bq_t;
+
+typedef enum
+{
+    ADDON_BQ_NEW = 0,       /* kept in a free place                         */
+    ADDON_BQ_REPLACED,      /* an address the table holds: the latest kept  */
+    ADDON_BQ_FULL,          /* every place holds another address: dropped   */
+} addon_bq_put_t;
+
+void addon_bq_reset(addon_bq_t *q);
+addon_bq_put_t addon_bq_put(addon_bq_t *q, const addon_ble_rep_t *r);
+
+/** The oldest held report into @p out. false: none. */
+bool addon_bq_take(addon_bq_t *q, addon_ble_rep_t *out);
+bool addon_bq_pending(const addon_bq_t *q);
+
+typedef struct
+{
+    int64_t  last_ms;       /* 0: never used                               */
+    uint32_t milli_tokens;
+} addon_brate_t;
+
+/** A report may be delivered at @p now_ms (@p per_s a second, 1 to
+ *  ADDON_BLE_RATE_MAX; bursts of a second's worth), and is counted. */
+bool addon_brate_take(addon_brate_t *r, int64_t now_ms, unsigned per_s);
+
+/** Milliseconds until a report may be delivered (0: now). */
+uint32_t addon_brate_wait_ms(const addon_brate_t *r, int64_t now_ms,
+                             unsigned per_s);
+
+/** Milliseconds until on_state may be called again, @p last_ms being its
+ *  last call (0: never). */
+uint32_t addon_ble_state_wait_ms(int64_t last_ms, int64_t now_ms);
+
+/* ---- the scan of an add-on (addon_ble.c, device) --------------------------- */
+
+typedef struct
+{
+    uint16_t           interval_ms;     /* 0: the default                  */
+    uint16_t           window_ms;       /* 0: the default                  */
+    addon_ble_filter_t filter;
+    uint8_t            max_rate;        /* reports a second, 1..20         */
+} addon_ble_scan_cfg_t;
+
+/** Start @p s's scan. NULL, or the sentence of why not (the arbiter's, or
+ *  "no memory for the scan"). A second scan of its own is refused too. */
+const char *addon_ble_start(addon_slot_t *s, const addon_ble_scan_cfg_t *c);
+
+/** End @p s's scan. false: it had none. */
+bool addon_ble_stop(addon_slot_t *s);
+
+/** @p s stops, crashes or goes: its scan ends and its handlers are
+ *  forgotten, nothing called (before its VM is deleted). */
+void addon_ble_stopped(addon_slot_t *s);
+
+/** The link state's map, as ble.state() returns it. */
+void addon_ble_push_state(struct bvm *vm);
+
+/** Handler @p key ("state", "adv") set to the value at @p arg (0: none). */
+void addon_ble_handler(struct bvm *vm, addon_slot_t *s, const char *key,
+                       int arg);
+
+/** A W line of @p s about its scan, one in 10 s at most. */
+void addon_ble_note(addon_slot_t *s, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
+/** At addon_manager_start: listens to ble_manager when an add-on holds a
+ *  ble permission. */
+void addon_ble_start_listening(void);
+
+/** Whether addon_ble_run() has work now; the time of the next work later
+ *  (false: none); deliveries and on_state calls (addon_run). */
+bool addon_ble_waiting(void);
+bool addon_ble_due(int64_t *due_ms);
+void addon_ble_run(bool (*stop_waits)(void));
+
+/** For GET /api/addons: @p slot's scan (the counts are of its last scan). */
+void addon_ble_info(uint8_t slot, bool *scanning, uint32_t *reports,
+                    uint32_t *dropped, uint32_t *errors);
+
+void addon_bind_ble_register(struct bvm *vm);
+extern const char ADDON_BLE_MAP[];
+
+/* the permission words (addon_perm.c) */
+bool addon_perm_ble_state_ok(const addon_perms_t *p);   /* state or scan   */
+bool addon_perm_ble_scan_ok(const addon_perms_t *p);
