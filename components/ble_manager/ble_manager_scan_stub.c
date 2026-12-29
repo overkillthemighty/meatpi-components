@@ -45,6 +45,10 @@ void blm_scan_host_reset(void)
 {
 }
 
+void blm_scan_host_synced(void)
+{
+}
+
 bool blm_gatt_synced(void)
 {
     return true;

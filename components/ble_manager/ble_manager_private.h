@@ -510,6 +510,7 @@ void blm_scan_init(void);
 void blm_scan_stack_down(void);
 void blm_scan_stack_up(void);       /* the stack is brought up again          */
 void blm_scan_host_reset(void);     /* the host reset: the controller's scan is gone */
+void blm_scan_host_synced(void);    /* the host synced: a scan held over a reset restarts */
 void blm_state_changed(void);
 
 /** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
