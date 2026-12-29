@@ -58,8 +58,9 @@ extern "C" {
  *   2026-10-28  138 of 144 with the chip firmware route (issue #1023); the
  *               wire tools and the CAN self-test add four more: 160.
  *   2026-12-04  153 in use; the four routes of the login would leave 3
- *               free: 176. */
-#define HSM_MAX_BUFFERED_URIS 176
+ *               free: 176.
+ *   2026-12-28  175 in use (settings page and Bluetooth routes), 1 free: 192. */
+#define HSM_MAX_BUFFERED_URIS 192
 #define HSM_PATH_MAX 192
 
 /* The server task's stack (2026-10-31): 12 KB in PSRAM by default
