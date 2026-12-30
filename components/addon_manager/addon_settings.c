@@ -54,6 +54,7 @@
 #include "settings_manager.h"
 
 #include "addon_tramp.h"
+#include "addon_restart.h"
 
 #define ADDON_SETTINGS_VERSION 1
 
@@ -211,7 +212,9 @@ esp_err_t addon_settings_apply(uint8_t slot, const cJSON *settings)
         const addon_setting_decl_t *d = &h->setting[k];
         const cJSON *it = cJSON_GetObjectItemCaseSensitive(settings, d->key);
 
-        /* at boot, before addon_run exists: nothing reads the text now */
+        /* at boot, before addon_run exists, or from addon_settings_reload()
+           with the VM stopped (addon_run, the only reader: settings() runs
+           there too): nothing reads the text now */
         v = s->set[k];
         addon_setval_default(h, d, &v);
 
@@ -237,4 +240,41 @@ esp_err_t addon_settings_apply(uint8_t slot, const cJSON *settings)
     }
 
     return ESP_OK;
+}
+
+/* 2026-12-29: restart of one add-on (addon_restart.c). Its own start is its
+   boot, so the saved values are read again here, never applied by
+   settings_manager at runtime (Coding Standard 4.2). Only on addon_run with
+   the VM stopped: the string buffers are not read concurrently. */
+esp_err_t addon_settings_reload(uint8_t slot)
+{
+    const addon_slot_t *s = addon_slot(slot);
+    const char *name = addon_settings_name(slot);
+    cJSON *obj = NULL;
+
+    if (s == NULL || name[0] == '\0')
+    {
+        return ESP_OK;                  /* no settings declared */
+    }
+
+    esp_err_t err = settings_manager_get(name, &obj);
+
+    if (err == ESP_OK && obj != NULL)
+    {
+        err = addon_settings_apply(slot, obj);
+    }
+    else if (err == ESP_OK)
+    {
+        err = ESP_FAIL;
+    }
+
+    cJSON_Delete(obj);
+
+    if (err != ESP_OK)
+    {
+        ESP_LOGW(TAG, "%s: its settings could not be read again: it keeps "
+                 "the ones it had", s->man.id);
+    }
+
+    return err;
 }

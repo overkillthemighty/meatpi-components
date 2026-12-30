@@ -685,6 +685,8 @@ to PSRAM).
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
+| `POST /api/addons/<id>/restart` | restart one add-on, its settings read again (2026-12-29; below); `addon_restart.c`, dispatched by the wildcard POST route of `addon_http_register()` |
+| `addon_manager_restart(slot)` | the engine's end of it: same handshake and waits as the uninstall and the disable; `ESP_ERR_INVALID_STATE` without the task or while another change is under way |
 | `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install.c`, dispatched by the wildcard POST route of `addon_http_register()` |
 | `addon_install_recover()` | boot, before the folder scan: finish or undo an interrupted install (`.old_<id>`, `.inst`; `addon_install_recover.c`) |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
@@ -778,8 +780,9 @@ disabled. Same sign-in as `GET /api/addons`. Refusals, as `{"error":"..."}`:
 
 The page reads `ui.json`, the settings values (`GET /api/settings/addon_<id>`)
 and the schema (`.../schema`, for min, max and maxLength). Save sends the
-whole section, then offers a restart: an add-on reads its settings when it
-starts.
+whole section, then offers to restart the add-on (a `running`, `crashed` or
+`stopped` one; `POST .../restart`, above) or, for any other state, the WiCAN: an
+add-on reads its settings when it starts.
 
 ```json
 {
@@ -927,9 +930,44 @@ stopped) and `auto unsaved` (the engine's disable, flag not written: off
 until the next boot). Only an enable or a disable that changed something is
 recorded.
 
-**A settings change on a running add-on takes effect after a restart**: a
+**A settings change on a running add-on takes effect when the add-on starts
+again**, by `POST /api/addons/<id>/restart` (below) or a restart of the WiCAN: a
 `PUT /api/settings/addon_<id>` is saved at once and answers
 `pending_reboot:true`; the add-on keeps the values it started with.
+
+### Restarting one add-on (2026-12-29)
+
+`POST /api/addons/<id>/restart` (same sign-in as the disable and enable
+routes) stops the add-on's VM, gives back its serial port, Bluetooth scan,
+published values and store, reads its settings section `addon_<id>` again
+from settings_manager, and starts it again, on the `addon_run` task, with
+the same handshake and waits as an uninstall or a disable. The crash
+counters are not changed, and a crash restart that was waiting (10 s) is
+cleared. Settings never apply at runtime (Coding Standard 4.2: `on_apply`
+runs once at boot, and there is no new hook): an add-on's own start is that
+add-on's boot, so the restart reads the saved values itself; if they cannot
+be read it keeps the ones it had, with one W line. It restarts when the
+state is `running`, `crashed` (also while it waits for its crash restart)
+or `stopped` (not a stop for sleep, not a replaced folder).
+
+| Status | Answer |
+|---|---|
+| `200` | `{"id":"<id>","state":"<state after>","restart_needed":false}` |
+| `400` | `id must be 1 to 15 of a-z, 0-9 and _` |
+| `404` | `no add-on with this id` |
+| `409` | `the add-on is turned off: turn it on, then restart the WiCAN` (disabled by the user, by crashes, or the stop until the next boot) |
+| `409` | `the add-on is uninstalled: it is gone after the next restart` |
+| `409` | `the add-on was updated: restart the WiCAN to start the new version` |
+| `409` | `the add-on was not started at boot: restart the WiCAN` (`invalid`, `loaded`, `skipped`, `enabled`, or no `addon_run` task) |
+| `409` | `the add-ons are stopped for sleep` |
+| `409` | `another add-on is being uninstalled or disabled: try again` (a change is under way) |
+| `500` | `the add-on did not restart in time: try again`; `the add-on could not be asked to restart: try again` (never queued) |
+
+The state is looked at again on `addon_run` before anything stops: a state
+that changed after the HTTP check answers `409` with its sentence and does
+nothing. The security log word is `restarted` (over `http`, only for a
+restart that happened), and the I line is `<id> restarted by request
+(settings read again)`. The pure check is `addon_restart_core.c`.
 
 ### Installing a package (.wca), 2026-12-29
 
@@ -1181,7 +1219,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (173 tests, under AddressSanitizer and
+`host_test/` (181 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1435,3 +1473,15 @@ rate at 20, 10, 7, 3 and 1 a second, the bounds 1 and 20, a clock that stood sti
 went back), the options of `ble.scan` (every range at its edges and one past it with its sentence, the window past the interval, more than 4 UUIDs, a 16 character prefix, a wrong kind: a fraction, `dup_filter`), the check that a scan is still the owner's after Bluetooth went off, and that every refusal sentence comes whole into the W line (the line of `addon_warn` is 192 characters, it was 96) and the 100 ms of `on_state`. The binding, the callback and the
 deliveries run on the device (no Berry here); the `ble` stand-in for the PC
 harness is the add-on repo's.
+
+Restart of one add-on (2026-12-29, `test_restart.c` 8 tests): the states that
+may restart (running, crashed with either reason, stopped), each refusal
+with its exact sentence (turned off by the user, by crashes and until the
+next boot, and the engine's disable in flight; removed, also over a flag;
+a replaced folder on a running, crashed and stopped add-on; invalid, loaded,
+skipped and enabled, and any state with no task; stopped for sleep, said
+before a replaced mark and only for a stopped one), every state of the
+engine against its one answer, the route `/restart` (with a query, and
+`restarts` and `restart/x` refused), the audit word `restarted` and the
+answer's JSON. The task's stop and start, the settings read again and the
+HTTP handler run on the device.

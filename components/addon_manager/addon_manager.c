@@ -51,6 +51,7 @@
 #include "addon_uninstall.h"
 #include "addon_disable.h"
 #include "addon_publish.h"
+#include "addon_restart.h"
 #include "addon_wca.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
@@ -69,6 +70,7 @@ typedef enum
     ADDON_MSG_SERIAL,                   /* the serial port (addon_serial.c) */
     ADDON_MSG_REMOVE,                   /* uninstall: stop one (slot)     */
     ADDON_MSG_DISABLE,                  /* disable: stop one (slot)       */
+    ADDON_MSG_RESTART,                  /* restart one add-on (slot)      */
 } addon_msg_kind_t;
 
 typedef struct
@@ -251,7 +253,7 @@ static esp_err_t on_entry(const char *name, bool is_dir, size_t size,
 /* ---- the task ----------------------------------------------------------- */
 
 /* the VM, the port and the store of @p s given back (addon_run only) */
-static void stop_one(addon_slot_t *s, addon_reason_t why)
+void addon_stop_one(addon_slot_t *s, addon_reason_t why)
 {
     if (s->vm != NULL || s->state == ADDON_STATE_CRASHED)
     {
@@ -270,7 +272,7 @@ static void stop_all(addon_reason_t why)
 {
     for (size_t i = 0; i < s_n_slots; i++)
     {
-        stop_one(&s_slots[i], why);
+        addon_stop_one(&s_slots[i], why);
     }
 }
 
@@ -279,7 +281,7 @@ static void stop_all(addon_reason_t why)
    restart */
 static void remove_one(addon_slot_t *s)
 {
-    stop_one(s, ADDON_REASON_NONE);
+    addon_stop_one(s, ADDON_REASON_NONE);
     s->restart_ms = 0;
     addon_set_state(s, ADDON_STATE_REMOVED, ADDON_REASON_NONE,
                     "uninstalled: restart to free the slot");
@@ -300,36 +302,12 @@ static void disable_one(addon_slot_t *s)
         memcpy(detail, s->detail, sizeof(detail));
     }
 
-    stop_one(s, ADDON_REASON_NONE);
+    addon_stop_one(s, ADDON_REASON_NONE);
     s->restart_ms = 0;
     addon_lock();
     s->off_by = ADDON_OFF_USER;         /* its flag is written already */
     addon_unlock();
     addon_set_state(s, ADDON_STATE_DISABLED, why, detail);
-}
-
-/* 2026-12-29: an upgrade replaced the folder: the old VM may run on, but a
-   start or a restart would read the new files before the restart the
-   install asked for. Stopped, not crashed: nothing counts */
-bool addon_park_replaced(addon_slot_t *s)
-{
-    char ver[ADDON_VERSION_LEN];
-    char detail[ADDON_DETAIL_LEN];
-
-    addon_lock();
-    memcpy(ver, s->replaced, sizeof(ver));
-    addon_unlock();
-
-    if (ver[0] == '\0')
-    {
-        return false;
-    }
-
-    snprintf(detail, sizeof(detail), ADDON_WCA_FMT_REPLACED, ver);
-    s->restart_ms = 0;
-    addon_set_state(s, ADDON_STATE_STOPPED, ADDON_REASON_NONE, detail);
-    ESP_LOGI(TAG, "%s: %s", s->man.id, detail);
-    return true;
 }
 
 /* the engine's end of addon_manager_remove() and addon_manager_disable() */
@@ -338,6 +316,10 @@ static void retire_one(addon_slot_t *s, uint8_t kind)
     if (kind == ADDON_MSG_DISABLE)
     {
         disable_one(s);
+    }
+    else if (kind == ADDON_MSG_RESTART)
+    {
+        addon_restart_one(s);           /* 2026-12-29, addon_restart.c */
     }
     else
     {
@@ -360,7 +342,7 @@ bool addon_mgr_stop_wanted(void)
 
 /* 2026-12-29: the replaced check and the start's file reads under the
    folder lock (recursive): a swap cannot land between them */
-static void start_unless_replaced(addon_slot_t *s)
+void addon_start_unless_replaced(addon_slot_t *s)
 {
     addon_folder_lock();
 
@@ -399,7 +381,7 @@ static void run_due(int64_t now)
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
             s->restart_ms <= now && !stop_waiting())
         {
-            start_unless_replaced(s);
+            addon_start_unless_replaced(s);
         }
     }
 }
@@ -454,7 +436,7 @@ static void addon_task(void *arg)
     {
         if (s_slots[i].state == ADDON_STATE_LOADED && !stop_waiting())
         {
-            start_unless_replaced(&s_slots[i]);
+            addon_start_unless_replaced(&s_slots[i]);
         }
     }
 
@@ -473,7 +455,8 @@ static void addon_task(void *arg)
                 (void)xSemaphoreGive(s_done);
             }
             else if ((msg.kind == ADDON_MSG_REMOVE ||
-                      msg.kind == ADDON_MSG_DISABLE) && msg.slot < s_n_slots)
+                      msg.kind == ADDON_MSG_DISABLE ||
+                      msg.kind == ADDON_MSG_RESTART) && msg.slot < s_n_slots)
             {
                 retire_one(&s_slots[msg.slot], msg.kind);
                 s_rm_pending = false;
@@ -503,7 +486,13 @@ static esp_err_t retire(uint8_t slot, uint8_t kind)
 
     if (s_task == NULL)
     {
-        /* no task (no add-on ran, or recovery mode): nothing to stop */
+        /* no task (no add-on ran, or recovery mode): nothing to stop; and
+           nothing that ran to restart */
+        if (kind == ADDON_MSG_RESTART)
+        {
+            return ESP_ERR_INVALID_STATE;
+        }
+
         retire_one(s, kind);
         return ESP_OK;
     }
@@ -551,6 +540,17 @@ esp_err_t addon_manager_remove(uint8_t slot)
 esp_err_t addon_manager_disable(uint8_t slot)
 {
     return retire(slot, ADDON_MSG_DISABLE);
+}
+
+/* 2026-12-29: one add-on restarted, see addon_restart.h */
+esp_err_t addon_manager_restart(uint8_t slot)
+{
+    return retire(slot, ADDON_MSG_RESTART);
+}
+
+bool addon_manager_has_task(void)
+{
+    return s_task != NULL;
 }
 
 bool addon_manager_busy(void)

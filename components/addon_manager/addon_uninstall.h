@@ -46,6 +46,7 @@ typedef enum
     ADDON_ROUTE_ENABLE,         /* /api/addons/<id>/enable                   */
     ADDON_ROUTE_UI,             /* /api/addons/<id>/ui (2026-12-28, GET)     */
     ADDON_ROUTE_INSTALL,        /* /api/addons/install (2026-12-29, POST)   */
+    ADDON_ROUTE_RESTART,        /* /api/addons/<id>/restart (2026-12-29, POST) */
 } addon_route_t;
 
 typedef enum
@@ -153,7 +154,7 @@ void addon_slot_replaced(const char *id, const char *version);
 bool addon_slot_version(const char *id, char *out, size_t cap);
 
 /** If @p s's folder was replaced: it is set stopped with the sentence and
- *  no restart planned. @return true then (addon_manager.c, addon_run). */
+ *  no restart planned. @return true then (addon_restart.c, addon_run). */
 bool addon_park_replaced(addon_slot_t *s);
 
 /** GET /api/addons/<id>/ui: streams ui.json (addon_ui.c). */

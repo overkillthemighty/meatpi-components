@@ -156,6 +156,7 @@ typedef enum
     ADDON_AUDIT_PARTLY_REMOVED, /* files gone, its settings or a file stayed */
     ADDON_AUDIT_DISABLE_UNSAVED, /* stopped, the flag was not written       */
     ADDON_AUDIT_AUTO_UNSAVED,   /* the engine's disable, flag not written    */
+    ADDON_AUDIT_RESTARTED,      /* 2026-12-29: one add-on restarted by a user */
 } addon_audit_t;
 
 /** The detail of a SECURITY_LOG_ADDON_STATE record: `<id> <what>`.

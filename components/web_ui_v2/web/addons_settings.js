@@ -8,8 +8,11 @@
    "The settings page (ui.json)"; 404 = none, the page then lists the schema's
    fields by key), GET /api/settings/addon_<id> (values) and its /schema (types
    and limits). Save sends the WHOLE section (a PUT replaces it: GET, merge,
-   PUT); the add-on reads its settings at its start, so the page then offers a
-   restart. The field kinds are in addons_fields.js (loaded when this opens). */
+   PUT); the add-on reads its settings at its start, so the page then offers
+   to restart the add-on (2026-12-29: POST /api/addons/<id>/restart, when its
+   state is running, crashed or stopped), else to restart the WiCAN, which is
+   also the fallback when the add-on's restart is refused. The field kinds are
+   in addons_fields.js (loaded when this opens). */
 (()=>{
 const enc=encodeURIComponent;
 const CSS=`
@@ -225,11 +228,30 @@ PAGES.__addonsettings=async(view,a,o)=>{
     if(g&&g.adv)openAdv(true);
     f.el.scrollIntoView({block:"center",behavior:"smooth"});
   };
-  const saved=()=>banner("info","check",h("b",{},"Saved. "),
-    "Restart the WiCAN to apply. ",
-    h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
-      if(await confirmModal("Restart the WiCAN now? It is back in about 15 seconds.",
-        "Restart"))await restartNow();}},"Restart"));
+  const nm=a.name||id;
+  /* 2026-12-29: the states the engine restarts one add-on in */
+  const restartable=a.state==="running"||a.state==="crashed"||a.state==="stopped";
+  const wicanBtn=()=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
+    if(await confirmModal("Restart the WiCAN now? It is back in about 15 seconds.",
+      "Restart"))await restartNow();}},"Restart");
+  const saved=()=>{
+    if(!restartable)return banner("info","check",h("b",{},"Saved. "),
+      "Restart the WiCAN to apply. ",wicanBtn());
+    const btn=h("button",{class:"btn sm",style:"margin-left:8px"},"Restart "+nm);
+    btn.onclick=async()=>{
+      btn.disabled=true;
+      try{
+        await api("/api/addons/"+enc(id)+"/restart",{method:"POST"});
+        msg.replaceChildren(banner("info","check",nm+" restarted with the new settings."));
+      }catch(e){
+        msg.replaceChildren(banner("crit","alert",
+          (e.message||"The add-on did not restart")+". Restart the WiCAN to apply. ",
+          wicanBtn()));
+      }
+    };
+    return banner("info","check",h("b",{},"Saved. "),
+      "Restart "+nm+" to use the new settings. ",btn);
+  };
   const save=async()=>{
     msg.replaceChildren();
     const {bad,first}=errorsOf();

@@ -270,6 +270,7 @@ size_t addon_state_detail(char *buf, size_t cap, const char *id,
         [ADDON_AUDIT_PARTLY_REMOVED] = "partly removed",
         [ADDON_AUDIT_DISABLE_UNSAVED] = "disable unsaved",
         [ADDON_AUDIT_AUTO_UNSAVED] = "auto unsaved",
+        [ADDON_AUDIT_RESTARTED] = "restarted",
     };
     int w = snprintf(buf, cap, "%s %s", id, WORDS[what]);
 

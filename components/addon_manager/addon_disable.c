@@ -41,6 +41,7 @@
  */
 #include "addon_disable.h"
 #include "addon_wca.h"
+#include "addon_restart.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -429,7 +430,8 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
         return addon_install_handler(req);
     }
 
-    if (route != ADDON_ROUTE_DISABLE && route != ADDON_ROUTE_ENABLE)
+    if (route != ADDON_ROUTE_DISABLE && route != ADDON_ROUTE_ENABLE &&
+        route != ADDON_ROUTE_RESTART)
     {
         return addon_send_error(req, "404 Not Found", "no such route");
     }
@@ -437,6 +439,12 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
     if (!addon_id_ok(id))
     {
         return addon_send_error(req, "400 Bad Request", ADDON_ERR_ID);
+    }
+
+    /* 2026-12-29: restart one add-on, addon_restart.c */
+    if (route == ADDON_ROUTE_RESTART)
+    {
+        return addon_restart_handler(req, id);
     }
 
     addon_op_t op = (route == ADDON_ROUTE_DISABLE) ? ADDON_OP_DISABLE

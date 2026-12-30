@@ -11,7 +11,9 @@
    POST /api/addons/install (2026-12-29: the body is a .wca package, raw;
    {installed,version,name,upgrade,from,settings,restart_needed});
    POST /api/addons/<id>/disable and /enable (2026-12-24: {id,state,
-   restart_needed}). Errors come back as {"error":"..."}.
+   restart_needed}); POST /api/addons/<id>/restart (2026-12-29: one add-on
+   stops and starts again with its settings read again; {id,state,
+   restart_needed:false}). Errors come back as {"error":"..."}.
    2026-12-28: a Settings button on each row opens the add-on's settings page
    (addons_settings.js, loaded on demand: GET /api/addons/<id>/ui).
    Text goes in through h() as text nodes, so ids are never parsed as HTML. */
@@ -111,6 +113,13 @@ PAGES.__addons=async(view,sub)=>{
     }catch(e){fail(e);}
     await paint();
   };
+  const restartOne=async(a)=>{
+    try{
+      await api("/api/addons/"+enc(a.id)+"/restart",{method:"POST"});
+      toast(a.id+" restarted","ok");
+    }catch(e){fail(e);}
+    await paint();
+  };
   const ask=(a)=>modal({title:"Uninstall "+a.id+"?",
     body:"Keep its settings if you may install it again later. Delete them to remove every trace. "+
       "Either way the add-on stops now.",
@@ -138,6 +147,11 @@ PAGES.__addons=async(view,sub)=>{
         title:off||bad?"Let it start again after a restart":
           "Stop it and keep it off, also after a restart. Its files and settings stay.",
         onclick:()=>toggle(a,off||bad)},off||bad?"Enable":"Disable"),
+      /* 2026-12-29: the states the engine restarts one add-on in */
+      a.state==="running"||a.state==="crashed"||a.state==="stopped"?
+        h("button",{class:"btn sm",
+          title:"Stop it and start it again, reading its settings again",
+          onclick:()=>restartOne(a)},"Restart"):"",
       a.state==="invalid"?"":h("button",{class:"btn sm",
         title:"Change this add-on's settings",
         onclick:()=>{location.hash="#/addons/"+enc(a.id);}},"Settings"),
