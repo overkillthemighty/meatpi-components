@@ -44,34 +44,68 @@
 
 static const char *TAG = "ble_manager";
 
-static void force_links(uint8_t status)
+/* A forced end (2026-12-30): runs on the host task, the one task that runs the
+   requests of a link, so it cannot race one (it ran on the caller's task and
+   could pop and free the same request as the host did). @p owner NULL: every
+   link. A connect in progress is cancelled in the controller and its
+   connect-failed event frees the slot and resumes the scan; @p hard frees it
+   at once instead (the host is going or gone, or the cancel found nothing to
+   cancel). */
+typedef struct
 {
+    char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+    bool all;
+    bool hard;
+    uint8_t status;
+} force_t;
+
+static void force_links(void *arg)
+{
+    const force_t *f = arg;
+
     for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
     {
         blm_cen_link_t *l = LINK(i);
         ble_manager_cev_t ev = { 0 };
         uint8_t st;
         uint16_t conn;
+        bool mine;
 
         blm_cen_lock();
         st = l->state;
         conn = l->conn;
+        mine = st != BLM_CL_FREE && (f->all || strcmp(l->owner, f->owner) == 0);
 
-        if (st != BLM_CL_FREE)
+        if (mine)
         {
             l->ending = true;
+
+            if (l->cause == 0)
+            {
+                l->cause = f->status;
+            }
+
+            if (st == BLM_CL_CONNECTING)
+            {
+                l->cancelled = true;
+            }
         }
 
         blm_cen_unlock();
 
-        if (st == BLM_CL_FREE)
+        if (!mine)
         {
             continue;
         }
 
-        if (st == BLM_CL_UP)
+        if (st == BLM_CL_CONNECTING && !f->hard && ble_gap_conn_cancel() == 0)
         {
-            blm_cen_gatt_fail_all(l, status);
+            continue;               /* its connect-failed event frees it */
+        }
+
+        if (st == BLM_CL_UP || st == BLM_CL_MTU)
+        {
+            blm_cen_gatt_fail_all(l, f->status);
             ev.kind = BLE_MANAGER_CEV_DOWN;
         }
         else
@@ -79,7 +113,7 @@ static void force_links(uint8_t status)
             ev.kind = BLE_MANAGER_CEV_FAILED;
         }
 
-        ev.status = status;
+        ev.status = f->status;
         ev.reason = BLM_CEN_REASON_LOCAL;
 
         if (conn != BLE_HS_CONN_HANDLE_NONE)
@@ -91,7 +125,48 @@ static void force_links(uint8_t status)
         blm_cen_emit_free(l, &ev);
     }
 
-    blm_scan_resume();
+    /* the scan comes back unless a cancelled connect is still to end (its event resumes it) */
+    bool connecting = false;
+
+    blm_cen_lock();
+
+    for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
+    {
+        connecting = connecting || LINK(i)->state == BLM_CL_CONNECTING;
+    }
+
+    blm_cen_unlock();
+
+    if (!connecting)
+    {
+        blm_scan_resume();
+    }
+}
+
+/* the forced end, on the host task (waits for it); the host task that does not
+   answer is wedged: then it is done here, where nothing can race it */
+static void force_on_host(const char *owner, uint8_t status, bool hard)
+{
+    force_t f = { .all = (owner == NULL), .hard = hard, .status = status };
+
+    if (owner != NULL)
+    {
+        strlcpy(f.owner, owner, sizeof(f.owner));
+    }
+
+    if (blm_gatt_on_host_task())
+    {
+        f.hard = true;              /* it cannot wait for the cancel's event */
+        force_links(&f);
+        return;
+    }
+
+    if (!blm_cen_on_host(force_links, &f, sizeof(f), 1000))
+    {
+        ESP_LOGW(TAG, "the host task does not answer: central links ended from here");
+        f.hard = true;
+        force_links(&f);
+    }
 }
 
 static bool links_free(const char *owner)
@@ -113,14 +188,16 @@ static bool links_free(const char *owner)
     return free_all;
 }
 
-/* the links end and the slots free, or 2 s pass (never on the host task) */
-static void wait_free(const char *owner)
+/* the links end and the slots free, or @p max_ms pass (never on the host task) */
+static void wait_free(const char *owner, int max_ms)
 {
-    for (int ms = 0; ms < 2000 && !links_free(owner); ms += 10)
+    for (int ms = 0; ms < max_ms && !links_free(owner); ms += 10)
     {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
+
+#define BARRIER_MAX_MS 5000     /* a callback only copies and wakes: more is a bug */
 
 void ble_manager_central_end_owner(const char *owner)
 {
@@ -148,32 +225,41 @@ void ble_manager_central_end_owner(const char *owner)
 
     blm_cen_unlock();
 
-    /* the barrier: a callback in flight finishes (it only copies and wakes) */
-    for (int ms = 0; blm_cen_in_cb() != 0; ms++)
+    /* the barrier, for this owner's callbacks only and bounded (2026-12-30): a
+       callback in flight finishes (it only copies and wakes) */
+    for (int ms = 0; blm_cen_cb_busy(owner) != 0; ms++)
     {
         vTaskDelay(1);
 
-        if (ms > 0 && (ms % (1000 / portTICK_PERIOD_MS)) == 0)
+        if (ms * (int)portTICK_PERIOD_MS >= BARRIER_MAX_MS)
         {
-            ESP_LOGW(TAG, "a central event callback has run for %d s: waiting",
-                     ms * (int)portTICK_PERIOD_MS / 1000);
+            ESP_LOGE(TAG, "a central event callback of %s has run for %d s: not waited for",
+                     owner, BARRIER_MAX_MS / 1000);
+            break;
         }
     }
 
     for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
     {
-        if (LINK(i)->state != BLM_CL_FREE && strcmp(LINK(i)->owner, owner) == 0)
+        blm_cen_lock();
+
+        bool mine = LINK(i)->state != BLM_CL_FREE && strcmp(LINK(i)->owner, owner) == 0;
+
+        blm_cen_unlock();
+
+        if (mine)
         {
             (void)blm_cen_end_link(LINK(i));
         }
     }
 
-    wait_free(owner);
+    wait_free(owner, 2000);
 
     if (!links_free(owner))
     {
         ESP_LOGW(TAG, "central links of %s did not end in 2 s: forced", owner);
-        force_links(BLE_MANAGER_CERR_DISCONNECTED);
+        force_on_host(owner, BLE_MANAGER_CERR_DISCONNECTED, false);
+        wait_free(owner, 1000);     /* a cancelled connect's event */
     }
 }
 
@@ -223,34 +309,47 @@ void blm_central_stack_down(void)
 
     blm_cen_unlock();
 
-    if (links_free(NULL))
-    {
-        blm_cen_kick_enable(false);
-        return;
-    }
-
-    if (!blm_gatt_on_host_task())
+    if (!links_free(NULL) && !blm_gatt_on_host_task())
     {
         for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
         {
-            (void)blm_cen_end_link(LINK(i));
+            blm_cen_lock();
+
+            bool used = LINK(i)->state != BLM_CL_FREE;
+
+            blm_cen_unlock();
+
+            if (used)
+            {
+                (void)blm_cen_end_link(LINK(i));
+            }
         }
 
-        wait_free(NULL);
+        wait_free(NULL, 2000);
     }
 
     if (!links_free(NULL))
     {
-        force_links(BLE_MANAGER_CERR_BT_OFF);
+        force_on_host(NULL, BLE_MANAGER_CERR_BT_OFF, false);
+        wait_free(NULL, 1000);
+    }
+
+    if (!links_free(NULL))
+    {
+        force_on_host(NULL, BLE_MANAGER_CERR_BT_OFF, true);     /* the host goes now */
     }
 
     blm_cen_kick_enable(false);
 }
 
-/* the host task: the host was reset, every link is gone without an event */
+/* the host task: the host was reset; its events came first (on_disconnect and
+   on_connect say bluetooth_off while the host is out of sync), this takes what
+   is left */
 void blm_central_host_reset(void)
 {
-    force_links(BLE_MANAGER_CERR_BT_OFF);
+    force_t f = { .all = true, .hard = true, .status = BLE_MANAGER_CERR_BT_OFF };
+
+    force_links(&f);
 }
 
 size_t blm_central_snapshot(blm_central_info_t *out, size_t max)

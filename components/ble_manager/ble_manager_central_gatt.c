@@ -159,6 +159,16 @@ static void complete(blm_cen_link_t *l, int status)
     memcpy(ev.chr, op.chr, 16);
     blm_cen_lock();
     blm_cq_pop(&l->q);
+
+    if (blm_cen_status_ends_link(status))
+    {
+        /* the link broke or the host's procedure timeout ended it (2026-12-30):
+           the next request would be started on a dying connection, hold one of
+           the host's procedures for 30 s and end a reused handle. DOWN fails the
+           rest of the queue. */
+        l->ending = true;
+    }
+
     blm_cen_unlock();
     l->busy = false;
     l->phase = PH_NONE;
@@ -169,7 +179,7 @@ static void complete(blm_cen_link_t *l, int status)
 static void finish(blm_cen_link_t *l, int status)
 {
     complete(l, status);
-    blm_cen_gatt_run(l);
+    blm_cen_gatt_run(l);        /* not when complete() found the link ending */
 }
 
 void blm_cen_gatt_fail_all(blm_cen_link_t *l, int status)
@@ -304,7 +314,10 @@ static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_
 
     if (err->status == 0 && dsc != NULL)
     {
-        if (dsc->uuid.u.type == BLE_UUID_TYPE_16 &&
+        /* the first CCCD after the value handle (the range ends before the next
+           characteristic, so never another one's); a later one is not kept
+           (2026-12-30: the last was) */
+        if (c->cccd == 0 && dsc->uuid.u.type == BLE_UUID_TYPE_16 &&
             dsc->uuid.u16.value == BLM_CEN_CCCD_UUID)
         {
             c->cccd = dsc->handle;

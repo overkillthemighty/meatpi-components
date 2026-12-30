@@ -214,7 +214,7 @@ static void test_central_plan(void)
     op.kind = BLM_OP_SUBSCRIBE;
     blm_cen_plan(&dc, &op, &pl);
     TEST_ASSERT_EQUAL(BLM_PLAN_DISC_DSC, pl.kind);
-    TEST_ASSERT_EQUAL(13, pl.start);
+    TEST_ASSERT_EQUAL(12, pl.start);   /* the value handle: the host asks from +1 */
     TEST_ASSERT_EQUAL(20, pl.end);
     TEST_ASSERT_EQUAL(0, pl.chr);
 
@@ -223,7 +223,7 @@ static void test_central_plan(void)
     TEST_ASSERT_TRUE(blm_dc_add_chr(&dc.svc[0], u, 16, 17, 0x02));
     blm_cen_plan(&dc, &op, &pl);
     TEST_ASSERT_EQUAL(BLM_PLAN_DISC_DSC, pl.kind);
-    TEST_ASSERT_EQUAL(13, pl.start);
+    TEST_ASSERT_EQUAL(12, pl.start);
     TEST_ASSERT_EQUAL(15, pl.end);
 
     /* found: the write goes to the CCCD with the notify value; off writes 0 */
@@ -308,6 +308,54 @@ static void test_central_scan_pause(void)
     TEST_ASSERT_FALSE(blm_scan_may_run(true));
 }
 
+static void test_central_mtu_timeout(void)
+{
+    /* 2026-12-30: 3 s after the connect event, still waiting: UP with 23 */
+    TEST_ASSERT_EQUAL_UINT(3000, BLM_CEN_MTU_TIMEOUT_MS);
+    TEST_ASSERT_EQUAL_UINT(23, BLM_CEN_MTU_DEFAULT);
+    TEST_ASSERT_EQUAL(BLM_MTU_UP_DEFAULT, blm_cen_mtu_timeout_act(true, false));
+    /* the exchange ended first (the link is UP): the timer does nothing */
+    TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(false, false));
+    /* an end was asked: the link goes, no UP */
+    TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(true, true));
+    TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(false, true));
+
+    /* a late result of the exchange is ignored once UP went out with 23 */
+    TEST_ASSERT_TRUE(blm_cen_mtu_result_ok(false));
+    TEST_ASSERT_FALSE(blm_cen_mtu_result_ok(true));
+}
+
+static void test_central_owner_and_ends(void)
+{
+    /* a request counts only on a link of its own owner (2026-12-30) */
+    TEST_ASSERT_TRUE(blm_cen_owner_matches("addon:a", "addon:a"));
+    TEST_ASSERT_FALSE(blm_cen_owner_matches("addon:a", "addon:b"));
+    TEST_ASSERT_FALSE(blm_cen_owner_matches("addon:a", "addon:"));
+    TEST_ASSERT_FALSE(blm_cen_owner_matches("addon:a", "addon:aa"));
+    TEST_ASSERT_FALSE(blm_cen_owner_matches("", ""));       /* a free slot has no owner */
+    TEST_ASSERT_FALSE(blm_cen_owner_matches(NULL, "addon:a"));
+    TEST_ASSERT_FALSE(blm_cen_owner_matches("addon:a", NULL));
+
+    /* a request that found the link broken or timed out: no next request */
+    TEST_ASSERT_TRUE(blm_cen_status_ends_link(BLE_MANAGER_CERR_DISCONNECTED));
+    TEST_ASSERT_TRUE(blm_cen_status_ends_link(BLE_MANAGER_CERR_TIMEOUT));
+    TEST_ASSERT_FALSE(blm_cen_status_ends_link(0));
+    TEST_ASSERT_FALSE(blm_cen_status_ends_link(BLE_MANAGER_CERR_NOT_FOUND));
+    TEST_ASSERT_FALSE(blm_cen_status_ends_link(BLE_MANAGER_CERR_ATT_BASE + 5));
+}
+
+static void test_central_store_guard(void)
+{
+    /* nothing of a central link lands in the bond store, and a full store
+       never evicts a phone's bond for it */
+    TEST_ASSERT_EQUAL(BLM_STORE_REFUSE, blm_cen_store_write_act(true, true));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(true, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, true));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_REFUSE, blm_cen_store_full_act(true));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_full_act(false));
+}
+
 void run_central_data_tests(void)
 {
     RUN_TEST(test_central_queue);
@@ -315,4 +363,7 @@ void run_central_data_tests(void)
     RUN_TEST(test_central_plan);
     RUN_TEST(test_central_plan_service_limit);
     RUN_TEST(test_central_scan_pause);
+    RUN_TEST(test_central_mtu_timeout);
+    RUN_TEST(test_central_owner_and_ends);
+    RUN_TEST(test_central_store_guard);
 }

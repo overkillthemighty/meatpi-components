@@ -26,8 +26,9 @@
  *        connect and disconnect, the MTU exchange that makes it "up", the
  *        notifications (handed to ble_manager_central_gatt.c) and the refusal
  *        of every step of a pairing: a link never pairs and never bonds, the
- *        device that asks to has the link ended and the pairing it started
- *        removed from the host's store. Not the phone link's callback
+ *        device that asks to has the link ended, and nothing of it is kept:
+ *        ble_manager_central_store.c refuses every write of the bond store
+ *        for a central link's peer. Not the phone link's callback
  *        (ble_manager_gatt_nimble.c), which these links never reach.
  */
 #include <stdio.h>
@@ -36,6 +37,8 @@
 #include "esp_log.h"
 
 #include "host/ble_hs.h"
+#include "nimble/nimble_npl.h"
+#include "nimble/nimble_port.h"
 
 #include "ble_manager_central_private.h"
 #include "ble_manager_private.h"
@@ -44,7 +47,12 @@ static const char *TAG = "ble_manager";
 
 /* ---- the link's GAP events (host task) ---------------------------------------------------- */
 
-static void link_up(blm_cen_link_t *l, uint16_t mtu)
+/* the MTU exchange's timeout (2026-12-30): a device that never answers the
+   exchange must not leave the link waiting; the callout runs on the host task */
+static struct ble_npl_callout s_mtu_co[BLE_MANAGER_CENTRAL_MAX];
+static bool s_mtu_co_ready[BLE_MANAGER_CENTRAL_MAX];
+
+static void link_up(blm_cen_link_t *l, uint16_t mtu, bool late)
 {
     ble_manager_cev_t ev = { .kind = BLE_MANAGER_CEV_UP, .mtu = mtu };
     bool go;
@@ -55,11 +63,17 @@ static void link_up(blm_cen_link_t *l, uint16_t mtu)
     if (go)
     {
         l->mtu = mtu;
+        l->mtu_late = late;
         l->up_ms = blm_cen_now_ms();
         l->state = BLM_CL_UP;
     }
 
     blm_cen_unlock();
+
+    if (s_mtu_co_ready[l->idx])
+    {
+        ble_npl_callout_stop(&s_mtu_co[l->idx]);
+    }
 
     if (go)
     {
@@ -73,12 +87,43 @@ static int mtu_done(uint16_t conn, const struct ble_gatt_error *err, uint16_t mt
 {
     blm_cen_link_t *l = blm_cen_link_of((uintptr_t)arg);
 
-    if (l != NULL && l->conn == conn)
+    if (l != NULL && l->conn == conn && blm_cen_mtu_result_ok(l->mtu_late))
     {
-        link_up(l, err->status == 0 ? mtu : ble_att_mtu(conn));
+        link_up(l, err->status == 0 ? mtu : ble_att_mtu(conn), false);
     }
 
     return 0;
+}
+
+static void mtu_timeout(struct ble_npl_event *ev)
+{
+    blm_cen_link_t *l = blm_cen_link_of((uintptr_t)ble_npl_event_get_arg(ev));
+
+    if (l != NULL &&
+        blm_cen_mtu_timeout_act(l->state == BLM_CL_MTU, l->ending) == BLM_MTU_UP_DEFAULT)
+    {
+        ESP_LOGI(TAG, "central link %u: the MTU exchange did not end in %u s, MTU %u",
+                 (unsigned)(l->idx + 1), (unsigned)(BLM_CEN_MTU_TIMEOUT_MS / 1000),
+                 (unsigned)BLM_CEN_MTU_DEFAULT);
+        link_up(l, (uint16_t)BLM_CEN_MTU_DEFAULT, true);
+    }
+}
+
+/* 3 s after the connect event (2026-12-30) */
+static void mtu_timer_start(blm_cen_link_t *l)
+{
+    struct ble_npl_callout *co = &s_mtu_co[l->idx];
+
+    if (!s_mtu_co_ready[l->idx])
+    {
+        ble_npl_callout_init(co, nimble_port_get_dflt_eventq(), mtu_timeout,
+                             (void *)blm_cen_token(l));
+        s_mtu_co_ready[l->idx] = true;
+    }
+
+    /* the token changes with each use of the slot */
+    ble_npl_callout_set_arg(co, (void *)blm_cen_token(l));
+    (void)ble_npl_callout_reset(co, ble_npl_time_ms_to_ticks32(BLM_CEN_MTU_TIMEOUT_MS));
 }
 
 static void on_connect(blm_cen_link_t *l, int status, uint16_t conn)
@@ -90,7 +135,22 @@ static void on_connect(blm_cen_link_t *l, int status, uint16_t conn)
 
     if (status != 0)
     {
-        ev.status = l->cancelled ? BLE_MANAGER_CERR_CANCELLED : blm_cen_connect_status(status);
+        /* a host that is resetting or stopping fails the connect itself: that is
+           "bluetooth_off" (2026-12-30), not a failure of the device */
+        if (l->cause != 0)
+        {
+            ev.status = l->cause;
+        }
+        else if (!ble_hs_synced())
+        {
+            ev.status = BLE_MANAGER_CERR_BT_OFF;
+        }
+        else
+        {
+            ev.status = l->cancelled ? BLE_MANAGER_CERR_CANCELLED
+                                     : blm_cen_connect_status(status);
+        }
+
         ev.reason = blm_cen_hci_reason(status, 0);
         ESP_LOGI(TAG, "central link %u for %s failed: %s (status 0x%x)",
                  (unsigned)(l->idx + 1), l->owner, blm_cen_status_text(ev.status),
@@ -99,24 +159,10 @@ static void on_connect(blm_cen_link_t *l, int status, uint16_t conn)
         return;
     }
 
-    {
-        struct ble_gap_conn_desc d;
-        struct ble_store_key_sec key = { 0 };
-        struct ble_store_value_sec val;
-        bool bonded = false;
-
-        if (ble_gap_conn_find(conn, &d) == 0)
-        {
-            key.peer_addr = d.peer_id_addr;
-            bonded = ble_store_read_peer_sec(&key, &val) == 0;
-        }
-
-        blm_cen_lock();
-        l->conn = conn;
-        l->state = BLM_CL_MTU;
-        l->had_bond = bonded;
-        blm_cen_unlock();
-    }
+    blm_cen_lock();
+    l->conn = conn;
+    l->state = BLM_CL_MTU;
+    blm_cen_unlock();
 
     blm_cen_addr_text(l, text, sizeof(text));
     ESP_LOGD(TAG, "central link %u: connected to %s", (unsigned)(l->idx + 1), text);
@@ -131,8 +177,11 @@ static void on_connect(blm_cen_link_t *l, int status, uint16_t conn)
 
     if (rc != 0)
     {
-        link_up(l, ble_att_mtu(conn));      /* e.g. the device asked first */
+        link_up(l, ble_att_mtu(conn), false);   /* e.g. the device asked first */
+        return;
     }
+
+    mtu_timer_start(l);
 }
 
 static void on_disconnect(blm_cen_link_t *l, int reason)
@@ -141,17 +190,21 @@ static void on_disconnect(blm_cen_link_t *l, int reason)
     bool was_up = l->state == BLM_CL_UP;
     uint32_t secs = was_up ? (blm_cen_now_ms() - l->up_ms) / 1000 : 0;
 
-    if (l->cause == BLE_MANAGER_CERR_PAIRING && !l->had_bond)
+    /* the link is over: no request starts on it any more (2026-12-30), and a
+       host that reset or stopped says so (its events come before on_reset) */
+    blm_cen_lock();
+    l->ending = true;
+
+    if (l->cause == 0 && !ble_hs_synced())
     {
-        /* the host may have stored keys of the attempt after our first delete */
-        ble_addr_t a = { .type = l->peer.addr_type };
+        l->cause = BLE_MANAGER_CERR_BT_OFF;
+    }
 
-        for (int i = 0; i < 6; i++)
-        {
-            a.val[5 - i] = l->peer.addr[i];
-        }
+    blm_cen_unlock();
 
-        (void)ble_store_util_delete_peer(&a);
+    if (s_mtu_co_ready[l->idx])
+    {
+        ble_npl_callout_stop(&s_mtu_co[l->idx]);
     }
 
     ESP_LOGI(TAG, "central link %u ended (reason 0x%02x%s%s) after %u s",
@@ -176,10 +229,9 @@ static void on_disconnect(blm_cen_link_t *l, int reason)
 
 /* The device wants to pair (a security request starts a pairing in the host
    by itself, a passkey or an encryption change are its steps): no. The link
-   ends, and a pairing the host stored for a peer it held none of is removed. */
+   ends (the bond store takes nothing of it: ble_manager_central_store.c). */
 static void refuse_pairing(blm_cen_link_t *l, uint16_t conn)
 {
-    struct ble_gap_conn_desc d;
     char text[18];
     bool first;
 
@@ -196,11 +248,6 @@ static void refuse_pairing(blm_cen_link_t *l, uint16_t conn)
     if (!first)
     {
         return;
-    }
-
-    if (!l->had_bond && ble_gap_conn_find(conn, &d) == 0)
-    {
-        (void)ble_store_util_delete_peer(&d.peer_id_addr);
     }
 
     blm_cen_addr_text(l, text, sizeof(text));
@@ -234,7 +281,7 @@ int blm_cen_gap_event(struct ble_gap_event *event, void *arg)
             break;
 
         case BLE_GAP_EVENT_MTU:
-            if (l->state == BLM_CL_UP)
+            if (l->state == BLM_CL_UP && blm_cen_mtu_result_ok(l->mtu_late))
             {
                 l->mtu = event->mtu.value;
             }

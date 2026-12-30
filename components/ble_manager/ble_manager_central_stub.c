@@ -28,6 +28,8 @@
  *        every connect is refused and the hooks of the rest of ble_manager do
  *        nothing, so that callers link and need no #if of their own.
  */
+#include <string.h>
+
 #include "sdkconfig.h"
 
 #include "ble_manager_central_private.h"
@@ -38,10 +40,18 @@
 #define WHY "Bluetooth is not in this build"
 #endif
 
+static void stub_why(char *why)
+{
+    if (why != NULL)
+    {
+        strlcpy(why, WHY, BLE_MANAGER_CENTRAL_WHY);
+    }
+}
+
 esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_t *p,
                                       uint16_t timeout_ms, uint16_t mtu,
                                       ble_manager_cev_cb_t cb, void *ctx,
-                                      uint8_t *link_out)
+                                      uint8_t *link_out, char *why)
 {
     (void)owner;
     (void)p;
@@ -50,18 +60,23 @@ esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_
     (void)cb;
     (void)ctx;
     (void)link_out;
+    stub_why(why);
     return ESP_ERR_NOT_SUPPORTED;
 }
 
-esp_err_t ble_manager_central_disconnect(uint8_t link)
+esp_err_t ble_manager_central_disconnect(const char *owner, uint8_t link, char *why)
 {
+    (void)owner;
     (void)link;
+    stub_why(why);
     return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t ble_manager_central_read(uint8_t link, const uint8_t svc[16],
-                                   const uint8_t chr[16], uint32_t *op_out)
+esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_t svc[16],
+                                   const uint8_t chr[16], uint32_t *op_out, char *why)
 {
+    (void)owner;
+    stub_why(why);
     (void)link;
     (void)svc;
     (void)chr;
@@ -69,10 +84,12 @@ esp_err_t ble_manager_central_read(uint8_t link, const uint8_t svc[16],
     return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t ble_manager_central_write(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],
                                     const uint8_t chr[16], const uint8_t *d,
-                                    size_t n, bool response, uint32_t *op_out)
+                                    size_t n, bool response, uint32_t *op_out, char *why)
 {
+    (void)owner;
+    stub_why(why);
     (void)link;
     (void)svc;
     (void)chr;
@@ -83,10 +100,12 @@ esp_err_t ble_manager_central_write(uint8_t link, const uint8_t svc[16],
     return ESP_ERR_INVALID_STATE;
 }
 
-esp_err_t ble_manager_central_subscribe(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_subscribe(const char *owner, uint8_t link, const uint8_t svc[16],
                                         const uint8_t chr[16], bool on,
-                                        uint32_t *op_out)
+                                        uint32_t *op_out, char *why)
 {
+    (void)owner;
+    stub_why(why);
     (void)link;
     (void)svc;
     (void)chr;
@@ -104,11 +123,6 @@ size_t ble_manager_central_links(const char *owner)
 {
     (void)owner;
     return 0;
-}
-
-const char *ble_manager_central_error(void)
-{
-    return WHY;
 }
 
 const char *ble_manager_central_error_text(int status)

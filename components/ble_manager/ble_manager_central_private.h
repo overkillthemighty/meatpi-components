@@ -192,6 +192,11 @@ const blm_cen_op_t *blm_cq_head(const blm_cen_q_t *q);
 const uint8_t *blm_cq_head_data(const blm_cen_q_t *q);
 void blm_cq_pop(blm_cen_q_t *q);
 size_t blm_cq_count(const blm_cen_q_t *q);
+/** @p owner is the owner of a link (@p link_owner): both given and equal. */
+bool blm_cen_owner_matches(const char *link_owner, const char *owner);
+/** The request that failed with @p status found the link broken or timed out
+ *  (the host ends the link after its procedure timeout): no next request. */
+bool blm_cen_status_ends_link(int status);
 /** The next op id: never 0. */
 uint32_t blm_cen_next_op(uint32_t *counter);
 
@@ -274,6 +279,42 @@ blm_resume_act_t blm_scan_resume_act(bool was_paused, bool scan_on);
 /** A restart or a start may reach the controller (not while paused). */
 bool blm_scan_may_run(bool paused);
 
+/* ---- the MTU exchange's timeout (2026-12-30, pure) ------------------------------- */
+
+#define BLM_CEN_MTU_TIMEOUT_MS  3000u   /* after the connect event                 */
+#define BLM_CEN_MTU_DEFAULT     23u     /* the ATT default, when the exchange hangs */
+
+typedef enum
+{
+    BLM_MTU_NOTHING,        /* it ended, or the link is going: nothing to do  */
+    BLM_MTU_UP_DEFAULT,     /* deliver UP now with BLM_CEN_MTU_DEFAULT        */
+} blm_mtu_act_t;
+
+/** The timer fired: @p waiting is the link still waiting for the exchange
+ *  (state MTU), @p ending an end was asked. */
+blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending);
+/** A result of the exchange (the callback, or the host's MTU event) counts:
+ *  not after the timeout already gave UP the default (@p timed_out). */
+bool blm_cen_mtu_result_ok(bool timed_out);
+
+/* ---- the bond store never keeps anything of a central link (pure) ---------------- */
+
+typedef enum
+{
+    BLM_STORE_PASS,         /* the host's own rule applies                    */
+    BLM_STORE_REFUSE,       /* refused: nothing is written, nothing evicted   */
+} blm_store_act_t;
+
+/** A write of a record about a peer (our keys, its keys, a CCCD, supported
+ *  features): refused when the peer is one of a central link
+ *  (@p peer_based: the record is such a kind). */
+blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central);
+/** The store is full while a central link pairs: never evict a phone's bond. */
+blm_store_act_t blm_cen_store_full_act(bool conn_is_central);
+/** NimBLE host calls (ble_manager_host_nimble.c's on_sync): puts the guard on
+ *  the store's callbacks again (the host sets them at every start). */
+void blm_central_store_guard(void);
+
 /* ---- the link table (ble_manager_central.c) and its requests
    (ble_manager_central_gatt.c) ------------------------------------------------- */
 
@@ -290,7 +331,6 @@ typedef struct blm_cen_link
     uint8_t state;          /* blm_cl_state_t                                  */
     bool ending;            /* an end was asked: no new requests               */
     bool cancelled;         /* the owner cancelled the connect                 */
-    bool had_bond;          /* the host held a pairing of this peer at connect */
     uint8_t gen;            /* a new one per use: a late callback is ignored   */
     uint8_t cause;          /* the status DOWN carries (0, PAIRING, BT_OFF)    */
     uint8_t idx;            /* 0-based                                         */
@@ -300,8 +340,11 @@ typedef struct blm_cen_link
     ble_manager_peer_t peer;
     uint16_t conn;          /* the host's connection handle                    */
     uint16_t mtu;
+    bool mtu_late;          /* UP went out with the default: a late MTU result is ignored */
     uint32_t up_ms;
     uint32_t notify_dropped;    /* notifications of an unknown handle          */
+    uint8_t in_cb;          /* owner callbacks of this link in flight (the lock) */
+    char cb_owner[BLE_MANAGER_SCAN_OWNER_LEN];  /* whose callback in_cb counts   */
     /* the requests: the host task only */
     bool busy;              /* a request is out in the host                    */
     uint8_t phase;
@@ -331,7 +374,12 @@ void blm_cen_emit_free(blm_cen_link_t *l, ble_manager_cev_t *ev);  /* the last e
 uint32_t blm_cen_now_ms(void);
 void blm_cen_addr_text(const blm_cen_link_t *l, char *out, size_t cap);  /* aa:bb.. */
 int blm_cen_end_link(blm_cen_link_t *l);        /* the host's rc; the event that follows frees */
-int blm_cen_in_cb(void);                        /* owners' callbacks in flight */
+/** Callbacks in flight of @p owner's links (NULL: all). */
+unsigned blm_cen_cb_busy(const char *owner);
+/** Runs @p fn(arg) on the host task and waits for it up to @p wait_ms (on the
+ *  host task: in line). false: it did not run (the stack is down, or the host
+ *  task does not answer); then nothing of it is running or will. */
+bool blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms);
 void blm_cen_kick_enable(bool on);              /* the host's queue takes kicks (stack up) */
 void blm_cen_set_stopping(bool on);             /* connects are refused: the stack goes down */
 int blm_cen_gap_event(struct ble_gap_event *event, void *arg);  /* the links' GAP callback */

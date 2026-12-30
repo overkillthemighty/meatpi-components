@@ -115,6 +115,10 @@ static void on_sync(void)
     /* attribute handles are assigned by now (ble_gatts_start ran) */
     blm_svc_publish_handles();
 
+    /* the host set its store callbacks at its start: nothing of a central link
+       is kept in the bond store (2026-12-30) */
+    blm_central_store_guard();
+
     /* a new passkey ends the pairings made under the old one, before the
        first advertisement of this boot (the store is loaded by now) */
     if (blm_bonds_due())

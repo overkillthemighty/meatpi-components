@@ -408,6 +408,7 @@ void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn);
  * connect is over. */
 
 #define BLE_MANAGER_CENTRAL_MAX 2   /* links ble_manager lets owners hold */
+#define BLE_MANAGER_CENTRAL_WHY 96  /* the buffer of a refusal's sentence (the caller's own) */
 
 typedef struct
 {
@@ -458,6 +459,12 @@ typedef struct
 
 typedef void (*ble_manager_cev_cb_t)(const ble_manager_cev_t *ev, void *ctx);
 
+/* A call that is refused returns the error and, when @p why is not NULL, copies
+ * the sentence into it (BLE_MANAGER_CENTRAL_WHY bytes, the caller's own: it was
+ * one string for all callers). The calls that name a link take its owner: a link
+ * number is reused at once, so a request on a link that is not the owner's is
+ * refused (`that Bluetooth connection is not open`). */
+
 /** Connect to @p p for @p owner. @p timeout_ms 1000..10000 (the host's own
  *  connect timeout), @p mtu 23..247 (a wish: the build's preferred MTU is
  *  kept, the agreed one is reported on UP). UP or FAILED follows. The link
@@ -465,36 +472,34 @@ typedef void (*ble_manager_cev_cb_t)(const ble_manager_cev_t *ev, void *ctx);
  *  ESP_ERR_INVALID_STATE (off or not ready, a connect in progress, a link to
  *  that address exists), ESP_ERR_NOT_SUPPORTED (lean profile),
  *  ESP_ERR_NO_MEM (all links held), ESP_FAIL (the controller has no room, or
- *  another host error). ble_manager_central_error() has the sentence. */
+ *  another host error). */
 esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_t *p,
                                       uint16_t timeout_ms, uint16_t mtu,
                                       ble_manager_cev_cb_t cb, void *ctx,
-                                      uint8_t *link_out);
+                                      uint8_t *link_out, char *why);
 /** Ends the link (a connect in progress is cancelled); DOWN (reason 0x16) or
  *  FAILED follows. */
-esp_err_t ble_manager_central_disconnect(uint8_t link);
+esp_err_t ble_manager_central_disconnect(const char *owner, uint8_t link, char *why);
 /** Queue a read (ble_gattc_read_long, up to 512 bytes); READ follows. Four
  *  requests wait per link (ESP_ERR_NO_MEM); one runs at a time. */
-esp_err_t ble_manager_central_read(uint8_t link, const uint8_t svc[16],
-                                   const uint8_t chr[16], uint32_t *op_out);
+esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_t svc[16],
+                                   const uint8_t chr[16], uint32_t *op_out, char *why);
 /** Queue a write of 0..512 bytes; WRITTEN follows. Without response the data
  *  must fit MTU-3 (ESP_ERR_INVALID_SIZE otherwise). */
-esp_err_t ble_manager_central_write(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],
                                     const uint8_t chr[16], const uint8_t *d,
-                                    size_t n, bool response, uint32_t *op_out);
+                                    size_t n, bool response, uint32_t *op_out, char *why);
 /** Queue a write of the CCCD (notify, or indicate when that is all the
  *  characteristic has; off clears it); SUBSCRIBED follows, then NOTIFY events. */
-esp_err_t ble_manager_central_subscribe(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_subscribe(const char *owner, uint8_t link, const uint8_t svc[16],
                                         const uint8_t chr[16], bool on,
-                                        uint32_t *op_out);
+                                        uint32_t *op_out, char *why);
 /** Every link of @p owner ended; when it returns the owner's callback is not
  *  running and is never called again (no DOWN either). Never from the host
  *  task. */
 void ble_manager_central_end_owner(const char *owner);
 /** Links held by @p owner; NULL = all. */
 size_t ble_manager_central_links(const char *owner);
-/** The sentence of the last refusal: valid until the next refusal. */
-const char *ble_manager_central_error(void);
 /** The words of an event status ("timeout", "not_found", ..., an ATT error's
  *  name); "" for 0. A constant. */
 const char *ble_manager_central_error_text(int status);

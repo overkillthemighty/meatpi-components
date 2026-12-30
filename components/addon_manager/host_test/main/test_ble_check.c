@@ -102,10 +102,11 @@ void test_check_manifest_refusals(void)
     refused("true", "ble must be an object");
     refused("{\"scan\":\"yes\"}", "ble.scan must be true or false");
     refused("{\"scan\":1}", "ble.scan must be true or false");
+    /* 2026-12-30: lease and long are accepted; they need the permission */
     refused("{\"connect\":\"lease\"}",
-            "ble.connect \"lease\" is not in this build yet (use \"none\")");
+            "ble.connect is \"lease\" but the permission ble.connect is not asked for");
     refused("{\"connect\":\"long\"}",
-            "ble.connect \"long\" is not in this build yet (use \"none\")");
+            "ble.connect is \"long\" but the permission ble.connect is not asked for");
     refused("{\"connect\":\"sometimes\"}",
             "ble.connect must be \"none\", \"lease\" or \"long\"");
     refused("{\"connect\":3}",
@@ -163,6 +164,7 @@ static size_t make(size_t n, size_t scanning)
     {
         snprintf(add_on[i].id, sizeof(add_on[i].id), "%s", ID[i]);
         add_on[i].scan = i < scanning;
+        add_on[i].conn = ADDON_BLE_CONN_NONE;
     }
 
     return n;

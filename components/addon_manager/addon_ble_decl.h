@@ -33,13 +33,15 @@
 /* what an add-on says it needs from Bluetooth (2026-12-28, addon_manifest_ble.c) */
 typedef enum
 {
-    ADDON_BLE_CONN_NONE = 0,    /* the only one this build accepts         */
-    ADDON_BLE_CONN_LEASE,       /* v2: connect, read, release              */
-    ADDON_BLE_CONN_LONG,        /* v2: stays connected                     */
+    ADDON_BLE_CONN_NONE = 0,    /* no connections                          */
+    ADDON_BLE_CONN_LEASE,       /* connect, read, the firmware ends it     */
+    ADDON_BLE_CONN_LONG,        /* stays connected as long as it likes     */
 } addon_ble_conn_t;
 
 #define ADDON_BLE_LEASE_MAX_S   60      /* the firmware's cap of lease_s   */
 #define ADDON_BLE_EVERY_MAX_S   86400
+#define ADDON_BLE_LEASE_DEF_S   20      /* a lease without lease_s (2026-12-30) */
+#define ADDON_BLE_EVERY_DEF_S   60
 
 typedef struct
 {
@@ -47,5 +49,5 @@ typedef struct
     bool     scan;              /* the block's scan (false when absent)    */
     uint8_t  connect;           /* addon_ble_conn_t                        */
     uint16_t lease_s;           /* 0: not given                            */
-    uint16_t every_s;           /* 0: not given                            */
+    uint32_t every_s;           /* 0: not given; up to 86400 (2026-12-30)  */
 } addon_ble_decl_t;

@@ -302,11 +302,12 @@ bool addon_manifest_ble_scans(const addon_manifest_t *m);
 
 /* ---- the combination check (addon_ble_check.c, pure; 2026-12-28) ---------
  * The add-ons together against the Bluetooth settings, before something
- * fails at run time. The scan rows only; the connection rows come with the
- * connections. Install goes ahead on any finding. */
+ * fails at run time. The scan rows (2026-12-28) and the connection rows
+ * (2026-12-30). Install goes ahead on any finding. */
 
-#define ADDON_BC_MAX    4       /* findings at most (the scan rows)        */
-#define ADDON_BC_TEXT   256     /* a sentence, 8 ids of 15 at worst        */
+#define ADDON_BC_MAX    8       /* findings at most (scan rows 4, connection rows 4) */
+#define ADDON_BLE_LINKS_MAX 2   /* links ble_manager lets add-ons hold     */
+#define ADDON_BC_TEXT   400     /* a sentence, 8 ids of 15 twice (2026-12-30) */
 
 typedef enum
 {
@@ -319,6 +320,7 @@ typedef struct
 {
     char id[ADDON_ID_LEN];
     bool scan;                  /* counts as a scanner (manifest)          */
+    uint8_t conn;               /* addon_ble_conn_t: its connect mode      */
 } addon_bc_addon_t;
 
 typedef struct
@@ -392,6 +394,11 @@ typedef enum
 {
     ADDON_NOTE_REFUSED = 0,     /* a scan refused                          */
     ADDON_NOTE_RUN,             /* a scan started or stopped               */
+    ADDON_NOTE_CONN,            /* a connect or a request refused (2026-12-30) */
+    ADDON_NOTE_NOTCONN,         /* a call with no link                     */
+    ADDON_NOTE_CUT,             /* a value cut to 256 bytes                */
+    ADDON_NOTE_OPFAIL,          /* a request nobody waits for failed       */
+    ADDON_NOTE_KINDS
 } addon_note_kind_t;
 
 void addon_ble_note(addon_slot_t *s, addon_note_kind_t kind, const char *fmt,
@@ -427,3 +434,4 @@ extern const char ADDON_BLE_MAP[];
 /* the permission words (addon_perm.c) */
 bool addon_perm_ble_state_ok(const addon_perms_t *p);   /* state or scan   */
 bool addon_perm_ble_scan_ok(const addon_perms_t *p);
+bool addon_perm_ble_connect_ok(const addon_perms_t *p);  /* 2026-12-30 */

@@ -606,7 +606,7 @@ void blm_cen_plan(const blm_dc_t *dc, const blm_cen_op_t *op, blm_plan_t *out)
     }
 
     out->kind = BLM_PLAN_DISC_DSC;
-    out->start = (uint16_t)(c->val + 1);
+    out->start = c->val;        /* NimBLE asks from start + 1 (2026-12-30) */
     out->end = end;
 }
 
@@ -625,4 +625,37 @@ blm_resume_act_t blm_scan_resume_act(bool was_paused, bool scan_on)
 bool blm_scan_may_run(bool paused)
 {
     return !paused;
+}
+
+/* ---- the MTU exchange's timeout ---------------------------------------------------------- */
+
+blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending)
+{
+    return (waiting && !ending) ? BLM_MTU_UP_DEFAULT : BLM_MTU_NOTHING;
+}
+
+bool blm_cen_mtu_result_ok(bool timed_out)
+{
+    return !timed_out;
+}
+
+bool blm_cen_owner_matches(const char *link_owner, const char *owner)
+{
+    return link_owner != NULL && owner != NULL && owner[0] != '\0' &&
+           strcmp(link_owner, owner) == 0;
+}
+
+bool blm_cen_status_ends_link(int status)
+{
+    return status == BLE_MANAGER_CERR_DISCONNECTED || status == BLE_MANAGER_CERR_TIMEOUT;
+}
+
+blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central)
+{
+    return (peer_based && peer_is_central) ? BLM_STORE_REFUSE : BLM_STORE_PASS;
+}
+
+blm_store_act_t blm_cen_store_full_act(bool conn_is_central)
+{
+    return conn_is_central ? BLM_STORE_REFUSE : BLM_STORE_PASS;
 }

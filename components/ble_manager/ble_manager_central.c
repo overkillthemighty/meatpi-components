@@ -59,6 +59,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "host/ble_hs.h"
@@ -80,13 +81,17 @@ static const char *TAG = "ble_manager";
 
 static blm_cen_link_t s_links[BLE_MANAGER_CENTRAL_MAX] EXT_RAM_BSS_ATTR;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static int s_in_cb;                 /* callbacks of owners in flight (atomic) */
 static bool s_stopping;             /* the stack goes down (under the lock)   */
 static uint32_t s_op_ctr;           /* op ids (under the lock)                */
-static const char *s_why = "";
-static char s_why_buf[80];
 static struct ble_npl_event s_kick_ev;
 static bool s_kick_ready;
+/* the host-task call (blm_cen_on_host): one at a time */
+static struct ble_npl_event s_rpc_ev;
+static SemaphoreHandle_t s_rpc_mtx;
+static StaticSemaphore_t s_rpc_mtx_buf;
+static void (*s_rpc_fn)(void *);
+static uint8_t s_rpc_arg[48];       /* a copy of the caller's argument */
+static bool s_rpc_done;
 
 void blm_cen_lock(void)
 {
@@ -125,26 +130,30 @@ blm_cen_link_t *blm_cen_link_of(uintptr_t token)
     return ok ? l : NULL;
 }
 
-const char *ble_manager_central_error(void)
-{
-    return s_why;
-}
-
 const char *ble_manager_central_error_text(int status)
 {
     return blm_cen_status_text(status);
 }
 
-static esp_err_t refuse(blm_cen_verdict_t v)
+/* the refusal's sentence goes to the caller's own buffer (2026-12-30: it was
+   one shared string, so one owner could read another's) */
+static esp_err_t refuse(char *why, blm_cen_verdict_t v)
 {
-    s_why = blm_cen_sentence(v);
+    if (why != NULL)
+    {
+        strlcpy(why, blm_cen_sentence(v), BLE_MANAGER_CENTRAL_WHY);
+    }
+
     return blm_cen_esp_err(v);
 }
 
-static esp_err_t refuse_rc(int rc)
+static esp_err_t refuse_rc(char *why, int rc)
 {
-    blm_cen_other_sentence(rc, s_why_buf, sizeof(s_why_buf));
-    s_why = s_why_buf;
+    if (why != NULL)
+    {
+        blm_cen_other_sentence(rc, why, BLE_MANAGER_CENTRAL_WHY);
+    }
+
     return ESP_FAIL;
 }
 
@@ -162,8 +171,40 @@ void blm_cen_addr_text(const blm_cen_link_t *l, char *out, size_t cap)
 /* ---- events ---------------------------------------------------------------------- */
 
 /* The owner's callback, with the barrier of end_owner: the pointer is read and
-   the count raised in one critical section, so a callback that end_owner did
-   not null is counted before it can look at the count. */
+   the link's count raised in one critical section, so a callback that
+   end_owner did not null is counted before it can look at the count. The count
+   is per link and names its owner (end_owner waits for its own owner's only). */
+static void cb_enter(blm_cen_link_t *l)
+{
+    l->in_cb++;
+    strlcpy(l->cb_owner, l->owner, sizeof(l->cb_owner));
+}
+
+static void cb_leave(blm_cen_link_t *l)
+{
+    blm_cen_lock();
+    l->in_cb--;
+    blm_cen_unlock();
+}
+
+unsigned blm_cen_cb_busy(const char *owner)
+{
+    unsigned n = 0;
+
+    blm_cen_lock();
+
+    for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
+    {
+        if (s_links[i].in_cb > 0 && (owner == NULL || strcmp(s_links[i].cb_owner, owner) == 0))
+        {
+            n += s_links[i].in_cb;
+        }
+    }
+
+    blm_cen_unlock();
+    return n;
+}
+
 void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
 {
     ble_manager_cev_cb_t cb;
@@ -176,7 +217,7 @@ void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
 
     if (cb != NULL)
     {
-        __atomic_fetch_add(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+        cb_enter(l);
     }
 
     blm_cen_unlock();
@@ -184,7 +225,7 @@ void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
     if (cb != NULL)
     {
         cb(ev, ctx);
-        __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+        cb_leave(l);
     }
 }
 
@@ -202,7 +243,7 @@ void blm_cen_emit_free(blm_cen_link_t *l, ble_manager_cev_t *ev)
 
     if (cb != NULL)
     {
-        __atomic_fetch_add(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+        cb_enter(l);
     }
 
     l->state = BLM_CL_FREE;
@@ -215,7 +256,7 @@ void blm_cen_emit_free(blm_cen_link_t *l, ble_manager_cev_t *ev)
     if (cb != NULL)
     {
         cb(ev, ctx);
-        __atomic_fetch_sub(&s_in_cb, 1, __ATOMIC_SEQ_CST);
+        cb_leave(l);
     }
 }
 
@@ -225,14 +266,78 @@ static void kick_fn(struct ble_npl_event *ev)
     blm_cen_gatt_pump();
 }
 
+static void rpc_fn(struct ble_npl_event *ev)
+{
+    (void)ev;
+    s_rpc_fn(s_rpc_arg);
+    __atomic_store_n(&s_rpc_done, true, __ATOMIC_RELEASE);
+}
+
 void blm_cen_kick_enable(bool on)
 {
     if (on)
     {
         ble_npl_event_init(&s_kick_ev, kick_fn, NULL);
+        ble_npl_event_init(&s_rpc_ev, rpc_fn, NULL);
+
+        if (s_rpc_mtx == NULL)
+        {
+            s_rpc_mtx = xSemaphoreCreateMutexStatic(&s_rpc_mtx_buf);
+        }
     }
 
     s_kick_ready = on;
+}
+
+/* run @p fn on the host task (2026-12-30): the forced end of links must not
+   race the requests the host task is running on them */
+bool blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms)
+{
+    uint8_t local[sizeof(s_rpc_arg)];
+
+    if (n > sizeof(s_rpc_arg))
+    {
+        return false;
+    }
+
+    if (blm_gatt_on_host_task())
+    {
+        memcpy(local, arg, n);
+        fn(local);
+        return true;
+    }
+
+    if (!s_kick_ready || s_rpc_mtx == NULL ||
+        xSemaphoreTake(s_rpc_mtx, pdMS_TO_TICKS(wait_ms)) != pdTRUE)
+    {
+        return false;
+    }
+
+    s_rpc_fn = fn;
+    memcpy(s_rpc_arg, arg, n);
+    __atomic_store_n(&s_rpc_done, false, __ATOMIC_RELEASE);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_rpc_ev);
+
+    for (uint32_t ms = 0; ms < wait_ms && !__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE);
+         ms += 10)
+    {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    if (!__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE))
+    {
+        ble_npl_eventq_remove(nimble_port_get_dflt_eventq(), &s_rpc_ev);
+
+        if (!__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE))
+        {
+            /* the host task is wedged (or was running it): the mutex stays
+               taken, so no later call can overwrite fn and its argument under it */
+            return false;
+        }
+    }
+
+    xSemaphoreGive(s_rpc_mtx);
+    return true;
 }
 
 void blm_cen_set_stopping(bool on)
@@ -240,11 +345,6 @@ void blm_cen_set_stopping(bool on)
     blm_cen_lock();
     s_stopping = on;
     blm_cen_unlock();
-}
-
-int blm_cen_in_cb(void)
-{
-    return __atomic_load_n(&s_in_cb, __ATOMIC_SEQ_CST);
 }
 
 /* a request was queued: the host task runs it */
@@ -262,9 +362,9 @@ static void link_reset(blm_cen_link_t *l)
 {
     l->conn = BLE_HS_CONN_HANDLE_NONE;
     l->mtu = 23;
+    l->mtu_late = false;
     l->up_ms = 0;
     l->cancelled = false;
-    l->had_bond = false;
     l->cause = 0;
     l->notify_dropped = 0;
     l->busy = false;
@@ -298,7 +398,7 @@ static blm_cen_verdict_t verdict_of_connect_rc(int rc)
 esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_t *p,
                                       uint16_t timeout_ms, uint16_t mtu,
                                       ble_manager_cev_cb_t cb, void *ctx,
-                                      uint8_t *link_out)
+                                      uint8_t *link_out, char *why)
 {
     const blm_ram_cfg_t *ram = blm_ctrl_applied();
     blm_cen_req_t r =
@@ -352,7 +452,7 @@ esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_
 
     if (v != BLM_CEN_OK)
     {
-        return refuse(v);
+        return refuse(why, v);
     }
 
     link_reset(l);
@@ -380,10 +480,9 @@ esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_
         blm_scan_resume();
         ESP_LOGW(TAG, "central connect for %s refused by the host (rc %d)", owner, rc);
         v = verdict_of_connect_rc(rc);
-        return v == BLM_CEN_E_OTHER ? refuse_rc(rc) : refuse(v);
+        return v == BLM_CEN_E_OTHER ? refuse_rc(why, rc) : refuse(why, v);
     }
 
-    s_why = "";
     *link_out = (uint8_t)(l->idx + 1);
 
     char text[18];
@@ -406,6 +505,7 @@ int blm_cen_end_link(blm_cen_link_t *l)
     blm_cen_lock();
     st = l->state;
     conn = l->conn;
+    l->ending = true;                   /* no new request, none is started */
 
     if (st == BLM_CL_CONNECTING)
     {
@@ -427,21 +527,40 @@ int blm_cen_end_link(blm_cen_link_t *l)
     return 0;
 }
 
-esp_err_t ble_manager_central_disconnect(uint8_t link)
+/* the link @p link if @p owner holds it, else NULL (under the lock): a link
+   number is reused at once, and a late event of one owner must never let it
+   reach another's link */
+static blm_cen_link_t *link_of_owner(const char *owner, uint8_t link)
 {
     blm_cen_link_t *l = (link >= 1 && link <= BLE_MANAGER_CENTRAL_MAX) ? &s_links[link - 1]
                                                                        : NULL;
 
-    if (l == NULL || l->state == BLM_CL_FREE)
+    if (l == NULL || l->state == BLM_CL_FREE || !blm_cen_owner_matches(l->owner, owner))
     {
-        return refuse(BLM_CEN_E_LINK);
+        return NULL;
+    }
+
+    return l;
+}
+
+esp_err_t ble_manager_central_disconnect(const char *owner, uint8_t link, char *why)
+{
+    blm_cen_lock();
+
+    blm_cen_link_t *l = link_of_owner(owner, link);
+
+    blm_cen_unlock();
+
+    if (l == NULL)
+    {
+        return refuse(why, BLM_CEN_E_LINK);
     }
 
     int rc = blm_cen_end_link(l);
 
     if (rc != 0 && rc != BLE_HS_EALREADY && rc != BLE_HS_ENOTCONN)
     {
-        return refuse_rc(rc);
+        return refuse_rc(why, rc);
     }
 
     return ESP_OK;
@@ -449,11 +568,11 @@ esp_err_t ble_manager_central_disconnect(uint8_t link)
 
 /* ---- the requests of the public API ---------------------------------------------------- */
 
-static esp_err_t queue_op(uint8_t link, blm_cen_op_t *h, const uint8_t svc[16],
-                          const uint8_t chr[16], const uint8_t *d, uint32_t *op_out)
+static esp_err_t queue_op(const char *owner, uint8_t link, blm_cen_op_t *h,
+                          const uint8_t svc[16], const uint8_t chr[16], const uint8_t *d,
+                          uint32_t *op_out, char *why)
 {
-    blm_cen_link_t *l = (link >= 1 && link <= BLE_MANAGER_CENTRAL_MAX) ? &s_links[link - 1]
-                                                                       : NULL;
+    blm_cen_link_t *l = NULL;
     blm_cen_opreq_t r =
     {
         .uuids = (svc != NULL && chr != NULL && op_out != NULL), .kind = h->kind,
@@ -468,7 +587,8 @@ static esp_err_t queue_op(uint8_t link, blm_cen_op_t *h, const uint8_t svc[16],
     }
 
     blm_cen_lock();
-    r.link_open = (l != NULL && l->state != BLM_CL_FREE);
+    l = link_of_owner(owner, link);
+    r.link_open = (l != NULL);
     r.up = r.link_open && l->state == BLM_CL_UP && !l->ending;
     r.queued = r.link_open ? blm_cq_count(&l->q) : 0;
     r.mtu = r.link_open ? l->mtu : 0;
@@ -485,37 +605,37 @@ static esp_err_t queue_op(uint8_t link, blm_cen_op_t *h, const uint8_t svc[16],
 
     if (v != BLM_CEN_OK)
     {
-        return refuse(v);
+        return refuse(why, v);
     }
 
     kick();
     return ESP_OK;
 }
 
-esp_err_t ble_manager_central_read(uint8_t link, const uint8_t svc[16],
-                                   const uint8_t chr[16], uint32_t *op_out)
+esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_t svc[16],
+                                   const uint8_t chr[16], uint32_t *op_out, char *why)
 {
     blm_cen_op_t h = { .kind = BLM_OP_READ };
 
-    return queue_op(link, &h, svc, chr, NULL, op_out);
+    return queue_op(owner, link, &h, svc, chr, NULL, op_out, why);
 }
 
-esp_err_t ble_manager_central_write(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],
                                     const uint8_t chr[16], const uint8_t *d,
-                                    size_t n, bool response, uint32_t *op_out)
+                                    size_t n, bool response, uint32_t *op_out, char *why)
 {
     blm_cen_op_t h = { .kind = BLM_OP_WRITE, .response = response };
 
     h.len = (uint16_t)(n > 0xFFFF ? 0xFFFF : n);    /* the check refuses it */
-    return queue_op(link, &h, svc, chr, d, op_out);
+    return queue_op(owner, link, &h, svc, chr, d, op_out, why);
 }
 
-esp_err_t ble_manager_central_subscribe(uint8_t link, const uint8_t svc[16],
+esp_err_t ble_manager_central_subscribe(const char *owner, uint8_t link, const uint8_t svc[16],
                                         const uint8_t chr[16], bool on,
-                                        uint32_t *op_out)
+                                        uint32_t *op_out, char *why)
 {
     blm_cen_op_t h = { .kind = BLM_OP_SUBSCRIBE, .on = on };
 
-    return queue_op(link, &h, svc, chr, NULL, op_out);
+    return queue_op(owner, link, &h, svc, chr, NULL, op_out, why);
 }
 

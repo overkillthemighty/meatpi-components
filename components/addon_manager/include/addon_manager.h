@@ -59,7 +59,7 @@ extern "C" {
 #define ADDON_MAX          8    /* add-ons the engine runs at most       */
 #define ADDON_ID_LEN       16   /* 15 characters + NUL                    */
 #define ADDON_VERSION_LEN  16
-#define ADDON_DETAIL_LEN   64
+#define ADDON_DETAIL_LEN   96   /* 64 until 2026-12-30: the ble.connect refusals are 72 */
 /* the task add-on code runs on: recovery mode (restart_tracker) is asked
    by it, and the composition root asks first (2026-12-18) */
 #define ADDON_MANAGER_TASK_NAME "addon_run"
@@ -119,6 +119,9 @@ typedef enum
 #define ADDON_PERM_BLE_SCAN     (1u << 8) /* `ble.scan`: one passive scan; it
                                              includes ble.state            */
 #define ADDON_PERM_PUBLISH      (1u << 9) /* publish() (2026-12-29; 7, 8: ble) */
+#define ADDON_PERM_BLE_CONNECT  (1u << 10) /* `ble.connect`: connect to a device,
+                                              GATT read, write, subscribe; it
+                                              includes ble.state (2026-12-30) */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct
@@ -163,6 +166,12 @@ typedef struct
     uint32_t          ble_reports;      /* reports given to it, last scan  */
     uint32_t          ble_dropped;      /* held reports lost: the table full */
     uint32_t          ble_errors;       /* exceptions in its ble callbacks   */
+    uint8_t           ble_conn;         /* addon_ble_conn_t: its manifest's
+                                           connect mode (2026-12-30)         */
+    bool              ble_connected;    /* a Bluetooth link is open          */
+    uint32_t          ble_connects;     /* links that came up, last start    */
+    uint32_t          ble_connect_fails;/* connects that failed              */
+    uint32_t          ble_notifies_dropped; /* replaced or cut off in its queue */
     bool              ble_scans;        /* counts as a Bluetooth scanner: its
                                            manifest's ble.scan, else any ble.*
                                            permission (2026-12-28)          */

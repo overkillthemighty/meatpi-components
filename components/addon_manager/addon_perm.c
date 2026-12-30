@@ -51,6 +51,7 @@ static const perm_word_t WORDS[] =
     { "sd",          ADDON_PERM_SD },
     { "ble.state",   ADDON_PERM_BLE_STATE },
     { "ble.scan",    ADDON_PERM_BLE_SCAN },
+    { "ble.connect", ADDON_PERM_BLE_CONNECT },
     { "publish",     ADDON_PERM_PUBLISH },
 };
 
@@ -168,12 +169,18 @@ bool addon_perm_serial_ok(const addon_perms_t *p, uint16_t vid, uint16_t pid)
 bool addon_perm_ble_state_ok(const addon_perms_t *p)
 {
     return p != NULL &&
-           (p->bits & (ADDON_PERM_BLE_STATE | ADDON_PERM_BLE_SCAN)) != 0;
+           (p->bits & (ADDON_PERM_BLE_STATE | ADDON_PERM_BLE_SCAN |
+                       ADDON_PERM_BLE_CONNECT)) != 0;
 }
 
 bool addon_perm_ble_scan_ok(const addon_perms_t *p)
 {
     return p != NULL && (p->bits & ADDON_PERM_BLE_SCAN) != 0;
+}
+
+bool addon_perm_ble_connect_ok(const addon_perms_t *p)
+{
+    return p != NULL && (p->bits & ADDON_PERM_BLE_CONNECT) != 0;
 }
 
 bool addon_perm_name(const addon_perms_t *p, unsigned i, char *out,

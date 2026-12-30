@@ -89,6 +89,7 @@ calls `nil`). There is no prompt at run time.
 | `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
 | `ble.state` | the `ble` module: `ble.state()` and `ble.on_state(fn)`, the Bluetooth link state (2026-12-28, "Bluetooth" below) |
 | `ble.scan` | the `ble` module with `ble.scan()` and `ble.scan_stop()`: one passive scan; includes `ble.state` |
+| `ble.connect` | the `ble` module with `ble.connect()`, `ble.read()`, `ble.write()`, `ble.subscribe()`, `ble.unsubscribe()`, `ble.disconnect()`, `ble.connected()` and `ble.on_disconnect()`: one Bluetooth LE link to a device, no pairing; includes `ble.state` (2026-12-30, "Connecting" below) |
 | `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (0 to 64 names together, default 18, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
@@ -547,10 +548,13 @@ block the block and the permission must agree: `scan` false with `ble.scan`
 is refused (`ble.scan is false but the permission ble.scan is asked for`),
 and so is `scan` true without it (`ble.scan is true but the permission
 ble.scan is not asked for`). `connect` is `"none"`, `"lease"`
-or `"long"`, but **only `"none"` is accepted in this build**: the other two
-are refused with `ble.connect "lease" is not in this build yet (use "none")`
-so v2 can open them. `lease_s` (1..60, the firmware's cap) and `every_s`
-(1..86400) are read now and checked together: `ble.lease_s must be a whole
+or `"long"` (2026-12-30: all three are accepted now, see "Connecting"); the
+block and the permission `ble.connect` must agree like the scan's do:
+`ble.connect is "none" but the permission ble.connect is asked for` and
+`ble.connect is "lease" but the permission ble.connect is not asked for` (the
+same with `"long"`). Without a block, the permission means `"lease"` with
+`lease_s` 20 and `every_s` 60. `lease_s` (1..60, the firmware's cap) and `every_s`
+(1..86400) are checked together: `ble.lease_s must be a whole
 number from 1 to 60`, `ble.every_s must be a whole number from 1 to 86400`,
 `ble.every_s must not be less than ble.lease_s`; `ble must be an object`,
 `ble.scan must be true or false`, `ble.connect must be "none", "lease" or
@@ -575,9 +579,74 @@ add-ons arrive as files, so there is no install answer to carry the findings;
 the page shows them after the next restart and whenever the list is read.
 The check only predicts: the runtime refusals stay and say exactly why.
 
-**v1 leaves out** an active scan, connecting (a GATT client), advertising
-from an add-on, add-on characteristics and manifest-side filter limits
-(`ble.scan:<uuid>`).
+**Still out** (connecting is in since 2026-12-30, below): pairing and encrypted
+links, an active scan, advertising from an add-on, add-on characteristics
+(a GATT server) and manifest-side filter limits (`ble.scan:<uuid>`).
+
+#### Connecting (round 2, 2026-12-30)
+
+With the permission `ble.connect` an add-on connects to a Bluetooth LE device
+and reads, writes and subscribes. `addon_bind_ble_conn.c` is the Berry side,
+`addon_ble_conn.c` and `addon_ble_conn_run.c` the link and its deliveries,
+`addon_ble_conn_core.c` the pure rules (host-tested). The link itself,
+the GATT work and the refusals of the request calls are `ble_manager`'s
+central (its README, "The central"); the owner name is `addon:<id>`, so an
+add-on can reach its own link only. **No pairing**: a device that asks for
+encryption ends the link, and `on_disconnect` says `pairing_refused`.
+
+| Call | What |
+|---|---|
+| `ble.connect(addr[, opts], fn)` → true or nil | `addr` is `"aa:bb:cc:dd:ee:ff"`; `opts` `addr_type` (`"public"` or `"random"`; the type of the last scan report of that address, else public) and `timeout_ms` (1000..10000, 5000). `fn(ok, info)` runs later: `ok` true with `info.mtu`, or false with `info.reason` (`timeout`, `connect_failed (HCI 0x3e)`, `cancelled`, `no_room`, ...). nil with a W line when refused at once |
+| `ble.read(svc, chr, fn)` → true or nil | `fn(data, nil)` (a `bytes`) or `fn(nil, err)`; `err` is ble_manager's word (`not_found`, `timeout`, `read_not_permitted`, `insufficient_authentication`, ...) |
+| `ble.write(svc, chr, data[, opts][, fn])` → true or nil | `data` bytes or string; `opts` `{response: true}`; `fn(ok, err)` |
+| `ble.subscribe(svc, chr, fn)` → true or nil | `fn(data)` for each notification or indication; 8 characteristics at most |
+| `ble.unsubscribe(svc, chr)` → true or nil | |
+| `ble.disconnect()` → bool | true when a link was open or being made |
+| `ble.connected()` → bool | the link is up |
+| `ble.on_disconnect(fn)` | `fn(reason)` once per link that was up: `lease_over` (the lease ended), `closed` (the add-on's own `ble.disconnect()`), `peer` (the device or the radio ended it), `timeout` (supervision timeout, HCI 0x08), `pairing_refused`, `bluetooth_off`. `nil` takes it away |
+
+`svc` and `chr` are UUIDs in text (16, 32 or 128 bit). A UUID that is none, an
+address that is none and a wrong kind of argument raise (`ble.connect: the
+address must be like aa:bb:cc:dd:ee:ff`, `ble.connect: addr_type must be
+"public" or "random"`, `ble.connect: timeout_ms must be 1000..10000`,
+`ble.<call>: a service or characteristic is not a UUID`). A refused call
+answers nil and writes a W line (one in 10 s of each kind):
+`ble.connect refused: <why>` with `ble.connect needs the permission
+ble.connect`, `this add-on has a connection already`, `the next connect is
+allowed in N s (every_s)` or ble_manager's sentence; `ble.<call>: not
+connected`; `ble.<call> refused: <why>`.
+
+**One link per add-on; the lease.** Two links in all (`BLE_MANAGER_CENTRAL_MAX`),
+and a connect needs `every_s` seconds since the last one that was not refused
+(60 by default; the first one is free). With `"lease"` the firmware ends the
+link `lease_s` seconds after it came up (20 by default, 60 at most) and says
+`lease_over`; with `"long"` it stays until the add-on or the device ends it.
+`ble.disconnect()`, the add-on stopping (a restart, a disable, a crash,
+Bluetooth off) and the lease all end the link, and the add-on's pending
+callbacks are forgotten with it.
+
+**Events.** The central calls the add-on's glue on the NimBLE host task; the
+glue copies the event into a queue of the add-on (8 entries, a value up to 256
+bytes, in PSRAM) and wakes `addon_run`, which delivers each under the add-on's
+deadline and CPU share. A notification of a characteristic that has one waiting
+replaces it (the latest value wins); the connect, disconnect, read, write and
+subscribe answers are never replaced. A value of more than 256 bytes is cut
+(W line `ble: a value of N bytes was cut to 256`). When the queue is full the
+oldest notification goes (counted in `notifies_dropped`); with none to drop the
+link is ended with the W line `ble: event queue full, connection ended`.
+
+**Reporting.** `GET /api/addons` `ble` object: `connected` (a link is up),
+`connects` (links that came up), `connect_fails` (not counting `cancelled`),
+`notifies_dropped`. `ble.state()` has `connected_devices` (this add-on's links,
+0 or 1). The combination check (above) has the connection rows: `<names> need
+Bluetooth connections, which need the full Bluetooth RAM profile (Bluetooth
+settings), then a restart` (block), `<names> want long Bluetooth connections; 2
+can be held. Disable one of: <names>` (block, more than 2 long), `<names> share
+2 Bluetooth connections with leases; a connect may be refused while the others
+are open` (warn), `<names> lose their Bluetooth connection while someone is
+connected to the WiCAN's own Wi-Fi` (info); the "off" row names scanners and
+connectors together. The findings list holds 8 rows now (`ADDON_BC_MAX`), a
+row 400 characters.
 
 ### How the hooks reach the add-on
 
@@ -1181,7 +1250,7 @@ a refusal is a banner with the sentence.
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
 filesystem external_storage http_server_manager log_manager esp_timer esp_http_server
 rtc_manager security_log mbedtls usb_acm_cli restart_tracker esp_app_format ble_manager` (ble_manager for
-the Bluetooth bindings: the scan arbiter and the link state, 2026-12-28; the
+the Bluetooth bindings: the scan arbiter and the link state, 2026-12-28, and the central for `ble.connect`, 2026-12-30; the
 the dependency is unconditional: a build without Bluetooth gets ble_manager's `ble_manager_off.c`, whose scan answers `Bluetooth is not in this build`; rtc_manager,
 security_log and mbedtls for the helpers: `clock()`, `audit()`,
 `sha256()`; usb_acm_cli for the serial port's claim; external_storage for
@@ -1241,7 +1310,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (184 tests, under AddressSanitizer and
+`host_test/` (206 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1470,6 +1539,8 @@ measurements). On the device: the hello add-on of the Phase 0 notes.
 The `ble` block and the combination check (2026-12-28, `test_ble_check.c` 13 tests): the block's defaults (no block: any `ble.*` permission scans), its values and edges, every manifest refusal with its sentence (`connect` lease, long and nonsense, the three ranges, `every_s` below `lease_s` in either key order, the wrong kinds), each check row alone with its whole sentence, a clean combination, nobody needing Bluetooth, the cap at 4 and at 5 (non-scanners neither named nor counted), all rows together in order and cut short, the worst case of 8 ids of 15 characters whole, the states that count, and the `ble_check` JSON.
 
 The shared scan (2026-12-28, `test_ble_share.c` 11 tests): the defaults filled in, the union (the highest duty, a tie to the shorter interval in either order, window and interval from one subscription, the duplicate filter only when all ask), the controller's plan (start, keep, restart on a join and on a leave, the filter going off and back on, stop with the last one), the software duplicate rule and the seen-set (type counts, a new scan starts over, the 65th address takes the oldest place), the cap and both refusal sentences whole in the W line, each filter getting only its matches, and tables that are apart. The stop barrier, the restarts and the busy count run on the device (no NimBLE here) and are the PC harness's.
+
+Connecting (2026-12-30, `test_ble_conn.c` 14 tests and `test_ble_conn_more.c` 8; 22 of the 206): every_s timing (rounded up, the first connect free, a clock that went back, the edges 1 s and a day), the lease end, the gate of a connect in the order of its refusals with each sentence (`ble.connect needs the permission ble.connect`, `this add-on has a connection already`, `the next connect is allowed in N s (every_s)`), the disconnect reasons (the status words win, then lease_over and closed, HCI 0x08 is timeout, else peer), the failure texts, a value cut at 256, the event queue (order, wrap, a notification replacing its own characteristic's, making room by dropping the oldest notification only, FULL when none), the table of requests waiting, the subscriptions (the 9th refused), the address-type hints, every option with its sentence and range edge, the callback keys; and the permission (`ble.connect` includes `ble.state`), the manifest (lease and long, the defaults 20 and 60 with no block, `every_s` 86400 kept whole, each refusal with its sentence), the combination check (clean, off, lean, more than 2 long, the warn row, the Wi-Fi info row, 8 add-ons of 15-character ids in a 400-character row) and the list fields. The glue (queue under the spin lock, the Berry calls, the lease on addon_run) runs on the device and in the PC harness, which has a stand-in for the central (`harness.ble_peer()`, tests/device/bleconn).
 
 The Bluetooth additions (2026-12-28, `test_ble.c` 11 tests and
 `test_ble_core.c` 7): the advertising payload parser (every type: flags,
