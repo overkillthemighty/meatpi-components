@@ -970,8 +970,12 @@ that changed after the HTTP check, or a stop for sleep that waits, answers
 start: only an add-on that is `running` has restarted. Then the security log
 word is `restarted` (over `http`) and the I line is `<id> restarted by
 request (settings read again)`; otherwise the answer is the `500` above, one
-W line `<id>: restart by request: it did not start again (<detail>)`, and no
-record. A request that timed out leaves the engine busy until its message is
+W line `<id>: restart by request: it did not start again (<detail>)`, and the
+record `restart failed`. A stop for sleep asked for after the add-on was
+stopped skips the start (state `stopped`, reason sleep; the 500 says `the
+add-ons are stopped for sleep`). If `addon_run` never finishes a message (a
+binding blocked for good), uninstall, disable, install and restart answer
+the busy `409` until the device restarts. A request that timed out leaves the engine busy until its message is
 done (`addon_run` clears the flag, not the HTTP side), so the next one gets
 the busy `409` and a late finish is never taken for its answer. A disable
 asked while a restart is under way gets the same busy `409`, before it

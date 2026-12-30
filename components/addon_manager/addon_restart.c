@@ -108,6 +108,18 @@ void addon_restart_one(addon_slot_t *s)
     }
 
     addon_stop_one(s, ADDON_REASON_NONE);
+
+    /* a stop for sleep asked for meanwhile: no start, or it would wait
+       for this add-on's main run (review, 2026-12-29) */
+    if (addon_manager_sleep_pending())
+    {
+        addon_set_state(s, ADDON_STATE_STOPPED, ADDON_REASON_SLEEP, "");
+        snprintf(s_failed, sizeof(s_failed), "%s", ADDON_ERR_RESTART_SLEEP);
+        ESP_LOGW(TAG, "%s: restart by request: stopped, not started (sleep)",
+                 s->man.id);
+        return;
+    }
+
     (void)addon_settings_reload(addon_slot_index(s));
     addon_start_unless_replaced(s);
 
@@ -217,6 +229,8 @@ esp_err_t addon_restart_handler(httpd_req_t *req, const char *id)
 
     if (addon_restart_failed()[0] != '\0')
     {
+        /* it was stopped and did not come back: on the record too */
+        addon_off_audit(s->man.id, ADDON_AUDIT_RESTART_FAILED, req);
         return addon_send_error(req, "500 Internal Server Error",
                                 addon_restart_failed());
     }

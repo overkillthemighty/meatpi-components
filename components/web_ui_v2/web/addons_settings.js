@@ -231,9 +231,9 @@ PAGES.__addonsettings=async(view,a,o)=>{
   const nm=a.name||id;
   /* 2026-12-29: the engine's answer when the page was opened */
   const restartable=!!a.restartable;
-  const wicanBtn=()=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
+  const wicanBtn=(lbl)=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
     if(await confirmModal("Restart the WiCAN now? It is back in about 15 seconds.",
-      "Restart"))await restartNow();}},"Restart");
+      "Restart"))await restartNow();}},lbl||"Restart");
   const saved=()=>{
     if(!restartable)return banner("info","check",h("b",{},"Saved. "),
       "Restart the WiCAN to apply. ",wicanBtn());
@@ -245,7 +245,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
         msg.replaceChildren(banner("info","check",nm+" restarted with the new settings."));
       }catch(e){
         msg.replaceChildren(banner("crit","alert",
-          (e.message||"The add-on did not restart")+" ",wicanBtn()));
+          (e.message||"The add-on did not restart")+" ",wicanBtn("Restart the WiCAN")));
       }
     };
     return banner("info","check",h("b",{},"Saved. "),
