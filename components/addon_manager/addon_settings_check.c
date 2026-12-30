@@ -89,6 +89,7 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
         { "/disable", ADDON_ROUTE_DISABLE },    /* 2026-12-24 */
         { "/enable", ADDON_ROUTE_ENABLE },
         { "/ui", ADDON_ROUTE_UI },              /* 2026-12-28 */
+        { "/restart", ADDON_ROUTE_RESTART },    /* 2026-12-29 */
     };
 
     for (size_t i = 0; i < sizeof(TAILS) / sizeof(TAILS[0]); i++)

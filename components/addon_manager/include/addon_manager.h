@@ -141,6 +141,7 @@ typedef struct
     addon_off_by_t    disabled_by;      /* when state is disabled        */
     uint8_t           crashes_in_a_row; /* when disabled_by is crashes   */
     bool              flag_saved;       /* its disabled flag file is written */
+    bool              restartable;      /* POST .../restart would restart it (2026-12-29) */
     uint32_t          psram_used;       /* bytes                          */
     uint32_t          psram_peak;
     uint32_t          psram_cap;
