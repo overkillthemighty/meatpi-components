@@ -53,6 +53,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 
 #include "ble_manager_ctrl.h"
+#include "ble_manager_central_private.h"
 #include "ble_manager_private.h"
 
 /* NimBLE's NVS-backed key store: the config store module registers the
@@ -177,6 +178,7 @@ static void on_reset(int reason)
     ESP_LOGW(TAG, "NimBLE host reset (%d)", reason);
     __atomic_store_n(&s_synced, false, __ATOMIC_RELEASE);
     blm_scan_host_reset();
+    blm_central_host_reset();           /* central links are gone with it */
     blm_gap_link_lost();
     blm_state_changed();                /* on_sync follows, and says it again */
 }

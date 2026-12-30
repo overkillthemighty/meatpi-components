@@ -841,7 +841,7 @@ sentence the binding passes on:
 | the host is not in sync yet | ESP_ERR_INVALID_STATE | `Bluetooth is starting: try again in a moment` |
 | the stack is going down (a flag set under the lock in the shutdown, cleared when it is brought up again) | ESP_ERR_INVALID_STATE | `Bluetooth is stopping` |
 | the controller already scans | ESP_ERR_INVALID_STATE | `a scan is already running in the controller` |
-| a connection is being set up | ESP_ERR_INVALID_STATE | `Bluetooth is busy (a connection is being set up): try again in a moment` |
+| a connection is being set up (a NimBLE refusal, or the central's connect pausing the scan, "The central") | ESP_ERR_INVALID_STATE | `Bluetooth is busy (a connection is being set up): try again in a moment` |
 | any other host error | ESP_FAIL | `the scan could not start (NimBLE error N)` |
 | the controller has no free activity | ESP_FAIL | `no free Bluetooth activity: a phone connection and advertising use them all` (the NimBLE code is in the log) |
 
@@ -893,4 +893,67 @@ counted: `ble_manager_scan_ext_dropped()`, `GET /api/ble` `scan_ext_dropped`.
 - **Log:** `scan for <owner> ended by the host after N ms (reason R[, preempted]): starting it again` and `scan for <owner> started again (N restarts since boot)`, each kind once in 10 s at most. On a host reset: `scan for <owner> paused: the host was reset (N since boot); it starts again after the reset`, once in 10 s at most (there is no `ended by the host` line for it). When Bluetooth goes down: `scan of <owner> ended: Bluetooth goes off`; that scan is not restarted.
 
 A connection from a phone does not end discovery (a slave connection resets only a matching master connect), and our advertising restarts never touch the master state.
+
+## The central (2026-12-30)
+
+A generic Bluetooth LE central: an owner (`addon:<id>`, as in the scan arbiter) connects to a device, reads and writes characteristics by UUID, subscribes to notifications and is told when the link ends. `ble_manager` owns the NimBLE host, so it owns this too; the API (`ble_manager.h`, section "the central") knows nothing of add-ons. The first user is `addon_manager` (`ble.connect`). Open devices only: **a link never pairs and never bonds.**
+
+| Call | What |
+|---|---|
+| `ble_manager_central_connect(owner, peer, timeout_ms, mtu, cb, ctx, &link)` | connects; the link number (1..`BLE_MANAGER_CENTRAL_MAX` = 2) comes back at once, UP or FAILED follows. `peer`: `addr` as printed (`addr[0]` is the first octet of `aa:bb:cc:dd:ee:ff`) and `addr_type` 0 public or 1 random. `timeout_ms` 1000..10000 is the host's own connect timeout. `mtu` 23..247 is a wish (below) |
+| `ble_manager_central_disconnect(link)` | ends it (a connect in progress is cancelled); DOWN (reason 0x16) or FAILED (`cancelled`) follows |
+| `ble_manager_central_read(link, svc, chr, &op)` | `ble_gattc_read_long`: values up to 512 bytes. READ follows |
+| `ble_manager_central_write(link, svc, chr, data, n, response, &op)` | 0..512 bytes. With response: `write_flat`, or `write_long` when the data does not fit MTU-3; without: `write_no_rsp_flat`, at most MTU-3 bytes. WRITTEN follows |
+| `ble_manager_central_subscribe(link, svc, chr, on, &op)` | writes the CCCD: notify, or indicate when that is all the characteristic has; off writes 0. SUBSCRIBED follows, then NOTIFY events |
+| `ble_manager_central_end_owner(owner)` | every link of `owner` ended; the barrier of `ble_manager_scan_stop`: when it returns the owner's callback is not running and is never called again (no DOWN either). Never from the host task (refused and logged). A link that does not end within 2 s is forced |
+| `ble_manager_central_links(owner)`, `ble_manager_central_error()`, `ble_manager_central_error_text(status)` | links held (NULL: all); the sentence of the last refusal (a constant, valid until the next one); the words of an event's status |
+
+`svc` and `chr` are UUIDs as 16 bytes in the order on the air (least significant byte first; a 16 or 32 bit UUID expanded onto the Bluetooth base), like `addon_uuid_t`. The op id each call returns is nonzero and comes back in the event; it is on the event of that request only.
+
+**Events** (`ble_manager_cev_t`, inline on the Bluetooth host task: the callback copies and wakes, never blocks, never calls back in; `data` is valid only during the call): UP (`mtu` is the agreed one, after the MTU exchange or its failure), FAILED, DOWN (`reason` is the HCI reason; `status` is 0 or the cause, `pairing_refused` or `bluetooth_off`), READ, WRITTEN, NOTIFY (with the two UUIDs), SUBSCRIBED. A request that ends, and every one still waiting when the link goes, has an event with `status` 0 or a word: `timeout`, `not_found` (the UUID is not on the device), `disconnected`, `no_buffers`, `too_many_services`, `not_supported` (subscribe to a characteristic that can neither notify nor indicate), or the device's ATT error by name (`read_not_permitted`, `insufficient_authentication`, ..., `att_error` for an unnamed one). A FAILED connect says `timeout`, `no_room`, `cancelled`, `bluetooth_off` or `connect_failed` (with the HCI reason). Constants: `BLE_MANAGER_CERR_*`.
+
+**Refusals** (the call returns the code and sets the sentence; judged in `ble_manager_central_core.c`, host-tested, in this order):
+
+| Why | Code | Sentence |
+|---|---|---|
+| no owner name, or 24 characters or more | ESP_ERR_INVALID_ARG | `a Bluetooth connection needs an owner name` |
+| no callback or no place for the link number | ESP_ERR_INVALID_ARG | `a Bluetooth connection needs an event callback and a link number to fill` |
+| no address | ESP_ERR_INVALID_ARG | `a Bluetooth connection needs a device address` |
+| address type other than 0, 1 | ESP_ERR_INVALID_ARG | `the Bluetooth address type must be 0 (public) or 1 (random)` |
+| timeout out of range | ESP_ERR_INVALID_ARG | `connect timeout_ms must be 1000..10000` |
+| mtu out of range | ESP_ERR_INVALID_ARG | `connect mtu must be 23..247` |
+| Bluetooth off, stopping or the host not in sync | ESP_ERR_INVALID_STATE | `Bluetooth is off or not ready` |
+| the lean profile (the controller was started with 2 activities or fewer) | ESP_ERR_NOT_SUPPORTED | `connections need the full Bluetooth RAM profile (Bluetooth settings)` |
+| a link to that address exists | ESP_ERR_INVALID_STATE | `a Bluetooth connection to that device is open already` |
+| 2 links are held (one being made counts) | ESP_ERR_NO_MEM | `2 Bluetooth connections are open already: the most add-ons can hold` |
+| a connect is in progress | ESP_ERR_INVALID_STATE | `another Bluetooth connection is being made: try again in a few seconds` |
+| the host or controller has no room (out of memory, memory capacity or connection limit) | ESP_FAIL | `Bluetooth has no room for another connection (memory profile)` |
+| any other host error | ESP_FAIL | `the Bluetooth connection could not start (NimBLE error N)` |
+| a request on a link number that is not open | ESP_ERR_INVALID_STATE | `that Bluetooth connection is not open` |
+| ... not up yet, or ending | ESP_ERR_INVALID_STATE | `that Bluetooth connection is not up` |
+| no service or characteristic | ESP_ERR_INVALID_ARG | `a Bluetooth request needs a service and a characteristic uuid` |
+| a write over 512 bytes, or n > 0 without data | ESP_ERR_INVALID_SIZE | `a Bluetooth write is 0..512 bytes with its data` |
+| a write without response over MTU-3 bytes | ESP_ERR_INVALID_SIZE | `too long to write without response` |
+| 4 requests wait on the link | ESP_ERR_NO_MEM | `4 Bluetooth requests are waiting on this connection already` |
+
+**One connect at a time, and the scan.** NimBLE refuses `ble_gap_connect()` while a discovery runs. The central therefore pauses the arbiter's scan for the connect (`blm_scan_pause()`, `ble_manager_scan_restart.c`): under the arbiter's lock new starts are refused (`Bluetooth is busy (a connection is being set up): try again in a moment`) and every restart waits, a restart already past its check finishes first, and the controller's scan is cancelled. The owner's state, its parameters and its callback are not touched: it sees no change, as in the arbiter's own restart (and, as there, the controller's duplicate filter starts over: `ble_manager_scan_restarts()` counts it). `blm_scan_resume()` runs when the connect ends, which is the host's connect event (success or failure), a little before UP (the MTU exchange runs with the scan back): it starts the scan again from the arbiter's restart timer (20 ms), only if its owner still holds it. The pause and resume decisions are pure (`blm_scan_pause_act`, `blm_scan_resume_act`, `blm_scan_may_run`).
+
+**MTU.** After the connect event the central calls `ble_gattc_exchange_mtu()`; UP is delivered when it ends, with the agreed MTU (the host's `ble_att_mtu()` when the exchange fails or the device started one first). The `mtu` argument is checked and otherwise a wish only: NimBLE has one preferred MTU for the whole host (`ble_att_set_preferred_mtu`, 517 in this build, set for the phone link in `ble_manager_host_nimble.c`) and changing it per link is not possible, so it is kept, and the agreed MTU is the smaller of 517 and the device's.
+
+**Requests.** One at a time per link, 4 waiting per link, run on the host task (a call queues the request and puts an event on the host's queue; events are never delivered inside the call that asked). Discovery is lazy and cached per link, 4 services of 16 characteristics: `ble_gattc_disc_svc_by_uuid`, then `ble_gattc_disc_all_chrs` of that service, then, for a subscribe only, `ble_gattc_disc_all_dscs` for the CCCD (0x2902). A UUID that is not on the device is not cached (asking again discovers again). A host procedure that the device never answers ends with `timeout` after the host's own 30 s procedure timeout, which also ends the link. A notification is matched to its characteristic by value handle; one for an unknown handle is dropped and counted (`GET /api/ble` `notify_dropped`). A value longer than 512 bytes is cut to 512.
+
+**Never pair, never bond.** Each link has a GAP callback of its own: the phone link's (`ble_manager_gatt_nimble.c`) is not touched, and a central link's events never reach it. NimBLE answers a device's Security Request by starting a pairing by itself, so the application sees only its steps: `BLE_GAP_EVENT_PASSKEY_ACTION`, `BLE_GAP_EVENT_ENC_CHANGE` (any) or `BLE_GAP_EVENT_REPEAT_PAIRING`. At the first of them the link is ended (`ble_gap_terminate(..., BLE_ERR_AUTH_FAIL)`), DOWN carries `pairing_refused`, and the W line `central link to <addr> ended: the device asked to pair (not supported)` is logged. A repeat-pairing is answered with ignore. Keys that the attempt left in the host's store are removed, for a peer the host held none of before (a pairing that existed before stays). The central never calls `ble_gap_security_initiate()`. **A peer can not reach the WiCAN's own GATT server through such a link:** its characteristics need an encrypted and authenticated link, which these links never get, and the pairing the phone path accepts (the passkey, the window) is its own callback's. The services that are open to any link (GAP, GATT, Device Information) are open to these too, as to any peer.
+
+**Lifetime.** Bluetooth stopping ends every link first (`blm_central_stack_down()` in `ble_manager_stop()`, before the scan's end and the host's stop): DOWN with `bluetooth_off`, the slots free when it returns. A host reset takes the links without an event: `blm_central_host_reset()` says DOWN or FAILED with `bluetooth_off` for each. Sleep stops Bluetooth the same way. A DOWN or FAILED frees the slot before the owner hears of it, so it may connect again at once.
+
+**Threads and memory.** The table (2 links) lives in PSRAM (`EXT_RAM_BSS_ATTR`, about 5 KB a link: the queue's 4 × 512 bytes of write data, the cache, a 512 byte read buffer); one critical section guards it and nothing is called inside it. Calls change the table and queue; everything that talks GATT runs on the host task. Nothing internal beyond the controller's activities that the host takes for a link (828 B each, the memory profile).
+
+**Logs.** `central link N up for <owner> (MTU M)`, `central link N ended (reason 0x16[, cause]) after S s`, `central link N for <owner> failed: <word> (status 0x..)`; the address only at debug level, except in the pairing refusal.
+
+`GET /api/ble` has `central: [{link, owner, addr_type, mtu, up_s, notify_dropped}]` (no address; `mtu` and `up_s` 0 while the link is being made). Without NimBLE (Bluedroid, or no Bluetooth in the build) `ble_manager_central_stub.c` refuses every connect (`Bluetooth connections need the NimBLE backend`, `Bluetooth is not in this build`). `ble_central_bench` is a separate bench role, not built together with this, and is not touched.
+
+**Files.** `ble_manager_central_core.c` (pure), `ble_manager_central.c` (table, events, connect, the calls), `ble_manager_central_gap.c` (GAP events, pairing refusal), `ble_manager_central_gatt.c` (requests, notifications), `ble_manager_central_life.c` (the owner's barrier, the stack's lifetime), `ble_manager_central_stub.c`, `ble_manager_central_private.h`. The scan arbiter's restart code moved out of `ble_manager_scan.c` (which had reached 700 lines) into `ble_manager_scan_restart.c` (`ble_manager_scan_priv.h` has the shared state, `g_sc`) with no change but the pause.
+
+**Tests** (`host_test/main/test_central.c` and `test_central_data.c`, 17 tests, 67 in the suite): the connect's bounds (timeout 999/1000/10000/10001, mtu 22/23/247/248, the owner's 23 and 24 characters, address types 0, 1, 2, 255), every refusal in its order with the exact sentence and the error code of each, the request checks (the queue's 3 and 4 waiting, a write of 512 and 513, a write without response at MTU-3 and one more, with and without data), the status words (every one, the ATT names, the unnamed and the out-of-range ones), the mapping of the host's numbers (timeout, not connected, ATT, HCI memory capacity and connection limit, the HCI reason), the CCCD value (notify, indicate, both, neither, off), the UUID expansion, the request queue (order, data per entry, wrap-around, the fifth refused, 512 bytes, op ids that skip 0), the discovery cache (4 services and 16 characteristics, the lookups by UUID and by handle), the plan of a request through every step (service, characteristics, descriptors, the CCCD, `not_found`, `not_supported`, `too_many_services`) and the pause and resume decisions. The NimBLE half (`ble_manager_central*.c` but the core) runs on the device and is not exercised yet: no device to connect to (2026-12-30); the first is the add-on's PC harness and then a RIDGID battery.
+
 

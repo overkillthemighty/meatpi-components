@@ -9,10 +9,13 @@ idf_component_register(
          "test_diag.c"
          "test_pairguard.c"
          "test_scan.c"
+         "test_central.c"
+         "test_central_data.c"
          "${comp_dir}/ble_manager_pack.c"
          "${comp_dir}/ble_manager_diag.c"
          "${comp_dir}/ble_manager_pairguard.c"
          "${comp_dir}/ble_manager_scan_core.c"
+         "${comp_dir}/ble_manager_central_core.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity
 )

@@ -23,20 +23,28 @@ if(CONFIG_BT_ENABLED)
         # GAP/security/notify path, the host's task and bring-up + the
         # service table (stream channels
         # are NimBLE-only; the Bluedroid backend stubs them); the bond
-        # store's writes on the flash worker (2026-11-01)
+        # store's writes on the flash worker (2026-11-01); the scan
+        # arbiter's restart and the central (links to devices, 2026-12-30)
         list(APPEND blm_srcs "ble_manager_gatt_nimble.c"
                              "ble_manager_host_nimble.c"
                              "ble_manager_gatt_tx.c"
                              "ble_manager_gatt_svc.c"
                              "ble_manager_gatt_adv.c"
                              "ble_manager_scan.c"
+                             "ble_manager_scan_restart.c"
+                             "ble_manager_central_core.c"
+                             "ble_manager_central.c"
+                             "ble_manager_central_gap.c"
+                             "ble_manager_central_gatt.c"
+                             "ble_manager_central_life.c"
                              "ble_manager_store_nvs.c")
     else()
-        list(APPEND blm_srcs "ble_manager_gatt.c" "ble_manager_scan_stub.c")
+        list(APPEND blm_srcs "ble_manager_gatt.c" "ble_manager_scan_stub.c"
+                             "ble_manager_central_stub.c")
     endif()
 else()
     # no Bluetooth: the calls addon_manager makes answer "not in this build"
-    set(blm_srcs "ble_manager_off.c")
+    set(blm_srcs "ble_manager_off.c" "ble_manager_central_stub.c")
 endif()
 
 idf_component_register(

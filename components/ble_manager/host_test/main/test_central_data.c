@@ -1,0 +1,318 @@
+/**
+ * @file test_central_data.c
+ * @brief Host tests for the central's pure layer (2026-12-30), the data: the
+ *        request queue (order, wrap-around, data), the discovery cache
+ *        (limits, lookups by uuid and by handle), the plan of what a request
+ *        needs next, and the decisions of pausing the scan arbiter's scan
+ *        for a connect. The judgement is test_central.c.
+ */
+#include <string.h>
+
+#include "unity.h"
+
+#include "ble_manager_central_private.h"
+#include "ble_manager_private.h"
+
+static blm_cen_op_t mk(blm_op_kind_t kind, uint32_t op, uint16_t len)
+{
+    blm_cen_op_t h = { .kind = kind, .op = op, .len = len };
+
+    return h;
+}
+
+static void test_central_queue(void)
+{
+    static blm_cen_q_t q;
+    uint8_t d[BLM_CEN_VAL_MAX];
+    uint32_t ctr = 0;
+
+    memset(&q, 0, sizeof(q));
+    blm_cq_clear(&q);
+    TEST_ASSERT_NULL(blm_cq_head(&q));
+    TEST_ASSERT_EQUAL(0, blm_cq_count(&q));
+    blm_cq_pop(&q);                                 /* popping nothing is harmless */
+    TEST_ASSERT_EQUAL(0, blm_cq_count(&q));
+
+    memset(d, 0x11, sizeof(d));
+
+    for (uint32_t i = 1; i <= BLM_CEN_Q_MAX; i++)
+    {
+        blm_cen_op_t h = mk(BLM_OP_WRITE, i, 3);
+
+        d[0] = (uint8_t)i;
+        TEST_ASSERT_TRUE(blm_cq_push(&q, &h, d));
+    }
+
+    /* the fifth is refused whole */
+    blm_cen_op_t extra = mk(BLM_OP_READ, 99, 0);
+
+    TEST_ASSERT_FALSE(blm_cq_push(&q, &extra, NULL));
+    TEST_ASSERT_EQUAL(BLM_CEN_Q_MAX, blm_cq_count(&q));
+
+    /* in order, with their own data */
+    for (uint32_t i = 1; i <= BLM_CEN_Q_MAX; i++)
+    {
+        TEST_ASSERT_EQUAL(i, blm_cq_head(&q)->op);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)i, blm_cq_head_data(&q)[0]);
+        TEST_ASSERT_EQUAL_HEX8(0x11, blm_cq_head_data(&q)[2]);
+        blm_cq_pop(&q);
+    }
+
+    TEST_ASSERT_NULL(blm_cq_head(&q));
+
+    /* wrap-around: two in, one out, three in again */
+    blm_cen_op_t a = mk(BLM_OP_READ, 10, 0);
+    blm_cen_op_t b = mk(BLM_OP_WRITE, 11, 512);
+
+    memset(d, 0x5A, sizeof(d));
+    TEST_ASSERT_TRUE(blm_cq_push(&q, &a, NULL));
+    TEST_ASSERT_TRUE(blm_cq_push(&q, &b, d));
+    blm_cq_pop(&q);
+
+    for (uint32_t i = 12; i <= 14; i++)
+    {
+        blm_cen_op_t h = mk(BLM_OP_SUBSCRIBE, i, 0);
+
+        TEST_ASSERT_TRUE(blm_cq_push(&q, &h, NULL));
+    }
+
+    TEST_ASSERT_FALSE(blm_cq_push(&q, &a, NULL));
+    TEST_ASSERT_EQUAL(11, blm_cq_head(&q)->op);
+    TEST_ASSERT_EQUAL(512, blm_cq_head(&q)->len);
+    TEST_ASSERT_EQUAL_HEX8(0x5A, blm_cq_head_data(&q)[511]);    /* the whole 512 bytes */
+    blm_cq_pop(&q);
+    TEST_ASSERT_EQUAL(12, blm_cq_head(&q)->op);
+
+    /* longer than a value can be: refused */
+    blm_cq_clear(&q);
+
+    blm_cen_op_t big = mk(BLM_OP_WRITE, 1, BLM_CEN_VAL_MAX + 1);
+
+    TEST_ASSERT_FALSE(blm_cq_push(&q, &big, d));
+    TEST_ASSERT_EQUAL(0, blm_cq_count(&q));
+
+    /* op ids: from 1, never 0, also across the wrap */
+    TEST_ASSERT_EQUAL(1, blm_cen_next_op(&ctr));
+    TEST_ASSERT_EQUAL(2, blm_cen_next_op(&ctr));
+    ctr = 0xFFFFFFFFu;
+    TEST_ASSERT_EQUAL(1, blm_cen_next_op(&ctr));
+}
+
+static uint8_t u16air(uint8_t *out, uint16_t v)
+{
+    const uint8_t raw[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
+
+    (void)blm_cen_uuid_expand(raw, 2, out);
+    return out[12];
+}
+
+static void test_central_cache_limits(void)
+{
+    static blm_dc_t dc;
+    uint8_t u[16];
+
+    memset(&dc, 0, sizeof(dc));
+    blm_dc_clear(&dc);
+
+    for (uint16_t i = 0; i < BLM_CEN_SVC_MAX; i++)
+    {
+        (void)u16air(u, (uint16_t)(0x1800 + i));
+        TEST_ASSERT_EQUAL(i, blm_dc_add_svc(&dc, u, (uint16_t)(i * 10 + 1),
+                                            (uint16_t)(i * 10 + 9)));
+    }
+
+    (void)u16air(u, 0x1900);
+    TEST_ASSERT_EQUAL(-1, blm_dc_add_svc(&dc, u, 100, 110));       /* the fifth */
+    TEST_ASSERT_EQUAL(BLM_CEN_SVC_MAX, dc.nsvc);
+
+    (void)u16air(u, 0x1802);
+    TEST_ASSERT_EQUAL(2, blm_dc_find_svc(&dc, u));
+    (void)u16air(u, 0x1900);
+    TEST_ASSERT_EQUAL(-1, blm_dc_find_svc(&dc, u));
+
+    /* 16 characteristics fit a service, the 17th is dropped */
+    blm_dc_svc_t *s = &dc.svc[0];
+
+    for (uint16_t i = 0; i < BLM_CEN_CHR_MAX; i++)
+    {
+        (void)u16air(u, (uint16_t)(0x2A00 + i));
+        TEST_ASSERT_TRUE(blm_dc_add_chr(s, u, (uint16_t)(2 + i * 2),
+                                        (uint16_t)(3 + i * 2), 0x12));
+    }
+
+    (void)u16air(u, 0x2AFF);
+    TEST_ASSERT_FALSE(blm_dc_add_chr(s, u, 90, 91, 0x02));
+    TEST_ASSERT_EQUAL(BLM_CEN_CHR_MAX, s->nchr);
+    (void)u16air(u, 0x2A05);
+    TEST_ASSERT_EQUAL(5, blm_dc_find_chr(s, u));
+    (void)u16air(u, 0x2AFF);
+    TEST_ASSERT_EQUAL(-1, blm_dc_find_chr(s, u));
+
+    /* a notification finds its characteristic by value handle */
+    int si = -1;
+    int ci = -1;
+
+    TEST_ASSERT_TRUE(blm_dc_find_handle(&dc, 3 + 7 * 2, &si, &ci));
+    TEST_ASSERT_EQUAL(0, si);
+    TEST_ASSERT_EQUAL(7, ci);
+    TEST_ASSERT_FALSE(blm_dc_find_handle(&dc, 2, &si, &ci));       /* a definition handle */
+    TEST_ASSERT_FALSE(blm_dc_find_handle(&dc, 500, &si, &ci));
+    blm_dc_clear(&dc);
+    TEST_ASSERT_FALSE(blm_dc_find_handle(&dc, 3, &si, &ci));
+}
+
+static void fill_op(blm_cen_op_t *op, blm_op_kind_t kind, uint16_t svc, uint16_t chr)
+{
+    memset(op, 0, sizeof(*op));
+    op->kind = kind;
+    op->on = true;
+    (void)u16air(op->svc, svc);
+    (void)u16air(op->chr, chr);
+}
+
+static void test_central_plan(void)
+{
+    static blm_dc_t dc;
+    blm_cen_op_t op;
+    blm_plan_t pl;
+    uint8_t u[16];
+
+    memset(&dc, 0, sizeof(dc));
+    fill_op(&op, BLM_OP_READ, 0x180F, 0x2A19);
+
+    /* nothing cached: find the service */
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_DISC_SVC, pl.kind);
+
+    /* the service is known: its characteristics */
+    (void)u16air(u, 0x180F);
+    TEST_ASSERT_EQUAL(0, blm_dc_add_svc(&dc, u, 10, 20));
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_DISC_CHR, pl.kind);
+    TEST_ASSERT_EQUAL(10, pl.start);
+    TEST_ASSERT_EQUAL(20, pl.end);
+    TEST_ASSERT_EQUAL(0, pl.svc);
+
+    /* asked and the characteristic is not there */
+    dc.svc[0].chrs_done = true;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_FAIL, pl.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_NOT_FOUND, pl.status);
+
+    /* there: a read goes to its value handle, a write too */
+    (void)u16air(u, 0x2A19);
+    TEST_ASSERT_TRUE(blm_dc_add_chr(&dc.svc[0], u, 11, 12, 0x12));
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_IO, pl.kind);
+    TEST_ASSERT_EQUAL(12, pl.handle);
+    op.kind = BLM_OP_WRITE;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_IO, pl.kind);
+    TEST_ASSERT_EQUAL(12, pl.handle);
+
+    /* a subscribe needs the CCCD: between this value and the end of the service */
+    op.kind = BLM_OP_SUBSCRIBE;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_DISC_DSC, pl.kind);
+    TEST_ASSERT_EQUAL(13, pl.start);
+    TEST_ASSERT_EQUAL(20, pl.end);
+    TEST_ASSERT_EQUAL(0, pl.chr);
+
+    /* ... or before the next characteristic's definition */
+    (void)u16air(u, 0x2A1A);
+    TEST_ASSERT_TRUE(blm_dc_add_chr(&dc.svc[0], u, 16, 17, 0x02));
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_DISC_DSC, pl.kind);
+    TEST_ASSERT_EQUAL(13, pl.start);
+    TEST_ASSERT_EQUAL(15, pl.end);
+
+    /* found: the write goes to the CCCD with the notify value; off writes 0 */
+    dc.svc[0].chr[0].cccd = 13;
+    dc.svc[0].chr[0].dsc_done = true;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_IO, pl.kind);
+    TEST_ASSERT_EQUAL(13, pl.handle);
+    TEST_ASSERT_EQUAL(1, pl.cccd_value);
+    op.on = false;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_IO, pl.kind);
+    TEST_ASSERT_EQUAL(0, pl.cccd_value);
+
+    /* descriptors asked and no CCCD: not_found; a characteristic that cannot
+       notify or indicate: not_supported (before any descriptor is asked) */
+    dc.svc[0].chr[0].cccd = 0;
+    op.on = true;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_FAIL, pl.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_NOT_FOUND, pl.status);
+
+    fill_op(&op, BLM_OP_SUBSCRIBE, 0x180F, 0x2A1A);
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_FAIL, pl.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_NOT_SUPPORTED, pl.status);
+
+    /* a characteristic whose value handle is the last of the service has no room
+       for a descriptor */
+    dc.svc[0].chr[1].props = 0x10;
+    dc.svc[0].end = 17;
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_FAIL, pl.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_NOT_FOUND, pl.status);
+}
+
+static void test_central_plan_service_limit(void)
+{
+    static blm_dc_t dc;
+    blm_cen_op_t op;
+    blm_plan_t pl;
+    uint8_t u[16];
+
+    memset(&dc, 0, sizeof(dc));
+
+    for (uint16_t i = 0; i < BLM_CEN_SVC_MAX; i++)
+    {
+        (void)u16air(u, (uint16_t)(0x1800 + i));
+        (void)blm_dc_add_svc(&dc, u, (uint16_t)(i * 10 + 1), (uint16_t)(i * 10 + 9));
+    }
+
+    /* a service of the cache is planned as before ... */
+    fill_op(&op, BLM_OP_READ, 0x1801, 0x2A00);
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_DISC_CHR, pl.kind);
+
+    /* ... a fifth one has no place */
+    fill_op(&op, BLM_OP_READ, 0x1900, 0x2A00);
+    blm_cen_plan(&dc, &op, &pl);
+    TEST_ASSERT_EQUAL(BLM_PLAN_FAIL, pl.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_TOO_MANY, pl.status);
+}
+
+static void test_central_scan_pause(void)
+{
+    /* a scan runs: cancel the controller's, once */
+    TEST_ASSERT_EQUAL(BLM_PAUSE_CANCEL, blm_scan_pause_act(true, false));
+    TEST_ASSERT_EQUAL(BLM_PAUSE_NOTHING, blm_scan_pause_act(true, true));
+    /* none runs: only the block on new starts */
+    TEST_ASSERT_EQUAL(BLM_PAUSE_NOTHING, blm_scan_pause_act(false, false));
+    TEST_ASSERT_EQUAL(BLM_PAUSE_NOTHING, blm_scan_pause_act(false, true));
+
+    /* the connect is over: a scan its owner still holds starts again, nothing
+       else does (a scan that was stopped meanwhile stays stopped) */
+    TEST_ASSERT_EQUAL(BLM_RESUME_RESTART, blm_scan_resume_act(true, true));
+    TEST_ASSERT_EQUAL(BLM_RESUME_NOTHING, blm_scan_resume_act(true, false));
+    TEST_ASSERT_EQUAL(BLM_RESUME_NOTHING, blm_scan_resume_act(false, true));
+    TEST_ASSERT_EQUAL(BLM_RESUME_NOTHING, blm_scan_resume_act(false, false));
+
+    /* no restart and no start reaches the controller while paused */
+    TEST_ASSERT_TRUE(blm_scan_may_run(false));
+    TEST_ASSERT_FALSE(blm_scan_may_run(true));
+}
+
+void run_central_data_tests(void)
+{
+    RUN_TEST(test_central_queue);
+    RUN_TEST(test_central_cache_limits);
+    RUN_TEST(test_central_plan);
+    RUN_TEST(test_central_plan_service_limit);
+    RUN_TEST(test_central_scan_pause);
+}

@@ -395,6 +395,110 @@ typedef size_t (*ble_manager_scan_users_fn)(char (*ids)[BLE_MANAGER_SCAN_USER_LE
                                             size_t max);
 void ble_manager_set_scan_users_cb(ble_manager_scan_users_fn fn);
 
+/* ---- the central (2026-12-30; README "The central") ---------------------------
+ * A generic Bluetooth LE central for owners that connect to a device and read,
+ * write and subscribe by UUID ("addon:<id>" like the scan arbiter's owners).
+ * It knows nothing of add-ons. Open devices only: a link never pairs and never
+ * bonds (a device that asks to pair has its link ended). Needs the full or a
+ * custom profile with room for a connection (not lean). Events are delivered
+ * inline on the Bluetooth host task: the callback must only copy and wake,
+ * never block and never call back into these functions. Up to
+ * BLE_MANAGER_CENTRAL_MAX links, one connect at a time; a connect pauses the
+ * scan arbiter's scan (its owner sees no change) and resumes it when the
+ * connect is over. */
+
+#define BLE_MANAGER_CENTRAL_MAX 2   /* links ble_manager lets owners hold */
+
+typedef struct
+{
+    uint8_t addr[6];                 /* as printed, like ble_manager_adv_t */
+    uint8_t addr_type;               /* NimBLE BLE_ADDR_*: 0 public, 1 random */
+} ble_manager_peer_t;
+
+typedef enum
+{
+    BLE_MANAGER_CEV_UP,              /* connected; mtu is the agreed one       */
+    BLE_MANAGER_CEV_FAILED,          /* the connect did not complete           */
+    BLE_MANAGER_CEV_DOWN,            /* the link ended (also after FAILED never) */
+    BLE_MANAGER_CEV_READ,
+    BLE_MANAGER_CEV_WRITTEN,
+    BLE_MANAGER_CEV_NOTIFY,
+    BLE_MANAGER_CEV_SUBSCRIBED,
+} ble_manager_cev_kind_t;
+
+/* status of an event: 0 = ok, else one of these words (ble_manager_central_
+   error_text); BLE_MANAGER_CERR_ATT_BASE + n = the device's ATT error n */
+#define BLE_MANAGER_CERR_TIMEOUT       1    /* "timeout"                      */
+#define BLE_MANAGER_CERR_NOT_FOUND     2    /* "not_found": uuid not on device */
+#define BLE_MANAGER_CERR_DISCONNECTED  3    /* "disconnected": link ended first */
+#define BLE_MANAGER_CERR_PAIRING       4    /* "pairing_refused": it asked to pair */
+#define BLE_MANAGER_CERR_NO_ROOM       5    /* "no_room": the controller is full */
+#define BLE_MANAGER_CERR_CONNECT       6    /* "connect_failed": reason has HCI's */
+#define BLE_MANAGER_CERR_BT_OFF        7    /* "bluetooth_off": stack stopped or reset */
+#define BLE_MANAGER_CERR_TOO_MANY      8    /* "too_many_services": cache is full */
+#define BLE_MANAGER_CERR_FAILED        9    /* "failed": another stack error    */
+#define BLE_MANAGER_CERR_NO_BUFFERS    10   /* "no_buffers": the stack had none */
+#define BLE_MANAGER_CERR_CANCELLED     11   /* "cancelled": the owner cancelled */
+#define BLE_MANAGER_CERR_NOT_SUPPORTED 12   /* "not_supported": cannot notify   */
+#define BLE_MANAGER_CERR_ATT_BASE      0x100
+
+typedef struct
+{
+    ble_manager_cev_kind_t kind;
+    uint8_t link;                    /* 1..BLE_MANAGER_CENTRAL_MAX             */
+    uint32_t op;                     /* the op id the call returned (0 for UP/DOWN/NOTIFY/FAILED) */
+    int status;                      /* 0 ok; else BLE_MANAGER_CERR_*; on DOWN
+                                        0 or the cause (PAIRING, BT_OFF)       */
+    uint16_t mtu;                    /* UP                                      */
+    uint8_t svc[16], chr[16];        /* NOTIFY/READ/WRITTEN/SUBSCRIBED: the uuids, air order */
+    uint16_t len;
+    const uint8_t *data;             /* READ/NOTIFY, valid only during the call */
+    uint8_t reason;                  /* DOWN/FAILED: HCI reason                 */
+} ble_manager_cev_t;
+
+typedef void (*ble_manager_cev_cb_t)(const ble_manager_cev_t *ev, void *ctx);
+
+/** Connect to @p p for @p owner. @p timeout_ms 1000..10000 (the host's own
+ *  connect timeout), @p mtu 23..247 (a wish: the build's preferred MTU is
+ *  kept, the agreed one is reported on UP). UP or FAILED follows. The link
+ *  number comes back in @p link_out at once. ESP_ERR_INVALID_ARG,
+ *  ESP_ERR_INVALID_STATE (off or not ready, a connect in progress, a link to
+ *  that address exists), ESP_ERR_NOT_SUPPORTED (lean profile),
+ *  ESP_ERR_NO_MEM (all links held), ESP_FAIL (the controller has no room, or
+ *  another host error). ble_manager_central_error() has the sentence. */
+esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_t *p,
+                                      uint16_t timeout_ms, uint16_t mtu,
+                                      ble_manager_cev_cb_t cb, void *ctx,
+                                      uint8_t *link_out);
+/** Ends the link (a connect in progress is cancelled); DOWN (reason 0x16) or
+ *  FAILED follows. */
+esp_err_t ble_manager_central_disconnect(uint8_t link);
+/** Queue a read (ble_gattc_read_long, up to 512 bytes); READ follows. Four
+ *  requests wait per link (ESP_ERR_NO_MEM); one runs at a time. */
+esp_err_t ble_manager_central_read(uint8_t link, const uint8_t svc[16],
+                                   const uint8_t chr[16], uint32_t *op_out);
+/** Queue a write of 0..512 bytes; WRITTEN follows. Without response the data
+ *  must fit MTU-3 (ESP_ERR_INVALID_SIZE otherwise). */
+esp_err_t ble_manager_central_write(uint8_t link, const uint8_t svc[16],
+                                    const uint8_t chr[16], const uint8_t *d,
+                                    size_t n, bool response, uint32_t *op_out);
+/** Queue a write of the CCCD (notify, or indicate when that is all the
+ *  characteristic has; off clears it); SUBSCRIBED follows, then NOTIFY events. */
+esp_err_t ble_manager_central_subscribe(uint8_t link, const uint8_t svc[16],
+                                        const uint8_t chr[16], bool on,
+                                        uint32_t *op_out);
+/** Every link of @p owner ended; when it returns the owner's callback is not
+ *  running and is never called again (no DOWN either). Never from the host
+ *  task. */
+void ble_manager_central_end_owner(const char *owner);
+/** Links held by @p owner; NULL = all. */
+size_t ble_manager_central_links(const char *owner);
+/** The sentence of the last refusal: valid until the next refusal. */
+const char *ble_manager_central_error(void);
+/** The words of an event status ("timeout", "not_found", ..., an ATT error's
+ *  name); "" for 0. A constant. */
+const char *ble_manager_central_error_text(int status);
+
 /** GET /api/ble: link state + the channel registry with its counters
  *  (components/HTTP_API.md 6e15). Call before http_server_manager_start(). */
 esp_err_t ble_manager_register_http(void);

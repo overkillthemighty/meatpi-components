@@ -35,6 +35,7 @@
 #include "dev_status_manager.h"
 #include "log_manager.h"
 
+#include "ble_manager_central_private.h"
 #include "ble_manager_private.h"
 
 static const char *TAG = "ble_manager";
@@ -153,6 +154,7 @@ esp_err_t ble_manager_start(void)
     blm_channel_lock();
 
     blm_scan_stack_up();                /* starts are heard again (2026-12-28) */
+    blm_central_stack_up();             /* so are connects (2026-12-30) */
 
     esp_err_t err = blm_gatt_stack_up(name);
 
@@ -187,6 +189,7 @@ esp_err_t ble_manager_stop(void)
     if (blm_core_config()->enabled)
     {
         blm_io_stop();
+        blm_central_stack_down();   /* every central link ends (2026-12-30) */
         blm_scan_stack_down();      /* while the host still runs */
         blm_gatt_stack_down();
     }
