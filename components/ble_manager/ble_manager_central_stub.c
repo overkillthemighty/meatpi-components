@@ -143,6 +143,10 @@ void blm_central_host_reset(void)
 {
 }
 
+void blm_central_host_stopped(void)
+{
+}
+
 size_t blm_central_snapshot(blm_central_info_t *out, size_t max)
 {
     (void)out;

@@ -201,6 +201,7 @@ static void emit(blm_cen_link_t *l, ble_manager_cev_t *ev, bool last)
     ble_manager_cev_cb_t cb;
     void *ctx;
     char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+    bool lost = false;
 
     ev->link = (uint8_t)(l->idx + 1);
     blm_cen_lock();
@@ -211,6 +212,7 @@ static void emit(blm_cen_link_t *l, ble_manager_cev_t *ev, bool last)
     if (cb != NULL && !blm_cbt_enter(&s_cbt, owner))
     {
         cb = NULL;                      /* cannot happen: more owners than links */
+        lost = true;
     }
 
     if (last)
@@ -223,6 +225,13 @@ static void emit(blm_cen_link_t *l, ble_manager_cev_t *ev, bool last)
     }
 
     blm_cen_unlock();
+
+    if (lost)
+    {
+        /* 2026-12-30: never silent, the owner misses an event */
+        ESP_LOGE(TAG, "central link %u: event %d of %s dropped (callback table full)",
+                 (unsigned)ev->link, (int)ev->kind, owner);
+    }
 
     if (cb != NULL)
     {
@@ -320,10 +329,14 @@ blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_
         return BLM_RUN_DONE;
     }
 
-    if (!s_kick_ready || s_rpc_mtx == NULL ||
-        xSemaphoreTake(s_rpc_mtx, pdMS_TO_TICKS(wait_ms)) != pdTRUE)
+    if (!s_kick_ready || s_rpc_mtx == NULL)
     {
-        return BLM_RUN_NEVER;
+        return BLM_RUN_NEVER;           /* the host task serves no call */
+    }
+
+    if (xSemaphoreTake(s_rpc_mtx, pdMS_TO_TICKS(wait_ms)) != pdTRUE)
+    {
+        return BLM_RUN_BUSY;            /* the holder may be in the host task (2026-12-30) */
     }
 
     if (blm_rpc_state(&s_rpc) == BLM_RPC_RUNNING)
@@ -343,7 +356,7 @@ blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_
         if (blm_rpc_take_back(&s_rpc))
         {
             ble_npl_eventq_remove(nimble_port_get_dflt_eventq(), &s_rpc_ev);
-            out = BLM_RUN_NEVER;        /* it did not start, and cannot now */
+            out = BLM_RUN_BUSY;         /* it did not start, and cannot now */
         }
         else if (!rpc_wait(RPC_STARTED_WAIT_MS))
         {
@@ -518,10 +531,12 @@ int blm_cen_end_link(blm_cen_link_t *l)
 {
     uint8_t st;
     uint16_t conn;
+    uintptr_t tok;
 
     blm_cen_lock();
     st = l->state;
     conn = l->conn;
+    tok = blm_cen_token(l);             /* this use of the slot (2026-12-30) */
     l->ending = true;                   /* no new request, none is started */
 
     if (st == BLM_CL_CONNECTING)
@@ -550,7 +565,7 @@ int blm_cen_end_link(blm_cen_link_t *l)
     {
         ESP_LOGW(TAG, "central link %u: the host could not end it (rc %d): freed",
                  (unsigned)(l->idx + 1), rc);
-        blm_cen_force_link(l->idx, st == BLM_CL_CONNECTING ? BLE_MANAGER_CERR_CANCELLED : 0);
+        blm_cen_force_link(tok, st == BLM_CL_CONNECTING ? BLE_MANAGER_CERR_CANCELLED : 0);
         rc = 0;
     }
 

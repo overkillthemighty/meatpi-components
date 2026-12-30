@@ -414,6 +414,66 @@ static void test_central_sync(void)
     TEST_ASSERT_FALSE(blm_rpc_take_back(&r));
 }
 
+/* the forced end (2026-12-30): a link that was UP ends with DOWN, one that never
+   was (CONNECTING, MTU) with FAILED; the link's own cause wins over the call's */
+static void test_central_force_event(void)
+{
+    blm_force_ev_t e = blm_cen_force_event(BLM_CL_UP, 0, BLE_MANAGER_CERR_DISCONNECTED);
+
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_DOWN, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_DISCONNECTED, e.status);
+
+    e = blm_cen_force_event(BLM_CL_UP, BLE_MANAGER_CERR_BT_OFF, BLE_MANAGER_CERR_DISCONNECTED);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_DOWN, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_BT_OFF, e.status);
+
+    /* an MTU state link: FAILED, with the timeout the timer set */
+    e = blm_cen_force_event(BLM_CL_MTU, BLE_MANAGER_CERR_TIMEOUT, 0);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_FAILED, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_TIMEOUT, e.status);
+
+    e = blm_cen_force_event(BLM_CL_MTU, 0, BLE_MANAGER_CERR_BT_OFF);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_FAILED, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_BT_OFF, e.status);
+
+    e = blm_cen_force_event(BLM_CL_CONNECTING, 0, BLE_MANAGER_CERR_CANCELLED);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_FAILED, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_CANCELLED, e.status);
+
+    /* a FAILED never carries 0 (that reads as success) */
+    e = blm_cen_force_event(BLM_CL_MTU, 0, 0);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CEV_FAILED, e.kind);
+    TEST_ASSERT_EQUAL(BLE_MANAGER_CERR_DISCONNECTED, e.status);
+}
+
+/* a forced end that names a link by its token leaves a reused slot alone */
+static void test_central_force_generation(void)
+{
+    TEST_ASSERT_TRUE(blm_cen_force_gen_ok(false, 0, 7));    /* by owner or all: any */
+    TEST_ASSERT_TRUE(blm_cen_force_gen_ok(true, 7, 7));
+    TEST_ASSERT_FALSE(blm_cen_force_gen_ok(true, 7, 8));    /* the slot was reused */
+    TEST_ASSERT_FALSE(blm_cen_force_gen_ok(true, 255, 0));  /* and the counter wraps */
+    TEST_ASSERT_TRUE(blm_cen_force_gen_ok(true, 0, 0));
+}
+
+/* the host task's answer: in line only when it does not run; busy is waited for,
+   bounded, and then no link is touched */
+static void test_central_force_act(void)
+{
+    TEST_ASSERT_EQUAL(BLM_FORCE_DONE, blm_cen_force_act(BLM_RUN_DONE, 1));
+    TEST_ASSERT_EQUAL(BLM_FORCE_DONE, blm_cen_force_act(BLM_RUN_WEDGED, 1));
+    TEST_ASSERT_EQUAL(BLM_FORCE_INLINE, blm_cen_force_act(BLM_RUN_NEVER, 1));
+    TEST_ASSERT_EQUAL(BLM_FORCE_INLINE, blm_cen_force_act(BLM_RUN_NEVER, BLM_FORCE_TRIES));
+
+    for (unsigned t = 1; t < BLM_FORCE_TRIES; t++)
+    {
+        TEST_ASSERT_EQUAL(BLM_FORCE_RETRY, blm_cen_force_act(BLM_RUN_BUSY, t));
+    }
+
+    TEST_ASSERT_EQUAL(BLM_FORCE_GIVE_UP, blm_cen_force_act(BLM_RUN_BUSY, BLM_FORCE_TRIES));
+    TEST_ASSERT_EQUAL(BLM_FORCE_GIVE_UP, blm_cen_force_act(BLM_RUN_BUSY, BLM_FORCE_TRIES + 1));
+}
+
 void run_central_data_tests(void)
 {
     RUN_TEST(test_central_queue);
@@ -425,4 +485,7 @@ void run_central_data_tests(void)
     RUN_TEST(test_central_owner_and_ends);
     RUN_TEST(test_central_store_guard);
     RUN_TEST(test_central_sync);
+    RUN_TEST(test_central_force_event);
+    RUN_TEST(test_central_force_generation);
+    RUN_TEST(test_central_force_act);
 }

@@ -58,9 +58,15 @@ typedef struct
     bool hard;
     uint8_t status;
     uint8_t only;                       /* one link (0-based), or ANY_LINK */
+    bool by_gen;                        /* @p only is a token: its generation must match */
+    uint8_t gen;
 } force_t;
 
 #define ANY_LINK 0xFF
+
+/* the host-task call copies its argument into 48 bytes (ble_manager_central.c): a
+   bigger one would never be served and be run from the caller's task */
+_Static_assert(sizeof(force_t) <= 48, "force_t does not fit the host-task call");
 
 static void force_links(void *arg)
 {
@@ -71,13 +77,14 @@ static void force_links(void *arg)
         blm_cen_link_t *l = LINK(i);
         ble_manager_cev_t ev = { 0 };
         uint8_t st;
+        uint8_t cause;
         uint16_t conn;
         bool mine;
 
         blm_cen_lock();
         st = l->state;
         conn = l->conn;
-        mine = st != BLM_CL_FREE &&
+        mine = st != BLM_CL_FREE && blm_cen_force_gen_ok(f->by_gen, f->gen, l->gen) &&
                (f->only != ANY_LINK ? f->only == i
                                     : (f->all || strcmp(l->owner, f->owner) == 0));
 
@@ -96,6 +103,7 @@ static void force_links(void *arg)
             }
         }
 
+        cause = l->cause;
         blm_cen_unlock();
 
         if (!mine)
@@ -108,17 +116,17 @@ static void force_links(void *arg)
             continue;               /* its connect-failed event frees it */
         }
 
+        /* DOWN only for a link that was UP, FAILED before it (2026-12-30), with the
+           link's own cause (the MTU timeout) when it has one */
+        const blm_force_ev_t fe = blm_cen_force_event(st, cause, f->status);
+
         if (st == BLM_CL_UP || st == BLM_CL_MTU)
         {
-            blm_cen_gatt_fail_all(l, f->status);
-            ev.kind = BLE_MANAGER_CEV_DOWN;
-        }
-        else
-        {
-            ev.kind = BLE_MANAGER_CEV_FAILED;
+            blm_cen_gatt_fail_all(l, fe.status);
         }
 
-        ev.status = f->status;
+        ev.kind = (ble_manager_cev_kind_t)fe.kind;
+        ev.status = fe.status;
         ev.reason = BLM_CEN_REASON_LOCAL;
 
         if (conn != BLE_HS_CONN_HANDLE_NONE)
@@ -127,7 +135,7 @@ static void force_links(void *arg)
         }
 
         ESP_LOGI(TAG, "central link %u ended by force", (unsigned)(i + 1));
-        blm_cen_mtu_timer_free((uint8_t)i);     /* its callout must not outlive the link */
+        blm_cen_mtu_timer_stop((uint8_t)i);     /* stopped only: deinit is after the host parks */
         blm_cen_emit_free(l, &ev);
     }
 
@@ -149,10 +157,13 @@ static void force_links(void *arg)
     }
 }
 
-/* the forced end, on the host task (waits for it). A call that was taken back
-   never ran: the host task does not serve its queue (the stack is down or
-   gone), nothing races the work, and it is done here. A call the host task
-   started and has not ended is not run again from here (2026-12-30). */
+/* the forced end, on the host task (waits for it). Only a host task that is
+   known not to run (the stack is down: nothing serves the queue) lets the work
+   be done here, in line. A host task that is busy (the call's mutex is held by
+   an earlier call that may still be in it, or this call was taken back unstarted)
+   is waited for and asked again; still busy after BLM_FORCE_TRIES: no link is
+   touched, so two tasks never run the forced end at once (2026-12-30). A call
+   the host task started and has not ended is not run again from here. */
 static void force_run(force_t *f)
 {
     if (blm_gatt_on_host_task())
@@ -162,22 +173,35 @@ static void force_run(force_t *f)
         return;
     }
 
-    blm_run_t r = blm_cen_on_host(force_links, f, sizeof(*f), 1000);
+    for (unsigned tries = 1;; tries++)
+    {
+        blm_run_t r = blm_cen_on_host(force_links, f, sizeof(*f), tries * 1000);
 
-    if (r == BLM_RUN_NEVER)
-    {
-        r = blm_cen_on_host(force_links, f, sizeof(*f), 2000);      /* once more */
-    }
+        switch (blm_cen_force_act(r, tries))
+        {
+            case BLM_FORCE_INLINE:
+                ESP_LOGW(TAG, "the host task does not run: central links ended from here");
+                f->hard = true;
+                force_links(f);
+                return;
 
-    if (r == BLM_RUN_NEVER)
-    {
-        ESP_LOGW(TAG, "the host task does not answer: central links ended from here");
-        f->hard = true;
-        force_links(f);
-    }
-    else if (r == BLM_RUN_WEDGED)
-    {
-        ESP_LOGE(TAG, "the host task is stuck in an earlier central call: links not forced");
+            case BLM_FORCE_RETRY:
+                continue;
+
+            case BLM_FORCE_GIVE_UP:
+                ESP_LOGE(TAG, "the host task is busy with an earlier central call after %u "
+                         "tries: links not forced", (unsigned)tries);
+                return;
+
+            default:
+                if (r == BLM_RUN_WEDGED)
+                {
+                    ESP_LOGE(TAG, "the host task is stuck in an earlier central call: "
+                             "links not forced");
+                }
+
+                return;
+        }
     }
 }
 
@@ -193,9 +217,12 @@ static void force_on_host(const char *owner, uint8_t status, bool hard)
     force_run(&f);
 }
 
-void blm_cen_force_link(uint8_t idx, uint8_t status)
+void blm_cen_force_link(uintptr_t token, uint8_t status)
 {
-    force_t f = { .hard = true, .status = status, .only = idx };
+    /* the slot may have been freed and reused while the call waited for the host
+       task: only this use of it (its generation) is ended (2026-12-30) */
+    force_t f = { .hard = true, .status = status, .only = (uint8_t)(token & 0xFF),
+                  .by_gen = true, .gen = (uint8_t)(token >> 8) };
 
     force_run(&f);
 }
@@ -365,14 +392,27 @@ void blm_central_stack_down(void)
         wait_free(NULL, 1000);
     }
 
+    /* a link still held is freed in blm_central_host_stopped(), once the host
+       task is parked: while it runs, no other task may end a link by force */
+    blm_cen_kick_enable(false);
+}
+
+/* 2026-12-30: nimble_port_stop() has returned and the host task is parked, so
+   nothing queued or firing is left and nothing runs beside this. The links the
+   stack going down could not end are freed here, and the callouts are
+   deinitialised, in this one place, before nimble_port_deinit() frees the pool
+   they live in */
+void blm_central_host_stopped(void)
+{
     if (!links_free(NULL))
     {
-        force_on_host(NULL, BLE_MANAGER_CERR_BT_OFF, true);     /* the host goes now */
+        ESP_LOGW(TAG, "central links left at the host's stop: freed");
+        force_t f = { .all = true, .hard = true, .status = BLE_MANAGER_CERR_BT_OFF,
+                      .only = ANY_LINK };
+
+        force_links(&f);
     }
 
-    blm_cen_kick_enable(false);
-    /* nimble_port_deinit() frees the pool the callouts live in: none may be
-       left pointing into it (2026-12-30) */
     blm_cen_mtu_timers_down();
 }
 

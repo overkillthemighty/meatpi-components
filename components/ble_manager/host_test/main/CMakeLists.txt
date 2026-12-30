@@ -16,6 +16,7 @@ idf_component_register(
          "${comp_dir}/ble_manager_pairguard.c"
          "${comp_dir}/ble_manager_scan_core.c"
          "${comp_dir}/ble_manager_central_core.c"
+         "${comp_dir}/ble_manager_central_force.c"
          "${comp_dir}/ble_manager_central_sync.c"
     INCLUDE_DIRS "${comp_dir}/include" "${comp_dir}"
     REQUIRES unity

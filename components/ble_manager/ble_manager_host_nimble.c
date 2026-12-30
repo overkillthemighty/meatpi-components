@@ -445,6 +445,9 @@ void blm_gatt_stack_down(void)
     if (nimble_port_stop() == 0)
     {
         host_task_join(); /* the host task parked: past its last port call */
+        /* the central's callouts are deinitialised here and nowhere else
+           (2026-12-30): none is queued now, and the pool goes next */
+        blm_central_host_stopped();
         nimble_port_deinit();
     }
 

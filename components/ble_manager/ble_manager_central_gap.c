@@ -50,7 +50,14 @@ static const char *TAG = "ble_manager";
 /* the MTU exchange's timeout (2026-12-30): a device that never answers the
    exchange must not leave the link waiting; the callout runs on the host task */
 static struct ble_npl_callout s_mtu_co[BLE_MANAGER_CENTRAL_MAX];
+/* written on the host task (init) and by blm_cen_mtu_timers_down() (host parked), read
+   by a forced end on any task: atomic (2026-12-30) */
 static bool s_mtu_co_ready[BLE_MANAGER_CENTRAL_MAX];
+
+static bool co_ready(uint8_t idx)
+{
+    return __atomic_load_n(&s_mtu_co_ready[idx], __ATOMIC_ACQUIRE);
+}
 
 static void link_up(blm_cen_link_t *l, uint16_t mtu)
 {
@@ -69,7 +76,7 @@ static void link_up(blm_cen_link_t *l, uint16_t mtu)
 
     blm_cen_unlock();
 
-    if (s_mtu_co_ready[l->idx])
+    if (co_ready(l->idx))
     {
         ble_npl_callout_stop(&s_mtu_co[l->idx]);
     }
@@ -122,25 +129,32 @@ static void mtu_timeout(struct ble_npl_event *ev)
     }
 }
 
-/* a timer that is stopped and freed (before its link is freed by force) */
-void blm_cen_mtu_timer_free(uint8_t idx)
+/* a timer is stopped (a forced end, any task). Never deinitialised here: its
+   event may be queued or firing, and the NPL port frees the event with it
+   (2026-12-30) */
+void blm_cen_mtu_timer_stop(uint8_t idx)
 {
-    if (idx < BLE_MANAGER_CENTRAL_MAX && s_mtu_co_ready[idx])
+    if (idx < BLE_MANAGER_CENTRAL_MAX && co_ready(idx))
     {
         ble_npl_callout_stop(&s_mtu_co[idx]);
-        ble_npl_callout_deinit(&s_mtu_co[idx]);
-        memset(&s_mtu_co[idx], 0, sizeof(s_mtu_co[idx]));
-        s_mtu_co_ready[idx] = false;
     }
 }
 
-/* every timer, before the host stops: nimble_port_deinit() frees the NPL pool
-   the callouts were made in; they are made again on next use */
+/* the one place the callouts are deinitialised (2026-12-30): after
+   nimble_port_stop() and the host task's park (no event queued or firing), before
+   nimble_port_deinit() frees the NPL pool they were made in. They are made again
+   on next use */
 void blm_cen_mtu_timers_down(void)
 {
     for (uint8_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
     {
-        blm_cen_mtu_timer_free(i);
+        if (co_ready(i))
+        {
+            ble_npl_callout_stop(&s_mtu_co[i]);
+            ble_npl_callout_deinit(&s_mtu_co[i]);
+            memset(&s_mtu_co[i], 0, sizeof(s_mtu_co[i]));
+            __atomic_store_n(&s_mtu_co_ready[i], false, __ATOMIC_RELEASE);
+        }
     }
 }
 
@@ -149,11 +163,11 @@ static void mtu_timer_start(blm_cen_link_t *l)
 {
     struct ble_npl_callout *co = &s_mtu_co[l->idx];
 
-    if (!s_mtu_co_ready[l->idx])
+    if (!co_ready(l->idx))
     {
         ble_npl_callout_init(co, nimble_port_get_dflt_eventq(), mtu_timeout,
                              (void *)blm_cen_token(l));
-        s_mtu_co_ready[l->idx] = true;
+        __atomic_store_n(&s_mtu_co_ready[l->idx], true, __ATOMIC_RELEASE);
     }
 
     /* the token changes with each use of the slot */
@@ -237,7 +251,7 @@ static void on_disconnect(blm_cen_link_t *l, int reason)
 
     blm_cen_unlock();
 
-    if (s_mtu_co_ready[l->idx])
+    if (co_ready(l->idx))
     {
         ble_npl_callout_stop(&s_mtu_co[l->idx]);
     }

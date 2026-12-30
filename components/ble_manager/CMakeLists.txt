@@ -33,6 +33,7 @@ if(CONFIG_BT_ENABLED)
                              "ble_manager_scan.c"
                              "ble_manager_scan_restart.c"
                              "ble_manager_central_core.c"
+                             "ble_manager_central_force.c"
                              "ble_manager_central.c"
                              "ble_manager_central_gap.c"
                              "ble_manager_central_gatt.c"

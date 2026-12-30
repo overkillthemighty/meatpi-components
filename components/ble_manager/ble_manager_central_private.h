@@ -421,23 +421,63 @@ unsigned blm_cen_cb_busy(const char *owner);
 typedef enum
 {
     BLM_RUN_DONE,           /* it ran, to its end                              */
-    BLM_RUN_NEVER,          /* it did not run and never will (taken back)      */
+    BLM_RUN_NEVER,          /* the host task does not serve the call (stack down,
+                               no mutex yet, argument too big): nothing else
+                               runs the work                                   */
+    BLM_RUN_BUSY,           /* it did not run (2026-12-30): the mutex was not got
+                               in time (an earlier call holds it and may still
+                               be in the host task), or the call was taken back
+                               unstarted while the host task runs on           */
     BLM_RUN_WEDGED,         /* it started and has not ended: do not run it
                                again from another task                         */
 } blm_run_t;
 
 /** Runs @p fn(arg) on the host task and waits for it up to @p wait_ms (on the
  *  host task: in line); a call that started is waited for 5 s more. The
- *  caller of a NEVER may do the work itself (nothing else runs it); of a
- *  WEDGED never, the host task is in it. */
+ *  caller of a NEVER may do the work itself (the host task does not serve the
+ *  call, so nothing else runs it); after a BUSY or a WEDGED never: the host
+ *  task may be in that very work. */
 blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms);
-/** The links' MTU timers (gap.c): one is stopped and freed (before a link is
- *  freed by force), all of them (before the host stops: nimble_port_deinit()
+
+/* ---- the forced end's decisions (2026-12-30, pure, host-tested) ------------------ */
+
+typedef struct
+{
+    uint8_t kind;           /* ble_manager_cev_kind_t                          */
+    int status;
+} blm_force_ev_t;
+
+/** The event a forced end of a link in @p state gives: DOWN only for UP, FAILED
+ *  for CONNECTING and MTU (no UP was delivered). The status is the link's
+ *  @p cause when set, else @p status; a FAILED that would carry 0 says
+ *  "disconnected". */
+blm_force_ev_t blm_cen_force_event(uint8_t state, uint8_t cause, int status);
+/** A forced end that names a link by its token (@p by_gen) matches a slot only
+ *  while its generation is still @p want. */
+bool blm_cen_force_gen_ok(bool by_gen, uint8_t want, uint8_t have);
+
+typedef enum
+{
+    BLM_FORCE_DONE,         /* it ran, or is stuck (logged): nothing more      */
+    BLM_FORCE_RETRY,        /* the host task was busy: wait and try again      */
+    BLM_FORCE_INLINE,       /* the host task does not run: do it here          */
+    BLM_FORCE_GIVE_UP,      /* still busy after the last try: touch no link    */
+} blm_force_act_t;
+
+#define BLM_FORCE_TRIES 3
+
+/** What to do after attempt number @p tries (1-based) answered @p r. */
+blm_force_act_t blm_cen_force_act(blm_run_t r, unsigned tries);
+
+/** The links' MTU timers (gap.c): one is only stopped (a forced end, any
+ *  task: its event may be queued, so it is never deinitialised there), all of
+ *  them are deinitialised in blm_central_host_stopped() (nimble_port_deinit()
  *  frees the pool the callouts live in). They start again on next use. */
-void blm_cen_mtu_timer_free(uint8_t idx);
+void blm_cen_mtu_timer_stop(uint8_t idx);
 void blm_cen_mtu_timers_down(void);
-/** Ends one link by force on the host task (its end failed). */
-void blm_cen_force_link(uint8_t idx, uint8_t status);
+/** Ends one link by force on the host task (its end failed); @p token is the
+ *  link's (blm_cen_token): a slot that was reused since is left alone. */
+void blm_cen_force_link(uintptr_t token, uint8_t status);
 void blm_cen_kick_enable(bool on);              /* the host's queue takes kicks (stack up) */
 void blm_cen_set_stopping(bool on);             /* connects are refused: the stack goes down */
 int blm_cen_gap_event(struct ble_gap_event *event, void *arg);  /* the links' GAP callback */
@@ -467,6 +507,10 @@ typedef struct
 void blm_central_stack_up(void);        /* with the stack's bring-up               */
 void blm_central_stack_down(void);      /* before the host stops: ends every link  */
 void blm_central_host_reset(void);      /* host task: every link is gone           */
+/** After nimble_port_stop() and the host task's park, before
+ *  nimble_port_deinit(): the links left are freed here (nothing runs beside
+ *  it) and the callouts deinitialised, once. */
+void blm_central_host_stopped(void);
 /** The links in use, @p out up to @p max; returns how many. */
 size_t blm_central_snapshot(blm_central_info_t *out, size_t max);
 
