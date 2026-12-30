@@ -176,6 +176,11 @@ typedef struct
                                            manifest's ble.scan, else any ble.*
                                            permission (2026-12-28)          */
     addon_perms_t     perms;            /* what its manifest grants       */
+    char              installed_version_pending[ADDON_VERSION_LEN];
+                                        /* 2026-12-30: the version of a package
+                                           installed this boot that waits for a
+                                           restart (its folder was replaced; the
+                                           slot runs the old files); "" if none */
 } addon_info_t;
 
 /** Log descriptor, the addon.stopped source, GET /api/addons; reads
@@ -202,6 +207,73 @@ void addon_manager_set_logger_sink(addon_logger_sink_fn fn);
 
 /** A copy of up to @p max add-ons' state. @return how many. Any task. */
 size_t addon_manager_list(addon_info_t *out, size_t max);
+
+/* ---- install from a buffer (2026-12-30, add-on update checker, phase 0) --- */
+
+/** What an install from a buffer must find in the package. */
+typedef struct
+{
+    const char          *want_id;       /* NULL: no check                     */
+    const char          *want_version;  /* NULL: no check                     */
+    const addon_perms_t *want_perms;    /* NULL: no check                     */
+    const char          *who;           /* the security log's actor ("" when
+                                           NULL), e.g. "addon_update"         */
+} addon_install_opts_t;
+
+/** How an install from a buffer ended. */
+typedef struct
+{
+    int  status;                        /* 200, or the refusal's HTTP code    */
+    char error[192];                    /* the refusal's sentence, else ""    */
+    char id[ADDON_ID_LEN];              /* set on success                     */
+    char version[ADDON_VERSION_LEN];
+    char name[32];
+    char from[ADDON_VERSION_LEN];       /* the old version ("" on a new one)  */
+    bool upgrade;
+    bool settings_kept;                 /* its settings section existed       */
+} addon_install_result_t;
+
+/** Install the .wca package in @p pkg (a ustar archive, as POST
+ *  /api/addons/install takes it) through the same flow: the package is
+ *  checked whole, staged in /data/addons/.inst and swapped in with one
+ *  rename; a restart starts the new code. The same refusals (409 while an
+ *  install, an uninstall or a disable runs, 409 with 8 add-ons, 409 while an
+ *  .old_<id> is left, 413 over addon_manager_package_max()).
+ *  When @p o names an id, a version or permissions, the package's
+ *  manifest.json must match them (the permissions as effective sets), read
+ *  before any other file is written: 400 `the package is <id> <version>, the
+ *  release list says <id> <version>` or 400 `the package asks for other
+ *  permissions than the release list says`.
+ *  @param o NULL: no checks, an empty actor.
+ *  @return ESP_OK installed (r->status 200); ESP_FAIL refused (r->status and
+ *          r->error say why); ESP_ERR_INVALID_ARG for a NULL @p pkg or @p r.
+ *  Blocks for the writes; not for the HTTP server's own task. */
+esp_err_t addon_manager_install_buffer(const uint8_t *pkg, size_t len,
+                                       const addon_install_opts_t *o,
+                                       addon_install_result_t *r);
+
+/** The largest package install_buffer takes (204800 bytes, as the route). */
+size_t addon_manager_package_max(void);
+
+/* ---- permissions, public and pure (addon_perm_core.c, 2026-12-30) ---------- */
+
+/** Read permission names (the manifest's spellings and rules) into @p out:
+ *  `serial`, `serial:VID:PID` (up to 4), `values.read`, `events.read`,
+ *  `store`, `secrets`, `logger`, `sd`, `ble.state`, `ble.scan`,
+ *  `ble.connect`, `publish`. A name of 32 characters or more, an unknown
+ *  one, an empty one, a fifth serial id, or more than 255 names refuses the
+ *  whole list (default deny). @p out is cleared first.
+ *  @return ESP_OK, or ESP_ERR_INVALID_ARG with the sentence in @p why. */
+esp_err_t addon_manager_perms_parse(const char *const *names, size_t n,
+                                    addon_perms_t *out, char *why, size_t cap);
+
+/** How many permissions @p neu has that @p old does not cover, and their
+ *  manifest spellings, comma separated (no space), into @p names_out (cut at
+ *  a name; NULL allowed). Implied: ble.scan and ble.connect include
+ *  ble.state; a plain `serial` covers every serial:VID:PID. */
+size_t addon_manager_perms_added(const addon_perms_t *old,
+                                 const addon_perms_t *neu, char *names_out,
+                                 size_t cap);
 
 #ifdef __cplusplus
 }

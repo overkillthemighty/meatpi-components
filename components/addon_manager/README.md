@@ -55,7 +55,7 @@ happens to the saved settings, is below ("Settings on install and uninstall").
 | `version` | required | a text of 1 to 15 characters |
 | `name` | | 31 characters at most |
 | `main` | `main.be` | a file of the folder, ending in `.be`, 96 KB at most |
-| `firmware` | | checked when a package is installed: empty, or `>=X.Y.Z` (whole numbers) against the running version; any other form is refused (2026-12-29) |
+| `firmware` | | checked when a package is installed: empty, or `>=X.Y.Z` (whole numbers) or `>=X.Y.Z-alfa.N` / `>=X.Y.Z-beta.N` (2026-12-30; below) against the running version; any other form is refused (2026-12-29) |
 | `permissions` | `[]` | what it may use beyond the always-allowed bindings (below, "Permissions"); an unknown name refuses the manifest |
 | `resources.psram_kb` | 64 | 16 to 1024: the VM's cap |
 | `resources.sd_kb` | 1024 | 1 to 65536: the quota of its folder on the card (`sd` permission); above, or not a whole number, refuses the manifest |
@@ -759,13 +759,17 @@ to PSRAM).
 | `addon_manager_init()` | log descriptor, the `addon.stopped` source, `GET /api/addons`; reads `/data/addons` and each manifest, and registers what each accepted add-on offers (all of it or none); from `ext_manager_init_late()`, before the settings apply pass |
 | `addon_manager_start()` | creates the task, which starts the add-ons; from `ext_manager_start_late()` |
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most, a callback gets no grace while a stop waits); from `ext_manager_stop()` |
-| `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`); any task |
+| `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`; since 2026-12-30 with `installed_version_pending`: the version of a package installed this boot that waits for a restart, from the `replaced` mark of an upgrade, "" when none); any task |
+| `addon_manager_install_buffer(pkg, len, opts, result)` | install a `.wca` package that is already in memory, through the route's own flow (2026-12-30; "Install from a buffer" below); `addon_install_buffer.c` |
+| `addon_manager_package_max()` | the largest package, 204800 bytes (`ADDON_WCA_MAX`) |
+| `addon_manager_perms_parse(names, n, out, why, cap)` | permission names into an `addon_perms_t`, with the manifest's table and sentences (2026-12-30; pure, `addon_perm_core.c`) |
+| `addon_manager_perms_added(old, neu, names_out, cap)` | how many permissions the new set has that the old one does not cover, and their names, comma separated (2026-12-30; pure) |
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/restart` | restart one add-on, its settings read again (2026-12-29; below); `addon_restart.c`, dispatched by the wildcard POST route of `addon_http_register()` |
 | `addon_manager_restart(slot)` | the engine's end of it: same handshake and waits as the uninstall and the disable; `ESP_ERR_INVALID_STATE` without the task or while another change is under way |
-| `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install.c`, dispatched by the wildcard POST route of `addon_http_register()` |
+| `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install_http.c` (the flow: `addon_install.c`), dispatched by the wildcard POST route of `addon_http_register()` |
 | `addon_install_recover()` | boot, before the folder scan: finish or undo an interrupted install (`.old_<id>`, `.inst`; `addon_install_recover.c`) |
 | `addon_manager_set_logger_sink(fn)` | where `logger.write()` goes: `fn(source, name, value)` → `esp_err_t`, on the `addon_run` task, never blocking; main wires it to data_logger (2026-12-18). NULL: the writes answer false, `no_logger` |
 | `ADDON_MAX` | 8 add-ons |
@@ -1077,7 +1081,7 @@ before it touches the add-on's folder, and swaps the new folder in with one
 rename, so a bad or cut-off upload never leaves a half-installed add-on.
 Generic and default-deny: only the file kinds an add-on is made of, in one
 flat folder. The reader is `addon_wca_core.c` (pure, host tested), the
-route `addon_install.c`.
+HTTP route `addon_install_http.c`, the flow `addon_install.c` (split 2026-12-30), a package in memory `addon_install_buffer.c`.
 
 **The format.** An uncompressed POSIX ustar tar archive (also GNU
 `ustar  `); the add-on's files sit at the top level, with no folder.
@@ -1104,9 +1108,20 @@ route `addon_install.c`.
   at most the setting `ui_max_kb`; all `.be` files together at most
   `ADDON_SRC_MAX` (96 KB); the manifest's `main` file must be in the
   package.
-- The manifest's `firmware` is checked: empty or absent is fine; the only
-  form understood is `>=X.Y.Z` (whole numbers), compared with the leading
-  `X.Y.Z` of the running version (`6.0.0` for `6.0.0-beta.1924`).
+- The manifest's `firmware` is checked: empty or absent is fine. Two forms are
+  understood. `>=X.Y.Z` (whole numbers) is compared with the leading `X.Y.Z` of
+  the running version (`6.0.0` for `6.0.0-beta.1924`, so a beta of X.Y.Z
+  passes). **2026-12-30:** `>=X.Y.Z-alfa.N` and `>=X.Y.Z-beta.N` (N a whole
+  number of 1 to 6 digits) are compared in fw_update's strict order: the numbers
+  first, a pre-release below its release, alfa below beta, N as a number. So
+  `>=6.0.0-beta.1929` passes on `6.0.0-beta.1929`, `6.0.0-beta.1930`,
+  `6.0.0` and `6.1.0-alfa.1`, and is refused (the `needs firmware` sentence
+  below) on `6.0.0-beta.1928`, `6.0.0-alfa.99999` and `5.9.9`. Any other form
+  (`-beta` without N, `-rc.1`, `-alpha.1`, a tail) is refused with the
+  unchanged `the manifest's firmware must be empty or >=X.Y.Z`. A firmware that
+  predates 2026-12-30 refuses a package with a pre-release form (it only knows
+  the plain form): safe. The release list's `min_fw` is written from this
+  field. The check is `addon_wca_check.c` (pure).
 
 Make one by hand, `manifest.json` first:
 
@@ -1254,6 +1269,67 @@ from <old>|new): starts after a restart`.
 or `<name> updated from <from> to <version>` with Later and Restart now;
 a refusal is a banner with the sentence.
 
+### Install from a buffer, permissions API (2026-12-30, add-on update checker, phase 0)
+
+The route's flow no longer cares where the bytes come from. `addon_install.c`
+holds the flow (staging in `.inst`, the ustar reader, `place()`, the swap, the
+`.old_<id>` rules, the audit record); `addon_install_http.c` is the HTTP side
+(the `411`, `413` and early `409` answers, `httpd_req_recv`, the JSON answer);
+`addon_install_buffer.c` is the new source. `POST /api/addons/install` answers as
+before, status for status and sentence for sentence.
+
+```c
+typedef struct { const char *want_id; const char *want_version;
+                 const addon_perms_t *want_perms;  /* NULL: no check */
+                 const char *who; } addon_install_opts_t;
+typedef struct { int status; char error[192]; char id[16]; char version[16];
+                 char name[32]; char from[16]; bool upgrade;
+                 bool settings_kept; } addon_install_result_t;
+esp_err_t addon_manager_install_buffer(const uint8_t *pkg, size_t len,
+            const addon_install_opts_t *o, addon_install_result_t *r);
+size_t addon_manager_package_max(void);          /* 204800 */
+```
+
+- Returns `ESP_OK` (installed, `r->status` 200, `r->id`, `r->version`, `r->name`,
+  `r->from` and the two flags filled), `ESP_FAIL` (refused: `r->status` and
+  `r->error`), or `ESP_ERR_INVALID_ARG` (a NULL `pkg` or `r`). It blocks for the
+  writes: a task of the caller's own, never the HTTP server's.
+- The same refusals as the route: `413 the package is larger than 200 KB` over
+  `addon_manager_package_max()`, `409 the add-ons' files are in use...` while an
+  uninstall or disable runs, `409 another add-on is being installed`,
+  `409` with 8 add-ons, `409` while an `.old_<id>` is left, the package's own
+  `400`s (the empty package is the `not a .wca file` one).
+- `want_id`, `want_version` and `want_perms` are checked as soon as
+  `manifest.json` is read and parsed, before any other file of the package is
+  written (and before the reserved-id and firmware checks): `400 the package is
+  <id> <version>, the release list says <id> <version>` (a name left NULL is not
+  compared and shows the package's own) and `400 the package asks for other
+  permissions than the release list says` (the two sets must be equal as grants,
+  see below; the id and version are judged first). The check is
+  `addon_wca_want_check()` in `addon_wca_check.c` (pure).
+- The security-log record is the route's (`<id> installed|upgraded <version>`,
+  over `http`); its actor is `o->who` ("" for NULL). The route passes the peer's
+  address as before.
+- A restart still starts the new code; a running add-on keeps its old VM.
+
+**Permissions API** (`addon_perm_core.c`, pure; one table, `addon_perm.c`'s):
+
+- `addon_manager_perms_parse(names, n, out, why, cap)` reads names with the
+  manifest's rules and sentences: `permission "<name>" is not known`,
+  `permissions: a name is not known` (32 characters or more),
+  `permissions must be a list of names` (an empty or NULL name),
+  `permissions: 4 serial:VID:PID names at most`, `permissions has too many
+  names` (more than 255). `ESP_ERR_INVALID_ARG` with the sentence in `why`; `out`
+  is empty then.
+- `addon_manager_perms_added(old, neu, names_out, cap)` returns how many
+  permissions `neu` has that `old` does not cover and writes their manifest
+  spellings, comma separated without spaces, in the order of `GET /api/addons`
+  (`serial`, the `serial:VID:PID` names, then the table's order), cut at a
+  name; `names_out` may be NULL and `old` may be NULL (nothing granted).
+  Implications: `ble.scan` and `ble.connect` include `ble.state` (a new
+  `ble.state` next to `ble.scan` is not named twice); a plain `serial` covers
+  every `serial:VID:PID`, a `serial:VID:PID` does not cover `serial`;
+  `ble.connect` does not include `ble.scan`.
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
@@ -1319,7 +1395,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (206 tests, under AddressSanitizer and
+`host_test/` (223 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1590,3 +1666,24 @@ refused, the earlier sentences still first, allowed again after it), the 500
 sentence of an add-on that did not start again (detail, the state's word, the
 longest detail, a cut buffer) and the `restartable` field of the list. The task's stop and start, the settings read again and the
 HTTP handler run on the device.
+
+The permissions API (2026-12-30, `test_perm_api.c`, 9 tests): `addon_manager_perms_parse()` with every name,
+a `serial:VID:PID` read back, an empty list, each refusal with its exact sentence (unknown, wrong case,
+malformed serial ids, empty and NULL names, 32 characters, a fifth serial id) and nothing left half
+granted, the bounds (31 characters fits, 255 names fit and 256 do not, four serial ids and a repeat), a NULL
+or short `why`, and the same sentences as the manifest parser for the same lists; `addon_manager_perms_added()`
+with the new permissions in the manifest's order, nothing added both ways, a NULL old set, the ble
+implications (`ble.scan` and `ble.connect` cover `ble.state`, not each other; a new `ble.state` next to
+`ble.scan` is not named twice), the serial cases (`serial` covers an id, an id does not cover `serial`, a
+new id named alone, `serial` alone when the new set has both), a cut or NULL or zero-size output, and
+`addon_perms_same()`.
+
+The install from a buffer (2026-12-30, `test_install_buffer.c`, 8 tests): the manifest `firmware` field with
+a pre-release (`>=6.0.0-beta.1929` against 6.0.0-beta.1928, 1929, 1930, 6.0.0, 6.0.1, 6.1.0-alfa.1, 5.9.9,
+6.0.0-alfa.99999 and a git-describe tail; the alfa and beta orders; N as a number; `>=6.0.0` and the empty
+field unchanged; an unparsable running version as 0.0.0; 17 forms refused as `FW_FORM` and the two sentences
+word for word); the check of the id, version and permissions against a release list (a match, no wants,
+each mismatch with its exact sentence, the id and version judged before the permissions, fewer or more
+permissions either way, the ble and serial implications); and a package fed to the reader in 1 KB pieces
+with the check at the manifest's end: a mismatch stops it after `manifest.json`, with no other file begun.
+The staging, the swap, the folder lock and the audit record are glue and run on the device.

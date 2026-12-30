@@ -28,6 +28,7 @@
  */
 #include "addon_manager.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -72,6 +73,9 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->emits_dropped = s->emit_dropped;
         a->actions_dropped = s->hs.actions_dropped;
         a->perms = s->man.perms;
+        /* 2026-12-30: what a replaced folder waits to start as */
+        snprintf(a->installed_version_pending,
+                 sizeof(a->installed_version_pending), "%s", s->replaced);
         a->ble_scans = addon_manifest_ble_scans(&s->man);
         a->audits_dropped = s->audits_dropped;
         a->serial_errors = s->serial_errors;

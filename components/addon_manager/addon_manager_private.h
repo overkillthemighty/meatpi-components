@@ -203,6 +203,10 @@ bool addon_perm_serial_ok(const addon_perms_t *p, uint16_t vid,
 bool addon_perm_name(const addon_perms_t *p, unsigned i, char *out,
                      size_t len);
 
+/** The two sets grant the same (ble.scan and ble.connect include ble.state, a
+ *  plain `serial` covers every serial:VID:PID): addon_perm_core.c, 2026-12-30. */
+bool addon_perms_same(const addon_perms_t *a, const addon_perms_t *b);
+
 /** An add-on id: 1 to 15 of a-z, 0-9 and _. */
 bool addon_id_ok(const char *id);
 
