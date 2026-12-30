@@ -256,6 +256,21 @@ static void run_lease(addon_slot_t *s, int64_t now)
         return;
     }
 
+    /* an event waits (a DOWN the device caused may be among them): it is
+       delivered first, and the lease is looked at again after it (2026-12-30) */
+    bool pending;
+
+    portENTER_CRITICAL(&ble_mux);
+    pending = cn_conn[i] != NULL && addon_cq_pending(&cn_conn[i]->q);
+    portEXIT_CRITICAL(&ble_mux);
+
+    /* (a flood of notifications does not hold the lease past a second) */
+    if (pending && now < addon_conn_lease_end_ms(cn_up_ms[i], addon_manifest_ble_lease_s(&s->man)) +
+                         ADDON_CONN_LEASE_GRACE_MS)
+    {
+        return;
+    }
+
     cn_owner_of(s, owner, sizeof(owner));
     cn_end[i] = ADDON_CONN_END_LEASE;
     cn_phase[i] = PH_ENDING;

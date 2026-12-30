@@ -52,7 +52,7 @@ static const char *TAG = "ble_manager";
 static struct ble_npl_callout s_mtu_co[BLE_MANAGER_CENTRAL_MAX];
 static bool s_mtu_co_ready[BLE_MANAGER_CENTRAL_MAX];
 
-static void link_up(blm_cen_link_t *l, uint16_t mtu, bool late)
+static void link_up(blm_cen_link_t *l, uint16_t mtu)
 {
     ble_manager_cev_t ev = { .kind = BLE_MANAGER_CEV_UP, .mtu = mtu };
     bool go;
@@ -63,7 +63,6 @@ static void link_up(blm_cen_link_t *l, uint16_t mtu, bool late)
     if (go)
     {
         l->mtu = mtu;
-        l->mtu_late = late;
         l->up_ms = blm_cen_now_ms();
         l->state = BLM_CL_UP;
     }
@@ -89,7 +88,7 @@ static int mtu_done(uint16_t conn, const struct ble_gatt_error *err, uint16_t mt
 
     if (l != NULL && l->conn == conn && blm_cen_mtu_result_ok(l->mtu_late))
     {
-        link_up(l, err->status == 0 ? mtu : ble_att_mtu(conn), false);
+        link_up(l, err->status == 0 ? mtu : ble_att_mtu(conn));
     }
 
     return 0;
@@ -100,12 +99,48 @@ static void mtu_timeout(struct ble_npl_event *ev)
     blm_cen_link_t *l = blm_cen_link_of((uintptr_t)ble_npl_event_get_arg(ev));
 
     if (l != NULL &&
-        blm_cen_mtu_timeout_act(l->state == BLM_CL_MTU, l->ending) == BLM_MTU_UP_DEFAULT)
+        blm_cen_mtu_timeout_act(l->state == BLM_CL_MTU, l->ending) == BLM_MTU_FAIL)
     {
-        ESP_LOGI(TAG, "central link %u: the MTU exchange did not end in %u s, MTU %u",
-                 (unsigned)(l->idx + 1), (unsigned)(BLM_CEN_MTU_TIMEOUT_MS / 1000),
-                 (unsigned)BLM_CEN_MTU_DEFAULT);
-        link_up(l, (uint16_t)BLM_CEN_MTU_DEFAULT, true);
+        char text[18];
+
+        /* no UP with an exchange outstanding: the link ends and the owner hears
+           FAILED "timeout" (the disconnect event delivers it, with this cause) */
+        blm_cen_lock();
+        l->mtu_late = true;             /* a late result of the exchange is ignored */
+
+        if (l->cause == 0)
+        {
+            l->cause = BLE_MANAGER_CERR_TIMEOUT;
+        }
+
+        blm_cen_unlock();
+
+        blm_cen_addr_text(l, text, sizeof(text));
+        ESP_LOGI(TAG, "central link %u: no answer to the MTU exchange", (unsigned)(l->idx + 1));
+        ESP_LOGD(TAG, "central link to %s: no answer to the MTU exchange", text);
+        (void)blm_cen_end_link(l);
+    }
+}
+
+/* a timer that is stopped and freed (before its link is freed by force) */
+void blm_cen_mtu_timer_free(uint8_t idx)
+{
+    if (idx < BLE_MANAGER_CENTRAL_MAX && s_mtu_co_ready[idx])
+    {
+        ble_npl_callout_stop(&s_mtu_co[idx]);
+        ble_npl_callout_deinit(&s_mtu_co[idx]);
+        memset(&s_mtu_co[idx], 0, sizeof(s_mtu_co[idx]));
+        s_mtu_co_ready[idx] = false;
+    }
+}
+
+/* every timer, before the host stops: nimble_port_deinit() frees the NPL pool
+   the callouts were made in; they are made again on next use */
+void blm_cen_mtu_timers_down(void)
+{
+    for (uint8_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
+    {
+        blm_cen_mtu_timer_free(i);
     }
 }
 
@@ -177,7 +212,7 @@ static void on_connect(blm_cen_link_t *l, int status, uint16_t conn)
 
     if (rc != 0)
     {
-        link_up(l, ble_att_mtu(conn), false);   /* e.g. the device asked first */
+        link_up(l, ble_att_mtu(conn));   /* e.g. the device asked first */
         return;
     }
 

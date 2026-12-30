@@ -58,6 +58,13 @@
 #define ADDON_CONN_MTU_WISH     247     /* ble_manager's top; its own build limit applies */
 #define ADDON_CONN_KEY_MAX      80      /* a key of the callback map             */
 
+#define ADDON_CONN_LEASE_GRACE_MS 1000  /* a lease waits this long for events queued */
+
+/* a DOWN or FAILED always has room (2026-12-30): the queue can hold, besides the
+   waiting notifications (they make room), at most one answer for each request
+   of the table, the UP and the DOWN or FAILED */
+_Static_assert(ADDON_CONN_OPS + 2 <= ADDON_CONN_Q, "a DOWN needs a place in the queue");
+
 /* ---- timing (pure) ----------------------------------------------------------- */
 
 /** Seconds, rounded up, until a connect is allowed: @p every_s after the

@@ -631,7 +631,7 @@ bool blm_scan_may_run(bool paused)
 
 blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending)
 {
-    return (waiting && !ending) ? BLM_MTU_UP_DEFAULT : BLM_MTU_NOTHING;
+    return (waiting && !ending) ? BLM_MTU_FAIL : BLM_MTU_NOTHING;
 }
 
 bool blm_cen_mtu_result_ok(bool timed_out)
@@ -650,9 +650,11 @@ bool blm_cen_status_ends_link(int status)
     return status == BLE_MANAGER_CERR_DISCONNECTED || status == BLE_MANAGER_CERR_TIMEOUT;
 }
 
-blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central)
+blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central,
+                                        bool already_bonded)
 {
-    return (peer_based && peer_is_central) ? BLM_STORE_REFUSE : BLM_STORE_PASS;
+    return (peer_based && peer_is_central && !already_bonded) ? BLM_STORE_REFUSE
+                                                              : BLM_STORE_PASS;
 }
 
 blm_store_act_t blm_cen_store_full_act(bool conn_is_central)

@@ -91,7 +91,8 @@ static SemaphoreHandle_t s_rpc_mtx;
 static StaticSemaphore_t s_rpc_mtx_buf;
 static void (*s_rpc_fn)(void *);
 static uint8_t s_rpc_arg[48];       /* a copy of the caller's argument */
-static bool s_rpc_done;
+static blm_rpc_t s_rpc;
+static blm_cbt_t s_cbt;             /* owner callbacks in flight (the lock) */
 
 void blm_cen_lock(void)
 {
@@ -171,53 +172,54 @@ void blm_cen_addr_text(const blm_cen_link_t *l, char *out, size_t cap)
 /* ---- events ---------------------------------------------------------------------- */
 
 /* The owner's callback, with the barrier of end_owner: the pointer is read and
-   the link's count raised in one critical section, so a callback that
+   the owner's count raised in one critical section, so a callback that
    end_owner did not null is counted before it can look at the count. The count
-   is per link and names its owner (end_owner waits for its own owner's only). */
-static void cb_enter(blm_cen_link_t *l)
-{
-    l->in_cb++;
-    strlcpy(l->cb_owner, l->owner, sizeof(l->cb_owner));
-}
-
-static void cb_leave(blm_cen_link_t *l)
+   is by the owner's name, in a table of its own (2026-12-30): two callbacks at
+   once, or a slot that is reused while an owner's callback still runs, never
+   hide one owner's callback from its barrier. */
+static void cb_leave(const char *owner)
 {
     blm_cen_lock();
-    l->in_cb--;
+    blm_cbt_leave(&s_cbt, owner);
     blm_cen_unlock();
 }
 
 unsigned blm_cen_cb_busy(const char *owner)
 {
-    unsigned n = 0;
+    unsigned n;
 
     blm_cen_lock();
-
-    for (size_t i = 0; i < BLE_MANAGER_CENTRAL_MAX; i++)
-    {
-        if (s_links[i].in_cb > 0 && (owner == NULL || strcmp(s_links[i].cb_owner, owner) == 0))
-        {
-            n += s_links[i].in_cb;
-        }
-    }
-
+    n = blm_cbt_busy(&s_cbt, owner);
     blm_cen_unlock();
     return n;
 }
 
-void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
+/* @p last: the slot is free before the owner hears of it (it may connect again
+   at once) */
+static void emit(blm_cen_link_t *l, ble_manager_cev_t *ev, bool last)
 {
     ble_manager_cev_cb_t cb;
     void *ctx;
+    char owner[BLE_MANAGER_SCAN_OWNER_LEN];
 
     ev->link = (uint8_t)(l->idx + 1);
     blm_cen_lock();
     cb = l->cb;
     ctx = l->ctx;
+    strlcpy(owner, l->owner, sizeof(owner));
 
-    if (cb != NULL)
+    if (cb != NULL && !blm_cbt_enter(&s_cbt, owner))
     {
-        cb_enter(l);
+        cb = NULL;                      /* cannot happen: more owners than links */
+    }
+
+    if (last)
+    {
+        l->state = BLM_CL_FREE;
+        l->ending = false;
+        l->cb = NULL;
+        l->owner[0] = '\0';
+        l->gen++;
     }
 
     blm_cen_unlock();
@@ -225,39 +227,18 @@ void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
     if (cb != NULL)
     {
         cb(ev, ctx);
-        cb_leave(l);
+        cb_leave(owner);
     }
 }
 
-/* the last event of a link: the slot is free before the owner hears of it (it
-   may connect again at once) */
+void blm_cen_emit(blm_cen_link_t *l, ble_manager_cev_t *ev)
+{
+    emit(l, ev, false);
+}
+
 void blm_cen_emit_free(blm_cen_link_t *l, ble_manager_cev_t *ev)
 {
-    ble_manager_cev_cb_t cb;
-    void *ctx;
-
-    ev->link = (uint8_t)(l->idx + 1);
-    blm_cen_lock();
-    cb = l->cb;
-    ctx = l->ctx;
-
-    if (cb != NULL)
-    {
-        cb_enter(l);
-    }
-
-    l->state = BLM_CL_FREE;
-    l->ending = false;
-    l->cb = NULL;
-    l->owner[0] = '\0';
-    l->gen++;
-    blm_cen_unlock();
-
-    if (cb != NULL)
-    {
-        cb(ev, ctx);
-        cb_leave(l);
-    }
+    emit(l, ev, true);
 }
 
 static void kick_fn(struct ble_npl_event *ev)
@@ -268,9 +249,20 @@ static void kick_fn(struct ble_npl_event *ev)
 
 static void rpc_fn(struct ble_npl_event *ev)
 {
+    void (*fn)(void *);
+    uint8_t local[sizeof(s_rpc_arg)];
+
     (void)ev;
-    s_rpc_fn(s_rpc_arg);
-    __atomic_store_n(&s_rpc_done, true, __ATOMIC_RELEASE);
+
+    if (!blm_rpc_start(&s_rpc))
+    {
+        return;                         /* its caller took it back */
+    }
+
+    fn = s_rpc_fn;                      /* the caller may go on (and be followed) */
+    memcpy(local, s_rpc_arg, sizeof(local));
+    fn(local);
+    blm_rpc_finish(&s_rpc);
 }
 
 void blm_cen_kick_enable(bool on)
@@ -290,54 +282,79 @@ void blm_cen_kick_enable(bool on)
 }
 
 /* run @p fn on the host task (2026-12-30): the forced end of links must not
-   race the requests the host task is running on them */
-bool blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms)
+   race the requests the host task is running on them. The mutex is given back
+   on every path. A call that did not start in time is taken back (it never
+   runs); one that started is waited for, 5 s more, and is never run a second
+   time from here. */
+#define RPC_STARTED_WAIT_MS 5000
+
+static bool rpc_wait(uint32_t ms)
+{
+    for (uint32_t t = 0; t < ms; t += 10)
+    {
+        if (blm_rpc_state(&s_rpc) == BLM_RPC_DONE)
+        {
+            return true;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    return blm_rpc_state(&s_rpc) == BLM_RPC_DONE;
+}
+
+blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms)
 {
     uint8_t local[sizeof(s_rpc_arg)];
+    blm_run_t out = BLM_RUN_DONE;
 
     if (n > sizeof(s_rpc_arg))
     {
-        return false;
+        return BLM_RUN_NEVER;
     }
 
     if (blm_gatt_on_host_task())
     {
         memcpy(local, arg, n);
         fn(local);
-        return true;
+        return BLM_RUN_DONE;
     }
 
     if (!s_kick_ready || s_rpc_mtx == NULL ||
         xSemaphoreTake(s_rpc_mtx, pdMS_TO_TICKS(wait_ms)) != pdTRUE)
     {
-        return false;
+        return BLM_RUN_NEVER;
+    }
+
+    if (blm_rpc_state(&s_rpc) == BLM_RPC_RUNNING)
+    {
+        xSemaphoreGive(s_rpc_mtx);      /* an earlier call is still in the host task */
+        return BLM_RUN_WEDGED;
     }
 
     s_rpc_fn = fn;
+    memset(s_rpc_arg, 0, sizeof(s_rpc_arg));
     memcpy(s_rpc_arg, arg, n);
-    __atomic_store_n(&s_rpc_done, false, __ATOMIC_RELEASE);
+    blm_rpc_arm(&s_rpc);
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_rpc_ev);
 
-    for (uint32_t ms = 0; ms < wait_ms && !__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE);
-         ms += 10)
+    if (!rpc_wait(wait_ms))
     {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-
-    if (!__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE))
-    {
-        ble_npl_eventq_remove(nimble_port_get_dflt_eventq(), &s_rpc_ev);
-
-        if (!__atomic_load_n(&s_rpc_done, __ATOMIC_ACQUIRE))
+        if (blm_rpc_take_back(&s_rpc))
         {
-            /* the host task is wedged (or was running it): the mutex stays
-               taken, so no later call can overwrite fn and its argument under it */
-            return false;
+            ble_npl_eventq_remove(nimble_port_get_dflt_eventq(), &s_rpc_ev);
+            out = BLM_RUN_NEVER;        /* it did not start, and cannot now */
+        }
+        else if (!rpc_wait(RPC_STARTED_WAIT_MS))
+        {
+            ESP_LOGE(TAG, "the host task has not ended a central call in %u s",
+                     (unsigned)((wait_ms + RPC_STARTED_WAIT_MS) / 1000));
+            out = BLM_RUN_WEDGED;
         }
     }
 
     xSemaphoreGive(s_rpc_mtx);
-    return true;
+    return out;
 }
 
 void blm_cen_set_stopping(bool on)
@@ -514,17 +531,30 @@ int blm_cen_end_link(blm_cen_link_t *l)
 
     blm_cen_unlock();
 
+    int rc = 0;
+
     if (st == BLM_CL_CONNECTING)
     {
-        return ble_gap_conn_cancel();
+        rc = ble_gap_conn_cancel();
     }
-
-    if (st == BLM_CL_MTU || st == BLM_CL_UP)
+    else if (st == BLM_CL_MTU || st == BLM_CL_UP)
     {
-        return ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        rc = ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
 
-    return 0;
+    /* the host could not end it, and says nothing is under way already (EALREADY)
+       or that there is no such connection (ENOTCONN: its event is coming or was
+       given): nothing more. Any other answer would leave the link frozen, with
+       no event to come: it is freed by force on the host task (2026-12-30) */
+    if (rc != 0 && rc != BLE_HS_EALREADY && rc != BLE_HS_ENOTCONN)
+    {
+        ESP_LOGW(TAG, "central link %u: the host could not end it (rc %d): freed",
+                 (unsigned)(l->idx + 1), rc);
+        blm_cen_force_link(l->idx, st == BLM_CL_CONNECTING ? BLE_MANAGER_CERR_CANCELLED : 0);
+        rc = 0;
+    }
+
+    return rc;
 }
 
 /* the link @p link if @p owner holds it, else NULL (under the lock): a link

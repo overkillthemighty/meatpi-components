@@ -553,7 +553,9 @@ block and the permission `ble.connect` must agree like the scan's do:
 `ble.connect is "none" but the permission ble.connect is asked for` and
 `ble.connect is "lease" but the permission ble.connect is not asked for` (the
 same with `"long"`). Without a block, the permission means `"lease"` with
-`lease_s` 20 and `every_s` 60. `lease_s` (1..60, the firmware's cap) and `every_s`
+`lease_s` 20 and `every_s` 60. `lease_s` and `every_s` are for `"lease"`
+(a `"long"` connection has neither limit applied: `every_s` is a lease's only,
+2026-12-30). `lease_s` (1..60, the firmware's cap) and `every_s`
 (1..86400) are checked together: `ble.lease_s must be a whole
 number from 1 to 60`, `ble.every_s must be a whole number from 1 to 86400`,
 `ble.every_s must not be less than ble.lease_s`; `ble must be an object`,
@@ -617,10 +619,17 @@ allowed in N s (every_s)` or ble_manager's sentence; `ble.<call>: not
 connected`; `ble.<call> refused: <why>`.
 
 **One link per add-on; the lease.** Two links in all (`BLE_MANAGER_CENTRAL_MAX`),
-and a connect needs `every_s` seconds since the last one that was not refused
-(60 by default; the first one is free). With `"lease"` the firmware ends the
+and a lease's connect needs `every_s` seconds since the last one that was not
+refused (60 by default; the first one is free). **`every_s` is a lease's only**:
+a `"long"` connection has none. It counts across the add-on's restarts (it
+protects the device from a crash loop), but not from another add-on's attempt
+in the same slot. With `"lease"` the firmware ends the
 link `lease_s` seconds after it came up (20 by default, 60 at most) and says
-`lease_over`; with `"long"` it stays until the add-on or the device ends it.
+`lease_over` (unless events wait in the queue, which are delivered first, for a
+second at most; and if the device ended the link first, `on_disconnect` says
+`peer` or `timeout`, not `lease_over`); with `"long"` it stays until the add-on or
+the device ends it. When a link ends, all its callbacks (subscriptions, a
+connect's) are dropped, with or without an `on_disconnect`.
 `ble.disconnect()`, the add-on stopping (a restart, a disable, a crash,
 Bluetooth off) and the lease all end the link, and the add-on's pending
 callbacks are forgotten with it.

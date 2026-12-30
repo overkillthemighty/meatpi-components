@@ -103,12 +103,16 @@ const char *addon_conn_down_reason(addon_conn_end_t ours, const char *status_wor
         return "bluetooth_off";
     }
 
-    if (ours == ADDON_CONN_END_LEASE)
+    /* our end counts when the DOWN is the answer to it: a reason that says the
+       device ended it first (not 0 or the local 0x16) wins (2026-12-30) */
+    bool local = (hci == 0 || hci == 0x16);
+
+    if (local && ours == ADDON_CONN_END_LEASE)
     {
         return "lease_over";
     }
 
-    if (ours == ADDON_CONN_END_CLOSED)
+    if (local && ours == ADDON_CONN_END_CLOSED)
     {
         return "closed";
     }

@@ -45,6 +45,9 @@ void test_conn_every_timing(void)
 {
     /* never connected: now */
     TEST_ASSERT_EQUAL_UINT32(0, addon_conn_every_wait_s(-1, 5000, 60));
+    /* a "long" connection has no every_s (the glue passes 0): never a wait */
+    TEST_ASSERT_EQUAL_UINT32(0, addon_conn_every_wait_s(1000, 1000, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, addon_conn_every_wait_s(1000, 500, 0));
     /* just began: the whole period, rounded up */
     TEST_ASSERT_EQUAL_UINT32(60, addon_conn_every_wait_s(1000, 1000, 60));
     TEST_ASSERT_EQUAL_UINT32(60, addon_conn_every_wait_s(1000, 1001, 60));
@@ -117,6 +120,12 @@ void test_conn_down_reason(void)
     TEST_ASSERT_EQUAL_STRING("pairing_refused",
                              addon_conn_down_reason(ADDON_CONN_END_CLOSED, "pairing_refused",
                                                     0x05));
+    /* the device ended it first: its reason wins over our end, which was not the
+       answer (2026-12-30) */
+    TEST_ASSERT_EQUAL_STRING("peer", addon_conn_down_reason(ADDON_CONN_END_LEASE, "", 0x13));
+    TEST_ASSERT_EQUAL_STRING("timeout", addon_conn_down_reason(ADDON_CONN_END_LEASE, "", 0x08));
+    TEST_ASSERT_EQUAL_STRING("peer", addon_conn_down_reason(ADDON_CONN_END_CLOSED, "", 0x13));
+    TEST_ASSERT_EQUAL_STRING("lease_over", addon_conn_down_reason(ADDON_CONN_END_LEASE, "", 0));
     /* a status word that is no cause does not change it */
     TEST_ASSERT_EQUAL_STRING("lease_over",
                              addon_conn_down_reason(ADDON_CONN_END_LEASE, "disconnected", 0x16));

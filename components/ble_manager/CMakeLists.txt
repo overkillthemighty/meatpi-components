@@ -38,6 +38,7 @@ if(CONFIG_BT_ENABLED)
                              "ble_manager_central_gatt.c"
                              "ble_manager_central_life.c"
                              "ble_manager_central_store.c"
+                             "ble_manager_central_sync.c"
                              "ble_manager_store_nvs.c")
     else()
         list(APPEND blm_srcs "ble_manager_gatt.c" "ble_manager_scan_stub.c"

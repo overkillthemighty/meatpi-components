@@ -144,21 +144,26 @@ static void body(bvm *vm, void *arg)
         return;
     }
 
-    if (!fetch(vm, map, key))
+    bool have = fetch(vm, map, key);
+
+    /* the link is over: its callbacks (the subscriptions' closures, a connect's)
+       go whether or not there is an on_disconnect to call, and before it runs, so
+       what it asks for (a new connect) is not lost with them (2026-12-30) */
+    if (c->kind == ADDON_CC_CONNECT_FAIL || c->kind == ADDON_CC_DISC)
+    {
+        fns_new(vm);
+    }
+
+    if (!have)
     {
         return;
     }
 
-    /* single use, or the link is over: its callbacks go before this one runs, so
-       what it asks for (a new connect) is not lost with them */
+    /* single use */
     if (c->kind == ADDON_CC_READ || c->kind == ADDON_CC_WRITE ||
         c->kind == ADDON_CC_CONNECT_OK)
     {
         map_remove(vm, ADDON_CONN_FNS, key);
-    }
-    else if (c->kind == ADDON_CC_CONNECT_FAIL || c->kind == ADDON_CC_DISC)
-    {
-        fns_new(vm);
     }
 
     switch (c->kind)

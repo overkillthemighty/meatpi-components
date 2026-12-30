@@ -282,19 +282,19 @@ bool blm_scan_may_run(bool paused);
 /* ---- the MTU exchange's timeout (2026-12-30, pure) ------------------------------- */
 
 #define BLM_CEN_MTU_TIMEOUT_MS  3000u   /* after the connect event                 */
-#define BLM_CEN_MTU_DEFAULT     23u     /* the ATT default, when the exchange hangs */
 
 typedef enum
 {
     BLM_MTU_NOTHING,        /* it ended, or the link is going: nothing to do  */
-    BLM_MTU_UP_DEFAULT,     /* deliver UP now with BLM_CEN_MTU_DEFAULT        */
+    BLM_MTU_FAIL,           /* end the link: FAILED "timeout" (no UP with an
+                               exchange outstanding)                          */
 } blm_mtu_act_t;
 
 /** The timer fired: @p waiting is the link still waiting for the exchange
  *  (state MTU), @p ending an end was asked. */
 blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending);
 /** A result of the exchange (the callback, or the host's MTU event) counts:
- *  not after the timeout already gave UP the default (@p timed_out). */
+ *  not after the timeout ended the link (@p timed_out). */
 bool blm_cen_mtu_result_ok(bool timed_out);
 
 /* ---- the bond store never keeps anything of a central link (pure) ---------------- */
@@ -306,14 +306,58 @@ typedef enum
 } blm_store_act_t;
 
 /** A write of a record about a peer (our keys, its keys, a CCCD, supported
- *  features): refused when the peer is one of a central link
- *  (@p peer_based: the record is such a kind). */
-blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central);
+ *  features): refused when the peer is one of a central link's and is not
+ *  bonded already (@p peer_based: the record is such a kind; a bond that
+ *  exists, a phone's too, is left as it is). */
+blm_store_act_t blm_cen_store_write_act(bool peer_based, bool peer_is_central,
+                                        bool already_bonded);
 /** The store is full while a central link pairs: never evict a phone's bond. */
 blm_store_act_t blm_cen_store_full_act(bool conn_is_central);
 /** NimBLE host calls (ble_manager_host_nimble.c's on_sync): puts the guard on
  *  the store's callbacks again (the host sets them at every start). */
 void blm_central_store_guard(void);
+
+/* ---- the callbacks in flight and the host-task call (2026-12-30, pure) -------------- */
+
+#define BLM_CBT_MAX 8           /* owners at once: more than the links can have */
+
+typedef struct
+{
+    char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+    unsigned n;
+} blm_cbt_ent_t;
+
+typedef struct
+{
+    blm_cbt_ent_t e[BLM_CBT_MAX];
+} blm_cbt_t;
+
+/** Callbacks in flight, counted by their owner's name (not by the slot that
+ *  made them: a slot is reused at once). All under the caller's lock. */
+void blm_cbt_init(blm_cbt_t *t);
+bool blm_cbt_enter(blm_cbt_t *t, const char *owner);
+void blm_cbt_leave(blm_cbt_t *t, const char *owner);
+unsigned blm_cbt_busy(const blm_cbt_t *t, const char *owner);   /* NULL: all */
+
+typedef enum
+{
+    BLM_RPC_IDLE,
+    BLM_RPC_QUEUED,         /* put on the host's queue                          */
+    BLM_RPC_RUNNING,        /* the host task took it                            */
+    BLM_RPC_DONE,
+    BLM_RPC_TAKEN,          /* taken back by the caller before it started       */
+} blm_rpc_state_t;
+
+typedef struct
+{
+    int state;
+} blm_rpc_t;
+
+void blm_rpc_arm(blm_rpc_t *r);                 /* a call is queued             */
+bool blm_rpc_start(blm_rpc_t *r);               /* host task: false = taken back */
+void blm_rpc_finish(blm_rpc_t *r);
+bool blm_rpc_take_back(blm_rpc_t *r);           /* caller: true = it never runs  */
+blm_rpc_state_t blm_rpc_state(const blm_rpc_t *r);
 
 /* ---- the link table (ble_manager_central.c) and its requests
    (ble_manager_central_gatt.c) ------------------------------------------------- */
@@ -343,8 +387,6 @@ typedef struct blm_cen_link
     bool mtu_late;          /* UP went out with the default: a late MTU result is ignored */
     uint32_t up_ms;
     uint32_t notify_dropped;    /* notifications of an unknown handle          */
-    uint8_t in_cb;          /* owner callbacks of this link in flight (the lock) */
-    char cb_owner[BLE_MANAGER_SCAN_OWNER_LEN];  /* whose callback in_cb counts   */
     /* the requests: the host task only */
     bool busy;              /* a request is out in the host                    */
     uint8_t phase;
@@ -376,10 +418,26 @@ void blm_cen_addr_text(const blm_cen_link_t *l, char *out, size_t cap);  /* aa:b
 int blm_cen_end_link(blm_cen_link_t *l);        /* the host's rc; the event that follows frees */
 /** Callbacks in flight of @p owner's links (NULL: all). */
 unsigned blm_cen_cb_busy(const char *owner);
+typedef enum
+{
+    BLM_RUN_DONE,           /* it ran, to its end                              */
+    BLM_RUN_NEVER,          /* it did not run and never will (taken back)      */
+    BLM_RUN_WEDGED,         /* it started and has not ended: do not run it
+                               again from another task                         */
+} blm_run_t;
+
 /** Runs @p fn(arg) on the host task and waits for it up to @p wait_ms (on the
- *  host task: in line). false: it did not run (the stack is down, or the host
- *  task does not answer); then nothing of it is running or will. */
-bool blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms);
+ *  host task: in line); a call that started is waited for 5 s more. The
+ *  caller of a NEVER may do the work itself (nothing else runs it); of a
+ *  WEDGED never, the host task is in it. */
+blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms);
+/** The links' MTU timers (gap.c): one is stopped and freed (before a link is
+ *  freed by force), all of them (before the host stops: nimble_port_deinit()
+ *  frees the pool the callouts live in). They start again on next use. */
+void blm_cen_mtu_timer_free(uint8_t idx);
+void blm_cen_mtu_timers_down(void);
+/** Ends one link by force on the host task (its end failed). */
+void blm_cen_force_link(uint8_t idx, uint8_t status);
 void blm_cen_kick_enable(bool on);              /* the host's queue takes kicks (stack up) */
 void blm_cen_set_stopping(bool on);             /* connects are refused: the stack goes down */
 int blm_cen_gap_event(struct ble_gap_event *event, void *arg);  /* the links' GAP callback */

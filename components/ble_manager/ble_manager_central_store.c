@@ -29,10 +29,12 @@
  *        ended the link. Two guards on the host's store callbacks:
  *
  *        - the write callback refuses to write our keys, its keys, a CCCD or
- *          its supported features for a peer that is a central link's (matched
- *          by the identity and the over-the-air address of the connection: the
- *          bond is stored under the identity address once the keys are known,
- *          which the address we connected to need not be);
+ *          its supported features for a peer that is a central link's and has
+ *          no bond yet (matched by the identity and the over-the-air address of
+ *          the connection: the bond is stored under the identity address once
+ *          the keys are known, which the address we connected to need not be;
+ *          the write call gives an address, no connection handle, so a bond
+ *          that exists already, a phone's too, is never touched);
  *        - the status callback refuses BLE_STORE_EVENT_FULL for a central link,
  *          so a full store (3 phones) never evicts a phone's bond to make room
  *          for one that is not kept.
@@ -91,6 +93,19 @@ static bool is_central_peer(const ble_addr_t *peer)
     return false;
 }
 
+/* a bond of @p peer exists already (a phone's too, which is also a central
+   link's identity): it is left as it is (2026-12-30) */
+static bool bonded_already(const ble_addr_t *peer)
+{
+    struct ble_store_key_sec key;
+    struct ble_store_value_sec val;
+
+    memset(&key, 0, sizeof(key));
+    key.peer_addr = *peer;
+    key.idx = 0;
+    return ble_store_read_peer_sec(&key, &val) == 0;
+}
+
 static int guard_write(int obj_type, const union ble_store_value *val)
 {
     const ble_addr_t *peer = NULL;
@@ -114,7 +129,12 @@ static int guard_write(int obj_type, const union ble_store_value *val)
             break;
     }
 
-    if (blm_cen_store_write_act(peer != NULL, peer != NULL && is_central_peer(peer)) ==
+    /* the store's write calls give an address only (no connection handle), so a
+       record is refused while the address is a central link's and no bond of it
+       exists; the status callback below does get the connection's handle */
+    bool central = peer != NULL && is_central_peer(peer);
+
+    if (blm_cen_store_write_act(peer != NULL, central, central && bonded_already(peer)) ==
         BLM_STORE_REFUSE)
     {
         return BLE_HS_ESTORE_FAIL;

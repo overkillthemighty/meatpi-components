@@ -64,6 +64,7 @@ uint8_t cn_end[ADDON_MAX];            /* addon_conn_end_t              */
 uint16_t cn_mtu[ADDON_MAX];
 int64_t cn_up_ms[ADDON_MAX];
 static int64_t s_last_ms[ADDON_MAX];        /* start of the last attempt, -1: none */
+static char s_last_id[ADDON_MAX][ADDON_ID_LEN];     /* whose attempt it was */
 uint32_t cn_connects[ADDON_MAX];
 uint32_t cn_fails[ADDON_MAX];
 uint32_t cn_ndrop[ADDON_MAX];
@@ -178,8 +179,14 @@ const char *addon_ble_conn_start(addon_slot_t *s, const addon_conn_req_t *r)
 
     init_once();
 
+    /* every_s is a lease's (2026-12-30): it protects the device from a crash loop,
+       so it counts across the add-on's restarts (s_last_ms is kept), but not
+       from another add-on's attempt in the slot; a "long" connection has none */
+    bool lease = addon_manifest_ble_conn(&s->man) == ADDON_BLE_CONN_LEASE;
+    int64_t last = strcmp(s_last_id[i], s->man.id) == 0 ? s_last_ms[i] : -1;
+
     if (!addon_conn_gate(addon_perm_ble_connect_ok(&s->man.perms), cn_phase[i] != PH_IDLE,
-                         s_last_ms[i], now, addon_manifest_ble_every_s(&s->man), s_why,
+                         last, now, lease ? addon_manifest_ble_every_s(&s->man) : 0, s_why,
                          sizeof(s_why)))
     {
         return s_why;
@@ -217,6 +224,7 @@ const char *addon_ble_conn_start(addon_slot_t *s, const addon_conn_req_t *r)
     }
 
     s_last_ms[i] = now;                 /* every_s counts from an attempt that was not refused */
+    snprintf(s_last_id[i], sizeof(s_last_id[i]), "%s", s->man.id);
     cn_link[i] = link;
     cn_end[i] = ADDON_CONN_END_NONE;
     cn_phase[i] = PH_CONNECTING;

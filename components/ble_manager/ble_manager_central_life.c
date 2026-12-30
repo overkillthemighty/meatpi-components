@@ -57,7 +57,10 @@ typedef struct
     bool all;
     bool hard;
     uint8_t status;
+    uint8_t only;                       /* one link (0-based), or ANY_LINK */
 } force_t;
+
+#define ANY_LINK 0xFF
 
 static void force_links(void *arg)
 {
@@ -74,7 +77,9 @@ static void force_links(void *arg)
         blm_cen_lock();
         st = l->state;
         conn = l->conn;
-        mine = st != BLM_CL_FREE && (f->all || strcmp(l->owner, f->owner) == 0);
+        mine = st != BLM_CL_FREE &&
+               (f->only != ANY_LINK ? f->only == i
+                                    : (f->all || strcmp(l->owner, f->owner) == 0));
 
         if (mine)
         {
@@ -121,7 +126,8 @@ static void force_links(void *arg)
             (void)ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         }
 
-        ESP_LOGI(TAG, "central link %u ended: Bluetooth stopped or reset", (unsigned)(i + 1));
+        ESP_LOGI(TAG, "central link %u ended by force", (unsigned)(i + 1));
+        blm_cen_mtu_timer_free((uint8_t)i);     /* its callout must not outlive the link */
         blm_cen_emit_free(l, &ev);
     }
 
@@ -143,30 +149,55 @@ static void force_links(void *arg)
     }
 }
 
-/* the forced end, on the host task (waits for it); the host task that does not
-   answer is wedged: then it is done here, where nothing can race it */
+/* the forced end, on the host task (waits for it). A call that was taken back
+   never ran: the host task does not serve its queue (the stack is down or
+   gone), nothing races the work, and it is done here. A call the host task
+   started and has not ended is not run again from here (2026-12-30). */
+static void force_run(force_t *f)
+{
+    if (blm_gatt_on_host_task())
+    {
+        f->hard = true;             /* it cannot wait for the cancel's event */
+        force_links(f);
+        return;
+    }
+
+    blm_run_t r = blm_cen_on_host(force_links, f, sizeof(*f), 1000);
+
+    if (r == BLM_RUN_NEVER)
+    {
+        r = blm_cen_on_host(force_links, f, sizeof(*f), 2000);      /* once more */
+    }
+
+    if (r == BLM_RUN_NEVER)
+    {
+        ESP_LOGW(TAG, "the host task does not answer: central links ended from here");
+        f->hard = true;
+        force_links(f);
+    }
+    else if (r == BLM_RUN_WEDGED)
+    {
+        ESP_LOGE(TAG, "the host task is stuck in an earlier central call: links not forced");
+    }
+}
+
 static void force_on_host(const char *owner, uint8_t status, bool hard)
 {
-    force_t f = { .all = (owner == NULL), .hard = hard, .status = status };
+    force_t f = { .all = (owner == NULL), .hard = hard, .status = status, .only = ANY_LINK };
 
     if (owner != NULL)
     {
         strlcpy(f.owner, owner, sizeof(f.owner));
     }
 
-    if (blm_gatt_on_host_task())
-    {
-        f.hard = true;              /* it cannot wait for the cancel's event */
-        force_links(&f);
-        return;
-    }
+    force_run(&f);
+}
 
-    if (!blm_cen_on_host(force_links, &f, sizeof(f), 1000))
-    {
-        ESP_LOGW(TAG, "the host task does not answer: central links ended from here");
-        f.hard = true;
-        force_links(&f);
-    }
+void blm_cen_force_link(uint8_t idx, uint8_t status)
+{
+    force_t f = { .hard = true, .status = status, .only = idx };
+
+    force_run(&f);
 }
 
 static bool links_free(const char *owner)
@@ -340,6 +371,9 @@ void blm_central_stack_down(void)
     }
 
     blm_cen_kick_enable(false);
+    /* nimble_port_deinit() frees the pool the callouts live in: none may be
+       left pointing into it (2026-12-30) */
+    blm_cen_mtu_timers_down();
 }
 
 /* the host task: the host was reset; its events came first (on_disconnect and
@@ -347,7 +381,8 @@ void blm_central_stack_down(void)
    is left */
 void blm_central_host_reset(void)
 {
-    force_t f = { .all = true, .hard = true, .status = BLE_MANAGER_CERR_BT_OFF };
+    force_t f = { .all = true, .hard = true, .status = BLE_MANAGER_CERR_BT_OFF,
+                  .only = ANY_LINK };
 
     force_links(&f);
 }

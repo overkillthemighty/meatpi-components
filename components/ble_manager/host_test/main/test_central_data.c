@@ -6,6 +6,7 @@
  *        needs next, and the decisions of pausing the scan arbiter's scan
  *        for a connect. The judgement is test_central.c.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -310,17 +311,17 @@ static void test_central_scan_pause(void)
 
 static void test_central_mtu_timeout(void)
 {
-    /* 2026-12-30: 3 s after the connect event, still waiting: UP with 23 */
+    /* 2026-12-30: 3 s after the connect event, still waiting: the link ends,
+       FAILED "timeout" (never UP with an exchange outstanding) */
     TEST_ASSERT_EQUAL_UINT(3000, BLM_CEN_MTU_TIMEOUT_MS);
-    TEST_ASSERT_EQUAL_UINT(23, BLM_CEN_MTU_DEFAULT);
-    TEST_ASSERT_EQUAL(BLM_MTU_UP_DEFAULT, blm_cen_mtu_timeout_act(true, false));
+    TEST_ASSERT_EQUAL(BLM_MTU_FAIL, blm_cen_mtu_timeout_act(true, false));
     /* the exchange ended first (the link is UP): the timer does nothing */
     TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(false, false));
     /* an end was asked: the link goes, no UP */
     TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(true, true));
     TEST_ASSERT_EQUAL(BLM_MTU_NOTHING, blm_cen_mtu_timeout_act(false, true));
 
-    /* a late result of the exchange is ignored once UP went out with 23 */
+    /* a late result of the exchange is ignored once the timeout ended the link */
     TEST_ASSERT_TRUE(blm_cen_mtu_result_ok(false));
     TEST_ASSERT_FALSE(blm_cen_mtu_result_ok(true));
 }
@@ -348,12 +349,69 @@ static void test_central_store_guard(void)
 {
     /* nothing of a central link lands in the bond store, and a full store
        never evicts a phone's bond for it */
-    TEST_ASSERT_EQUAL(BLM_STORE_REFUSE, blm_cen_store_write_act(true, true));
-    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(true, false));
-    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, true));
-    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_REFUSE, blm_cen_store_write_act(true, true, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(true, false, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, true, false));
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(false, false, false));
+    /* a bond that exists already (a phone that is also a central link's
+       identity) is left alone */
+    TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_write_act(true, true, true));
     TEST_ASSERT_EQUAL(BLM_STORE_REFUSE, blm_cen_store_full_act(true));
     TEST_ASSERT_EQUAL(BLM_STORE_PASS, blm_cen_store_full_act(false));
+}
+
+static void test_central_sync(void)
+{
+    /* the callbacks in flight, by owner */
+    blm_cbt_t t;
+
+    blm_cbt_init(&t);
+    TEST_ASSERT_EQUAL_UINT(0, blm_cbt_busy(&t, "addon:a"));
+    TEST_ASSERT_TRUE(blm_cbt_enter(&t, "addon:a"));
+    TEST_ASSERT_TRUE(blm_cbt_enter(&t, "addon:a"));
+    TEST_ASSERT_TRUE(blm_cbt_enter(&t, "addon:b"));
+    TEST_ASSERT_EQUAL_UINT(2, blm_cbt_busy(&t, "addon:a"));
+    TEST_ASSERT_EQUAL_UINT(1, blm_cbt_busy(&t, "addon:b"));
+    TEST_ASSERT_EQUAL_UINT(3, blm_cbt_busy(&t, NULL));
+    TEST_ASSERT_EQUAL_UINT(0, blm_cbt_busy(&t, "addon:c"));
+    blm_cbt_leave(&t, "addon:a");
+    TEST_ASSERT_EQUAL_UINT(1, blm_cbt_busy(&t, "addon:a"));
+    blm_cbt_leave(&t, "addon:a");
+    blm_cbt_leave(&t, "addon:a");       /* a leave with none in flight changes nothing */
+    TEST_ASSERT_EQUAL_UINT(0, blm_cbt_busy(&t, "addon:a"));
+    TEST_ASSERT_EQUAL_UINT(1, blm_cbt_busy(&t, "addon:b"));
+
+    /* an owner's entry is reused once it is 0, and the table is full only at 8 owners */
+    for (int i = 0; i < BLM_CBT_MAX - 1; i++)
+    {
+        char name[16];
+
+        snprintf(name, sizeof(name), "addon:x%d", i);
+        TEST_ASSERT_TRUE(blm_cbt_enter(&t, name));
+    }
+
+    TEST_ASSERT_FALSE(blm_cbt_enter(&t, "addon:late"));
+    blm_cbt_leave(&t, "addon:b");
+    TEST_ASSERT_TRUE(blm_cbt_enter(&t, "addon:late"));
+
+    /* the host-task call: a call that did not start is taken back and never runs */
+    blm_rpc_t r = { 0 };
+
+    blm_rpc_arm(&r);
+    TEST_ASSERT_EQUAL(BLM_RPC_QUEUED, blm_rpc_state(&r));
+    TEST_ASSERT_TRUE(blm_rpc_take_back(&r));
+    TEST_ASSERT_EQUAL(BLM_RPC_TAKEN, blm_rpc_state(&r));
+    TEST_ASSERT_FALSE(blm_rpc_start(&r));           /* the host task finds it taken */
+
+    /* one that started cannot be taken back: it is waited for */
+    blm_rpc_arm(&r);
+    TEST_ASSERT_TRUE(blm_rpc_start(&r));
+    TEST_ASSERT_EQUAL(BLM_RPC_RUNNING, blm_rpc_state(&r));
+    TEST_ASSERT_FALSE(blm_rpc_take_back(&r));
+    TEST_ASSERT_FALSE(blm_rpc_start(&r));           /* and does not start twice */
+    blm_rpc_finish(&r);
+    TEST_ASSERT_EQUAL(BLM_RPC_DONE, blm_rpc_state(&r));
+    TEST_ASSERT_FALSE(blm_rpc_take_back(&r));
 }
 
 void run_central_data_tests(void)
@@ -366,4 +424,5 @@ void run_central_data_tests(void)
     RUN_TEST(test_central_mtu_timeout);
     RUN_TEST(test_central_owner_and_ends);
     RUN_TEST(test_central_store_guard);
+    RUN_TEST(test_central_sync);
 }
