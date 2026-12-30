@@ -52,7 +52,7 @@
 #define ADDON_ERR_REMOVED \
     "the add-on is uninstalled: it is gone after the next restart"
 #define ADDON_ERR_BUSY \
-    "another add-on is being uninstalled or disabled: try again"
+    "another add-on is being uninstalled, disabled or restarted: try again"
 #define ADDON_ERR_FILES_BUSY \
     "the add-ons' files are in use (an add-on is starting or being changed): " \
     "try again in a few seconds"

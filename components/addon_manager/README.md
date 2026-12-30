@@ -856,7 +856,7 @@ Both are idempotent (disabling a disabled add-on, enabling an enabled one:
 `200`). The refusals, word for word (a JSON `{"error": ...}`):
 - `400` `id must be 1 to 15 of a-z, 0-9 and _`; `404` `no add-on with this id`; `404` `no such route` for any other path under `/api/addons/`;
 - `409` `the add-on is uninstalled: it is gone after the next restart` (state `removed`);
-- `409` `another add-on is being uninstalled or disabled: try again`;
+- `409` `another add-on is being uninstalled, disabled or restarted: try again`;
 - `409` `the add-on was refused at start, so there is nothing to disable` (state `invalid`; disable only);
 - `409` `the add-on is being disabled: try again` (enable only, and only in the instant the engine's own auto disable is under way; a user's disable that is running is the `another add-on ...` 409 above);
 - `500` `the add-on did not stop in time, but it stays off after a restart` (the flag is written before the stop, so a stop that took over 9 s leaves the add-on off after a restart); `500` `the disabled flag could not be saved, so the add-on was not disabled: try again` (nothing was stopped; an add-on the engine had already stopped until restart stays so); `500` `the add-on could not be asked to stop, so it was not disabled: try again` (the stop was never queued: this call's flag is deleted again and the previous state restored); `500` `the add-on's disabled flag could not be removed`.
@@ -943,9 +943,9 @@ published values and store, reads its settings section `addon_<id>` again
 from settings_manager, and starts it again, on the `addon_run` task, with
 the same handshake and waits as an uninstall or a disable. The crash
 counters are not changed, and a crash restart that was waiting (10 s) is
-cleared. Settings never apply at runtime (Coding Standard 4.2: `on_apply`
-runs once at boot, and there is no new hook): an add-on's own start is that
-add-on's boot, so the restart reads the saved values itself; if they cannot
+cleared. settings_manager still applies settings only at boot (Coding
+Standard 4.2: `on_apply` runs once, and there is no new hook): an add-on's
+own start is that add-on's boot, so the restart reads its section itself; if they cannot
 be read it keeps the ones it had, with one W line. It restarts when the
 state is `running`, `crashed` (also while it waits for its crash restart)
 or `stopped` (not a stop for sleep, not a replaced folder).
@@ -955,14 +955,14 @@ or `stopped` (not a stop for sleep, not a replaced folder).
 | `200` | `{"id":"<id>","state":"<state after>","restart_needed":false}` |
 | `400` | `id must be 1 to 15 of a-z, 0-9 and _` |
 | `404` | `no add-on with this id` |
-| `409` | `the add-on is turned off: turn it on, then restart the WiCAN` (disabled by the user, by crashes, or the stop until the next boot) |
+| `409` | `the add-on is turned off: turn it on with Enable on the Add-ons page, then restart the WiCAN` (disabled by the user, by crashes, or the stop until the next boot) |
 | `409` | `the add-on is uninstalled: it is gone after the next restart` |
 | `409` | `the add-on was updated: restart the WiCAN to start the new version` |
 | `409` | `the add-on was not started at boot: restart the WiCAN` (`invalid`, `loaded`, `skipped`, `enabled`, or no `addon_run` task) |
-| `409` | `the add-ons are stopped for sleep` (also while a stop for sleep is waiting: nothing is started) |
-| `409` | `another add-on is being uninstalled or disabled: try again` (a change is under way) |
+| `409` | `the add-ons are stopped because the WiCAN is going to sleep: try again after it wakes up` (also while a stop for sleep is waiting: nothing is started) |
+| `409` | `another add-on is being uninstalled, disabled or restarted: try again` (a change is under way) |
 | `500` | `the add-on did not restart in time: try again`; `the add-on could not be asked to restart: try again` (never queued) |
-| `500` | `the add-on was stopped but did not start again: <detail>` (it was stopped and is not running: parked on a replaced folder, refused at its load, or crashed in its main run; the slot's detail, its state word when there is none) |
+| `500` | `the add-on was stopped but did not start again (<detail>): restart the WiCAN to start it` (it was stopped and is not running: parked on a replaced folder, refused at its load, or crashed in its main run; the slot's detail, its state word when there is none) |
 
 The state is looked at again on `addon_run` before anything stops: a state
 that changed after the HTTP check, or a stop for sleep that waits, answers
@@ -972,8 +972,8 @@ word is `restarted` (over `http`) and the I line is `<id> restarted by
 request (settings read again)`; otherwise the answer is the `500` above, one
 W line `<id>: restart by request: it did not start again (<detail>)`, and the
 record `restart failed`. A stop for sleep asked for after the add-on was
-stopped skips the start (state `stopped`, reason sleep; the 500 says `the
-add-ons are stopped for sleep`). If `addon_run` never finishes a message (a
+stopped skips the start (state `stopped`, reason sleep; the answer is then a
+`500` with the sleep sentence above). If `addon_run` never finishes a message (a
 binding blocked for good), uninstall, disable, install and restart answer
 the busy `409` until the device restarts. A request that timed out leaves the engine busy until its message is
 done (`addon_run` clears the flag, not the HTTP side), so the next one gets
@@ -986,10 +986,10 @@ check as above, computed on the state read for the list (false when the
 engine has no task or a stop for sleep is waiting). The Add-ons page shows
 Restart, and the settings page its post-save offer, only when it is true.
 
-**Limit:** `settings_manager` keeps reporting `pending_reboot:true` for
-`addon_<id>` after such a restart (its applied snapshot is the boot's); the
-Add-ons page ignores that flag for add-on sections, and the add-on runs with
-the saved values after a restart of the add-on.
+**Limit:** after such a restart, `GET /api/settings` still reports
+`pending_reboot:true` for `addon_<id>`. That is expected: the flag compares
+with the settings at boot. The add-on does run with the saved values, and
+the Add-ons page ignores the flag for add-on sections.
 
 ### Installing a package (.wca), 2026-12-29
 
@@ -1158,7 +1158,7 @@ when the folder is gone afterwards; the uninstall answers `500` `the earlier cop
 does not delete `<id>`.
 
 **Install and uninstall do not interleave (2026-12-29).** The uninstall answers
-`409` `another add-on is being uninstalled or disabled: try again` while an install
+`409` `another add-on is being uninstalled, disabled or restarted: try again` while an install
 runs (`addon_install_busy()`), looked at before the add-on is stopped and again
 under the folder lock for the removal (that second `409` reads `<id> was stopped,
 but an install is running: try the uninstall again when it is done`). It also removes an upgrade's `.old_<id>`

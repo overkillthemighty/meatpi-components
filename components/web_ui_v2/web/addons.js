@@ -116,7 +116,7 @@ PAGES.__addons=async(view,sub)=>{
   const restartOne=async(a)=>{
     try{
       await api("/api/addons/"+enc(a.id)+"/restart",{method:"POST"});
-      toast(a.id+" restarted","ok");
+      toast((a.name||a.id)+" restarted with its saved settings","ok");
     }catch(e){fail(e);}
     await paint();
   };
@@ -150,7 +150,7 @@ PAGES.__addons=async(view,sub)=>{
       /* 2026-12-29: the engine says (GET /api/addons restartable) */
       a.restartable?
         h("button",{class:"btn sm",
-          title:"Stop it and start it again, reading its settings again",
+          title:"Stop this add-on and start it again with its saved settings",
           onclick:()=>restartOne(a)},"Restart"):"",
       a.state==="invalid"?"":h("button",{class:"btn sm",
         title:"Change this add-on's settings",

@@ -233,7 +233,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
   const restartable=!!a.restartable;
   const wicanBtn=(lbl)=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
     if(await confirmModal("Restart the WiCAN now? It is back in about 15 seconds.",
-      "Restart"))await restartNow();}},lbl||"Restart");
+      "Restart"))await restartNow();}},lbl||"Restart the WiCAN");
   const saved=()=>{
     if(!restartable)return banner("info","check",h("b",{},"Saved. "),
       "Restart the WiCAN to apply. ",wicanBtn());

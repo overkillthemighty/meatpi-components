@@ -62,7 +62,8 @@ void test_restart_allowed_states(void)
 void test_restart_refuses_a_turned_off_one(void)
 {
     static const char S[] =
-        "the add-on is turned off: turn it on, then restart the WiCAN";
+        "the add-on is turned off: turn it on with Enable on the Add-ons page, "
+        "then restart the WiCAN";
 
     TEST_ASSERT_EQUAL_STRING(S, ADDON_ERR_RESTART_OFF);
 
@@ -141,7 +142,9 @@ void test_restart_refuses_one_never_started(void)
 
 void test_restart_refuses_while_halted_for_sleep(void)
 {
-    static const char S[] = "the add-ons are stopped for sleep";
+    static const char S[] =
+        "the add-ons are stopped because the WiCAN is going to sleep: try again "
+        "after it wakes up";
 
     TEST_ASSERT_EQUAL_STRING(S, ADDON_ERR_RESTART_SLEEP);
     TEST_ASSERT_EQUAL_STRING(S, check(ADDON_STATE_STOPPED, ADDON_REASON_SLEEP,
@@ -209,7 +212,7 @@ void test_restart_refuses_while_a_sleep_stop_waits(void)
     };
 
     /* a running, a crashed and a stopped add-on: nothing is started */
-    TEST_ASSERT_EQUAL_STRING("the add-ons are stopped for sleep",
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_SLEEP,
                              addon_restart_refusal(&in));
     in.state = ADDON_STATE_CRASHED;
     TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_SLEEP,
@@ -239,20 +242,21 @@ void test_restart_failed_text(void)
     char buf[192];
 
     TEST_ASSERT_EQUAL(
-        strlen("the add-on was stopped but did not start again: main.be is missing"),
+        strlen("the add-on was stopped but did not start again (main.be is missing): "
+               "restart the WiCAN to start it"),
         addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_INVALID,
                                   "main.be is missing"));
-    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
-                             "main.be is missing", buf);
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again "
+                             "(main.be is missing): restart the WiCAN to start it", buf);
 
     /* no detail: the state's word */
     (void)addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_CRASHED, "");
-    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
-                             "crashed", buf);
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again "
+                             "(crashed): restart the WiCAN to start it", buf);
     (void)addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_STOPPED,
                                     NULL);
-    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
-                             "stopped", buf);
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again "
+                             "(stopped): restart the WiCAN to start it", buf);
 
     /* the longest detail (63 characters) fits the answer's buffer */
     char longest[ADDON_DETAIL_LEN];

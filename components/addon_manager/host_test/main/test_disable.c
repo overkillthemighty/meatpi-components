@@ -390,10 +390,10 @@ void test_disable_plan_refusals(void)
 
         /* an uninstall or a disable under way */
         refused(addon_op_plan(OPS[i], true, ADDON_STATE_RUNNING, false, true, false),
-                409, "another add-on is being uninstalled or disabled: try "
+                409, "another add-on is being uninstalled, disabled or restarted: try "
                 "again");
         refused(addon_op_plan(OPS[i], true, ADDON_STATE_DISABLED, true, true, false),
-                409, "another add-on is being uninstalled or disabled: try "
+                409, "another add-on is being uninstalled, disabled or restarted: try "
                 "again");
     }
 
