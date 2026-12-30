@@ -355,6 +355,12 @@ esp_err_t blm_gatt_stack_up(const char *dev_name)
         return err;
     }
 
+    /* the central's events and its call mutex (2026-12-30): only now, as
+       ble_npl_event_init() goes through the port's function table, which
+       esp_nimble_init() sets up (6.0.0-beta.1929 called it before: a NULL
+       read at every boot with Bluetooth on); before the host task is woken */
+    blm_central_stack_up();
+
     /* security block: LE Secure Connections + MITM (static passkey via
        DisplayOnly). Bonding (long-term key exchange/retention) is a
        setting - OFF still encrypts+authenticates per session but keeps no

@@ -154,7 +154,8 @@ esp_err_t ble_manager_start(void)
     blm_channel_lock();
 
     blm_scan_stack_up();                /* starts are heard again (2026-12-28) */
-    blm_central_stack_up();             /* so are connects (2026-12-30) */
+    /* the central's connects are enabled in blm_gatt_stack_up(), after
+       esp_nimble_init(): its NimBLE events need the port (1929 crashed here) */
 
     esp_err_t err = blm_gatt_stack_up(name);
 
