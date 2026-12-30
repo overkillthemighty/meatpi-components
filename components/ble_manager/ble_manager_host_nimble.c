@@ -53,6 +53,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 
 #include "ble_manager_ctrl.h"
+#include "ble_manager_central_private.h"
 #include "ble_manager_private.h"
 
 /* NimBLE's NVS-backed key store: the config store module registers the
@@ -113,6 +114,10 @@ static void on_sync(void)
 
     /* attribute handles are assigned by now (ble_gatts_start ran) */
     blm_svc_publish_handles();
+
+    /* the host set its store callbacks at its start: nothing of a central link
+       is kept in the bond store (2026-12-30) */
+    blm_central_store_guard();
 
     /* a new passkey ends the pairings made under the old one, before the
        first advertisement of this boot (the store is loaded by now) */
@@ -177,6 +182,7 @@ static void on_reset(int reason)
     ESP_LOGW(TAG, "NimBLE host reset (%d)", reason);
     __atomic_store_n(&s_synced, false, __ATOMIC_RELEASE);
     blm_scan_host_reset();
+    blm_central_host_reset();           /* central links are gone with it */
     blm_gap_link_lost();
     blm_state_changed();                /* on_sync follows, and says it again */
 }
@@ -439,6 +445,9 @@ void blm_gatt_stack_down(void)
     if (nimble_port_stop() == 0)
     {
         host_task_join(); /* the host task parked: past its last port call */
+        /* the central's callouts are deinitialised here and nowhere else
+           (2026-12-30): none is queued now, and the pool goes next */
+        blm_central_host_stopped();
         nimble_port_deinit();
     }
 

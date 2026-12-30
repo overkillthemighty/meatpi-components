@@ -23,7 +23,8 @@
 /**
  * @file addon_ble_check.c
  * @brief The combination check of the add-ons' declared Bluetooth needs
- *        (2026-12-28, the scan rows). Pure: the caller hands over who needs
+ *        (2026-12-28, the scan rows; 2026-12-30, the connection rows). Pure: the
+ *        caller hands over who needs
  *        what and the Bluetooth settings; the numbers it says (4 scanners)
  *        are the firmware's own constants, so the check and the runtime
  *        agree.
@@ -64,14 +65,45 @@ static void put(sbuf_t *b, const char *fmt, ...)
     }
 }
 
-/* the ids of the add-ons that scan, "a, b, c" */
-static void names(sbuf_t *b, const addon_bc_addon_t *a, size_t n)
+typedef enum
+{
+    W_SCAN,                     /* scanners                                */
+    W_CONN,                     /* any connection, lease or long           */
+    W_LONG,                     /* long connections                        */
+    W_NEED,                     /* scanners and connectors                 */
+} who_t;
+
+static bool is_who(const addon_bc_addon_t *a, who_t w)
+{
+    switch (w)
+    {
+        case W_SCAN: return a->scan;
+        case W_CONN: return a->conn != ADDON_BLE_CONN_NONE;
+        case W_LONG: return a->conn == ADDON_BLE_CONN_LONG;
+        default:     return a->scan || a->conn != ADDON_BLE_CONN_NONE;
+    }
+}
+
+static size_t count(const addon_bc_addon_t *a, size_t n, who_t w)
+{
+    size_t k = 0;
+
+    for (size_t i = 0; i < n; i++)
+    {
+        k += is_who(&a[i], w) ? 1u : 0u;
+    }
+
+    return k;
+}
+
+/* the ids of the add-ons of kind @p w, "a, b, c" */
+static void names(sbuf_t *b, const addon_bc_addon_t *a, size_t n, who_t w)
 {
     bool first = true;
 
     for (size_t i = 0; i < n; i++)
     {
-        if (a[i].scan)
+        if (is_who(&a[i], w))
         {
             put(b, "%s%s", first ? "" : ", ", a[i].id);
             first = false;
@@ -99,15 +131,12 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
                        size_t max)
 {
     size_t found = 0;
-    size_t scanners = 0;
+    size_t scanners = count(a, n, W_SCAN);
+    size_t conns = count(a, n, W_CONN);
+    size_t longs = count(a, n, W_LONG);
     addon_bc_finding_t *f;
 
-    for (size_t i = 0; i < n; i++)
-    {
-        scanners += a[i].scan ? 1u : 0u;
-    }
-
-    if (scanners == 0)
+    if (scanners == 0 && conns == 0)
     {
         return 0;                       /* nobody needs Bluetooth */
     }
@@ -116,17 +145,28 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n);
+        names(&b, a, n, W_NEED);
         put(&b, " need Bluetooth, which is off (Bluetooth settings)");
     }
 
-    if (env->lean_profile && (f = add(out, max, &found, ADDON_BC_BLOCK)) != NULL)
+    if (env->lean_profile && scanners != 0 &&
+        (f = add(out, max, &found, ADDON_BC_BLOCK)) != NULL)
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n);
+        names(&b, a, n, W_SCAN);
         put(&b, " need the full Bluetooth RAM profile (Bluetooth settings), "
             "then a restart");
+    }
+
+    if (env->lean_profile && conns != 0 &&
+        (f = add(out, max, &found, ADDON_BC_BLOCK)) != NULL)
+    {
+        sbuf_t b = { f->text, sizeof(f->text), 0 };
+
+        names(&b, a, n, W_CONN);
+        put(&b, " need Bluetooth connections, which need the full Bluetooth RAM "
+            "profile (Bluetooth settings), then a restart");
     }
 
     if (scanners > ADDON_BLE_SUBS_MAX &&
@@ -136,16 +176,50 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
 
         put(&b, "%u add-ons want to scan; %u can share it. Disable one of: ",
             (unsigned)scanners, (unsigned)ADDON_BLE_SUBS_MAX);
-        names(&b, a, n);
+        names(&b, a, n, W_SCAN);
     }
 
-    if (env->ap_ble_exclusive && (f = add(out, max, &found, ADDON_BC_INFO)) != NULL)
+    if (longs > ADDON_BLE_LINKS_MAX &&
+        (f = add(out, max, &found, ADDON_BC_BLOCK)) != NULL)
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n);
+        names(&b, a, n, W_LONG);
+        put(&b, " want long Bluetooth connections; %u can be held. Disable one of: ",
+            (unsigned)ADDON_BLE_LINKS_MAX);
+        names(&b, a, n, W_LONG);
+    }
+
+    /* a long connection holds one of the links for good; leases need one now
+       and then (more than the links, with a long one among them) */
+    if (longs != 0 && longs <= ADDON_BLE_LINKS_MAX && conns > longs &&
+        conns > ADDON_BLE_LINKS_MAX && (f = add(out, max, &found, ADDON_BC_WARN)) != NULL)
+    {
+        sbuf_t b = { f->text, sizeof(f->text), 0 };
+
+        names(&b, a, n, W_CONN);
+        put(&b, " share %u Bluetooth connections with leases; a connect may be "
+            "refused while the others are open", (unsigned)ADDON_BLE_LINKS_MAX);
+    }
+
+    if (env->ap_ble_exclusive && scanners != 0 &&
+        (f = add(out, max, &found, ADDON_BC_INFO)) != NULL)
+    {
+        sbuf_t b = { f->text, sizeof(f->text), 0 };
+
+        names(&b, a, n, W_SCAN);
         put(&b, " stop hearing Bluetooth while someone is connected to the "
             "WiCAN's own Wi-Fi");
+    }
+
+    if (env->ap_ble_exclusive && conns != 0 &&
+        (f = add(out, max, &found, ADDON_BC_INFO)) != NULL)
+    {
+        sbuf_t b = { f->text, sizeof(f->text), 0 };
+
+        names(&b, a, n, W_CONN);
+        put(&b, " lose their Bluetooth connection while someone is connected to "
+            "the WiCAN's own Wi-Fi");
     }
 
     return found;
@@ -171,6 +245,7 @@ size_t addon_ble_check_infos(const addon_info_t *list, size_t n,
         {
             memcpy(a[k].id, list[i].id, sizeof(a[k].id));
             a[k].scan = list[i].ble_scans;
+            a[k].conn = list[i].ble_conn;
             k++;
         }
     }

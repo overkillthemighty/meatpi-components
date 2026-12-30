@@ -512,6 +512,12 @@ void blm_scan_stack_up(void);       /* the stack is brought up again          */
 void blm_scan_host_reset(void);     /* the host reset: the controller's scan is gone */
 void blm_scan_host_synced(void);    /* the host synced: a scan held over a reset restarts */
 void blm_state_changed(void);
+/** The central's connect (ble_manager_central.c, 2026-12-30): pause the scan
+ *  for the connect (not the host task: it takes the arbiter's lock and waits
+ *  for a restart in flight), resume it when the connect is over (any task).
+ *  The scan's owner sees no change. ble_manager_scan_restart.c. */
+void blm_scan_pause(void);
+void blm_scan_resume(void);
 
 /** The "ble" status (ble_manager_status.c, 2026-12-15): registered at init,
  *  announced from blm_core_on_connect / blm_core_on_disconnect. */

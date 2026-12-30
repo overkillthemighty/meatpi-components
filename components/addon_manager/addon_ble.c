@@ -51,6 +51,7 @@
  * add-on goes on.
  */
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 #include "addon_ble_private.h"
 
 #include <stdarg.h>
@@ -93,7 +94,7 @@ bool ble_recon;                        /* look at the scan again      */
 uint32_t ble_dirty;                    /* slots owed an on_state      */
 bool ble_has_state[ADDON_MAX];
 int64_t ble_state_ms[ADDON_MAX];
-static int64_t s_note_ms[ADDON_MAX][2];   /* by addon_note_kind_t */
+static int64_t s_note_ms[ADDON_MAX][ADDON_NOTE_KINDS];   /* by addon_note_kind_t */
 uint32_t ble_reports[ADDON_MAX];
 static uint32_t s_dropped[ADDON_MAX];
 uint32_t ble_errors[ADDON_MAX];
@@ -526,6 +527,7 @@ void addon_ble_stopped(addon_slot_t *s)
 
     ble_has_state[i] = false;
     __atomic_fetch_and(&ble_dirty, ~(1u << i), __ATOMIC_ACQ_REL);
+    addon_ble_conn_stopped(s);          /* 2026-12-30: its link, before its VM goes */
 
     if (ble_sub[i] != NULL)
     {

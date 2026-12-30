@@ -59,3 +59,7 @@ extern uint32_t ble_errors[ADDON_MAX];
 
 /** A scan that Bluetooth ended behind the add-ons' back ends them. */
 void addon_ble_reconcile(void);
+
+/** An exception of an add-on's ble callback @p key (@p r the pcall's result):
+ *  counted and logged, the add-on goes on; its time and memory limits are thrown on. */
+void addon_ble_soft(struct bvm *vm, addon_slot_t *s, int r, const char *key);

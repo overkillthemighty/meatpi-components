@@ -29,6 +29,7 @@
  */
 #include "addon_manager_private.h"
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 #include "addon_disable.h"
 
 #include <stdarg.h>
@@ -125,9 +126,18 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     {
         /* (2026-12-28) its Bluetooth scan: the counts are of its last scan */
         put(o, ",\"ble\":{\"scanning\":%s,\"reports\":%u,\"dropped\":%u,"
-            "\"errors\":%u}", a->ble_scanning ? "true" : "false",
+            "\"errors\":%u", a->ble_scanning ? "true" : "false",
             (unsigned)a->ble_reports, (unsigned)a->ble_dropped,
             (unsigned)a->ble_errors);
+
+        if (addon_perm_ble_connect_ok(&a->perms))
+        {
+            /* (2026-12-30) its connection */
+            addon_json_ble_conn_fields(o, a->ble_connected, a->ble_connects,
+                                       a->ble_connect_fails, a->ble_notifies_dropped);
+        }
+
+        put(o, "}");
     }
 
     put(o, ",\"permissions\":[");
@@ -201,6 +211,14 @@ static void put_hooks(addon_out_t *o, const addon_hooks_view_t *v)
     {
         put(o, "null");
     }
+}
+
+void addon_json_ble_conn_fields(addon_out_t *o, bool connected, uint32_t connects,
+                                uint32_t fails, uint32_t notifies_dropped)
+{
+    put(o, ",\"connected\":%s,\"connects\":%u,\"connect_fails\":%u,"
+        "\"notifies_dropped\":%u", connected ? "true" : "false", (unsigned)connects,
+        (unsigned)fails, (unsigned)notifies_dropped);
 }
 
 void addon_json_ble_check(addon_out_t *o, const addon_bc_finding_t *f, size_t n)

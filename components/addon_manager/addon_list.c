@@ -35,6 +35,7 @@
 
 #include "addon_manager_private.h"
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 #include "addon_uninstall.h"
 #include "addon_restart.h"
 
@@ -77,6 +78,9 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->logger_dropped = s->logger_dropped;
         addon_ble_info(addon_slot_index(s), &a->ble_scanning, &a->ble_reports,
                        &a->ble_dropped, &a->ble_errors);
+        a->ble_conn = (uint8_t)addon_manifest_ble_conn(&s->man);
+        addon_ble_conn_info(addon_slot_index(s), &a->ble_connected, &a->ble_connects,
+                            &a->ble_connect_fails, &a->ble_notifies_dropped);
         /* 2026-12-29: the pure refusal check, the state read here */
         addon_restart_in_t in =
         {

@@ -31,6 +31,7 @@
 #include "berry.h"
 
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 #include "ble_manager.h"
 
 /* the key and its value at the top of the map instance's data */
@@ -100,6 +101,8 @@ void addon_ble_push_state(bvm *vm)
        how many add-ons share the scan */
     kv_bool(vm, "scanning", cs != NULL && addon_ble_scanning(addon_slot_index(cs)));
     kv_int(vm, "scanners", addon_ble_scanners());
+    /* 2026-12-30: this add-on's open links (0 or 1) */
+    kv_int(vm, "connected_devices", cs != NULL ? addon_ble_conn_links(addon_slot_index(cs)) : 0);
     kv_text(vm, "profile", profile, strlen(profile));
     be_pop(vm, 1);                      /* the instance is left */
 }

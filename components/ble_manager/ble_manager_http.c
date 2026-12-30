@@ -44,6 +44,7 @@
 
 #include "ble_manager.h"
 #include "ble_manager_ctrl.h"
+#include "ble_manager_central_private.h"
 #include "ble_manager_private.h"
 
 static const char *TAG = "ble_manager";
@@ -104,6 +105,31 @@ static esp_err_t status_handler(httpd_req_t *req)
                     cJSON_AddItemToArray(a, cJSON_CreateString(ids[i]));
                 }
             }
+        }
+    }
+    /* the central (2026-12-30): the links add-ons hold to devices. No
+       address: it is the device's, and a log line carries it only at debug */
+    {
+        blm_central_info_t links[BLE_MANAGER_CENTRAL_MAX];
+        size_t n = blm_central_snapshot(links, BLE_MANAGER_CENTRAL_MAX);
+        cJSON *a = cJSON_AddArrayToObject(o, "central");
+
+        for (size_t i = 0; a != NULL && i < n; i++)
+        {
+            cJSON *c = cJSON_CreateObject();
+
+            if (c == NULL)
+            {
+                break;
+            }
+
+            cJSON_AddNumberToObject(c, "link", links[i].link);
+            cJSON_AddStringToObject(c, "owner", links[i].owner);
+            cJSON_AddNumberToObject(c, "addr_type", links[i].addr_type);
+            cJSON_AddNumberToObject(c, "mtu", links[i].mtu);
+            cJSON_AddNumberToObject(c, "up_s", links[i].up_s);
+            cJSON_AddNumberToObject(c, "notify_dropped", links[i].notify_dropped);
+            cJSON_AddItemToArray(a, c);
         }
     }
     /* the pairing window (2026-12-05): open now, the seconds it still

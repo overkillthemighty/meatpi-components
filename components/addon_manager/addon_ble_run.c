@@ -33,6 +33,7 @@
 #include "berry.h"
 
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 #include "addon_ble_private.h"
 
 #define DELIVERIES      8           /* reports a pass of addon_run, each    */
@@ -71,7 +72,7 @@ void addon_ble_handler(bvm *vm, addon_slot_t *s, const char *key, int arg)
 
 /* as addon_serial_soft(): an exception is counted and logged and the add-on
    goes on; its time and memory limits are thrown on */
-static void ble_soft(bvm *vm, addon_slot_t *s, int r, const char *key)
+void addon_ble_soft(bvm *vm, addon_slot_t *s, int r, const char *key)
 {
     if (r == BE_MALLOC_FAIL)
     {
@@ -120,7 +121,7 @@ static void body(bvm *vm, void *arg)
         addon_ble_push_state(vm);
     }
 
-    ble_soft(vm, addon_vm_current(), be_pcall(vm, 1), key);
+    addon_ble_soft(vm, addon_vm_current(), be_pcall(vm, 1), key);
     be_pop(vm, be_top(vm));
 }
 
@@ -176,6 +177,7 @@ static void run_reports(bool (*stop_waits)(void))
 
             (void)addon_brate_take(&sc->rate, now, rate);
             __atomic_fetch_add(&ble_reports[i], 1, __ATOMIC_RELAXED);
+            addon_ble_conn_note_report((uint8_t)i, rep.addr, rep.addr_type);  /* 2026-12-30 */
             deliver(addon_slot((uint8_t)i), &rep);
         }
     }
@@ -219,6 +221,7 @@ void addon_ble_run(bool (*stop_waits)(void))
 
     run_reports(stop_waits);
     run_states(stop_waits);
+    addon_ble_conn_run(stop_waits);     /* 2026-12-30: the links' events and leases */
 }
 
 /* ---- addon_run's wait ------------------------------------------------------------------ */
@@ -242,6 +245,14 @@ bool addon_ble_due(int64_t *due_ms)
                 any = true;
             }
         }
+    }
+
+    int64_t ct;
+
+    if (addon_ble_conn_due(&ct) && (!any || ct < *due_ms))
+    {
+        *due_ms = ct;
+        any = true;
     }
 
     for (size_t i = 0; i < addon_slot_count(); i++)

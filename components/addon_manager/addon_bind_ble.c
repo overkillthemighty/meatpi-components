@@ -51,6 +51,7 @@
  * or range of an option raises (type_error, value_error), like serial.open.
  */
 #include "addon_ble.h"
+#include "addon_ble_conn.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -367,6 +368,7 @@ void addon_bind_ble_register(bvm *vm)
         be_pop(vm, 1);
     }
 
+    addon_bind_ble_conn_add(vm);        /* 2026-12-30: ble.connect, read, ... */
     be_setglobal(vm, "ble");
     be_pop(vm, 1);
 }

@@ -31,16 +31,18 @@
  *
  *   "ble": { "scan": true, "connect": "none", "lease_s": 20, "every_s": 60 }
  *
- * `connect` other than "none" is refused for now: connections are not in
- * this build (v2 opens it). `lease_s` and `every_s` are read and checked so
- * the manifests written for v2 are already refused when they are wrong.
+ * `connect` is "none", "lease" or "long" (2026-12-30; before that only "none"
+ * was accepted). With a mode other than "none" the permission ble.connect is
+ * required, and the permission needs a block that says so. Without a block,
+ * the permission means "lease" with lease_s 20 and every_s 60. `lease_s` and
+ * `every_s` are checked together.
  */
 #include "addon_manager_private.h"
 #include "addon_ble.h"
 
 #include <string.h>
 
-static esp_err_t whole(addon_js_t *j, uint32_t lo, uint32_t hi, uint16_t *out,
+static esp_err_t whole(addon_js_t *j, uint32_t lo, uint32_t hi, uint32_t *out,
                        const char *sentence)
 {
     double d;
@@ -50,7 +52,7 @@ static esp_err_t whole(addon_js_t *j, uint32_t lo, uint32_t hi, uint16_t *out,
         return addon_js_refuse(j, sentence);
     }
 
-    *out = (uint16_t)d;
+    *out = (uint32_t)d;
     return ESP_OK;
 }
 
@@ -67,13 +69,9 @@ static esp_err_t connect_value(addon_js_t *j, addon_ble_decl_t *b)
                                "\"long\"");
     }
 
-    if (strcmp(v, "none") != 0)
-    {
-        return addon_js_refusef(j, "ble.connect \"%s\" is not in this build yet "
-                                "(use \"none\")", v);
-    }
-
-    b->connect = ADDON_BLE_CONN_NONE;
+    b->connect = (strcmp(v, "lease") == 0) ? ADDON_BLE_CONN_LEASE
+               : (strcmp(v, "long") == 0)  ? ADDON_BLE_CONN_LONG
+                                           : ADDON_BLE_CONN_NONE;
     return ESP_OK;
 }
 
@@ -122,8 +120,11 @@ esp_err_t addon_manifest_ble_parse(addon_js_t *j, addon_manifest_t *m)
         }
         else if (fit && strcmp(key, "lease_s") == 0)
         {
-            e = whole(j, 1, ADDON_BLE_LEASE_MAX_S, &b->lease_s,
+            uint32_t lease = 0;
+
+            e = whole(j, 1, ADDON_BLE_LEASE_MAX_S, &lease,
                       "ble.lease_s must be a whole number from 1 to 60");
+            b->lease_s = (uint16_t)lease;
         }
         else if (fit && strcmp(key, "every_s") == 0)
         {
@@ -171,7 +172,45 @@ esp_err_t addon_manifest_ble_check(addon_js_t *j, const addon_manifest_t *m)
                                "ble.scan is not asked for");
     }
 
+    /* the same for connecting (2026-12-30) */
+    bool cperm = addon_perm_ble_connect_ok(&m->perms);
+
+    if (b->declared && b->connect == ADDON_BLE_CONN_NONE && cperm)
+    {
+        return addon_js_refuse(j, "ble.connect is \"none\" but the permission "
+                               "ble.connect is asked for");
+    }
+
+    if (b->declared && b->connect != ADDON_BLE_CONN_NONE && !cperm)
+    {
+        return addon_js_refusef(j, "ble.connect is \"%s\" but the permission "
+                                "ble.connect is not asked for",
+                                b->connect == ADDON_BLE_CONN_LONG ? "long" : "lease");
+    }
+
     return ESP_OK;
+}
+
+addon_ble_conn_t addon_manifest_ble_conn(const addon_manifest_t *m)
+{
+    if (m->ble.declared)
+    {
+        return (addon_ble_conn_t)m->ble.connect;
+    }
+
+    /* no block: the permission means the v1 defaults of a lease */
+    return addon_perm_ble_connect_ok(&m->perms) ? ADDON_BLE_CONN_LEASE
+                                                : ADDON_BLE_CONN_NONE;
+}
+
+uint16_t addon_manifest_ble_lease_s(const addon_manifest_t *m)
+{
+    return m->ble.lease_s != 0 ? m->ble.lease_s : ADDON_BLE_LEASE_DEF_S;
+}
+
+uint32_t addon_manifest_ble_every_s(const addon_manifest_t *m)
+{
+    return m->ble.every_s != 0 ? m->ble.every_s : ADDON_BLE_EVERY_DEF_S;
 }
 
 bool addon_manifest_ble_scans(const addon_manifest_t *m)

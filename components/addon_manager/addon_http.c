@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -134,7 +135,9 @@ static esp_err_t list_handler(httpd_req_t *req)
             .lean_profile = strcmp(ble_manager_ram_profile(), "lean") == 0,
             .ap_ble_exclusive = interface_manager_ap_ble_exclusive(),
         };
-        addon_bc_finding_t found[ADDON_BC_MAX];
+        /* 8 rows of 400 bytes: in PSRAM, not on the HTTP task's stack (2026-12-30);
+           the server runs one handler at a time */
+        static addon_bc_finding_t found[ADDON_BC_MAX] EXT_RAM_BSS_ATTR;
         size_t nf = addon_ble_check_infos(list, n, &env, found, ADDON_BC_MAX);
 
         o.len = (size_t)w;
