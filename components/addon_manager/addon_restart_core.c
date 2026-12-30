@@ -73,7 +73,8 @@ size_t addon_restart_failed_text(char *buf, size_t cap, addon_state_t st,
                                  const char *detail)
 {
     int w = snprintf(buf, cap, "the add-on was stopped but did not start "
-                     "again: %s", (detail != NULL && detail[0] != '\0')
+                     "again (%s): restart the WiCAN to start it",
+                     (detail != NULL && detail[0] != '\0')
                      ? detail : addon_state_name(st));
 
     if (w < 0 || cap == 0)

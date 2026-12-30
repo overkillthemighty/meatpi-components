@@ -43,12 +43,15 @@ struct httpd_req;
 /* the sentences of the 409 refusals, word for word (ADDON_ERR_REMOVED and
    ADDON_ERR_BUSY are in addon_disable.h) */
 #define ADDON_ERR_RESTART_OFF \
-    "the add-on is turned off: turn it on, then restart the WiCAN"
+    "the add-on is turned off: turn it on with Enable on the Add-ons page, "
+    "then restart the WiCAN"
 #define ADDON_ERR_RESTART_REPLACED \
     "the add-on was updated: restart the WiCAN to start the new version"
 #define ADDON_ERR_RESTART_NOT_STARTED \
     "the add-on was not started at boot: restart the WiCAN"
-#define ADDON_ERR_RESTART_SLEEP "the add-ons are stopped for sleep"
+#define ADDON_ERR_RESTART_SLEEP \
+    "the add-ons are stopped because the WiCAN is going to sleep: try again "\
+    "after it wakes up"
 /* the 500 sentences */
 #define ADDON_ERR_RESTART_TIMEOUT \
     "the add-on did not restart in time: try again"
@@ -95,7 +98,8 @@ bool addon_manager_has_task(void);
 bool addon_manager_sleep_pending(void);
 
 /** The 500 sentence when the add-on was stopped but is not running again:
- *  `the add-on was stopped but did not start again: <detail>` (the state's
+ *  `the add-on was stopped but did not start again (<detail>): restart the
+ *  WiCAN to start it` (the state's
  *  word when @p detail is empty), cut to fit @p cap. @return its length. */
 size_t addon_restart_failed_text(char *buf, size_t cap, addon_state_t st,
                                  const char *detail);
