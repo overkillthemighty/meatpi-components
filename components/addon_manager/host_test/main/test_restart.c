@@ -199,3 +199,96 @@ void test_restart_route_audit_and_answer(void)
         "{\"id\":\"hello\",\"state\":\"running\",\"restart_needed\":false}",
         json);
 }
+
+void test_restart_refuses_while_a_sleep_stop_waits(void)
+{
+    addon_restart_in_t in =
+    {
+        .state = ADDON_STATE_RUNNING, .reason = ADDON_REASON_NONE,
+        .sleep_pending = true,
+    };
+
+    /* a running, a crashed and a stopped add-on: nothing is started */
+    TEST_ASSERT_EQUAL_STRING("the add-ons are stopped for sleep",
+                             addon_restart_refusal(&in));
+    in.state = ADDON_STATE_CRASHED;
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_SLEEP,
+                             addon_restart_refusal(&in));
+    in.state = ADDON_STATE_STOPPED;
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_SLEEP,
+                             addon_restart_refusal(&in));
+
+    /* the sentences before it still win: removed, off, never started */
+    in.state = ADDON_STATE_REMOVED;
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_REMOVED, addon_restart_refusal(&in));
+    in.state = ADDON_STATE_DISABLED;
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_OFF,
+                             addon_restart_refusal(&in));
+    in.state = ADDON_STATE_LOADED;
+    TEST_ASSERT_EQUAL_STRING(ADDON_ERR_RESTART_NOT_STARTED,
+                             addon_restart_refusal(&in));
+
+    /* and it ends with the stop: the same add-on may restart again */
+    in.state = ADDON_STATE_RUNNING;
+    in.sleep_pending = false;
+    TEST_ASSERT_NULL(addon_restart_refusal(&in));
+}
+
+void test_restart_failed_text(void)
+{
+    char buf[192];
+
+    TEST_ASSERT_EQUAL(
+        strlen("the add-on was stopped but did not start again: main.be is missing"),
+        addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_INVALID,
+                                  "main.be is missing"));
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
+                             "main.be is missing", buf);
+
+    /* no detail: the state's word */
+    (void)addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_CRASHED, "");
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
+                             "crashed", buf);
+    (void)addon_restart_failed_text(buf, sizeof(buf), ADDON_STATE_STOPPED,
+                                    NULL);
+    TEST_ASSERT_EQUAL_STRING("the add-on was stopped but did not start again: "
+                             "stopped", buf);
+
+    /* the longest detail (63 characters) fits the answer's buffer */
+    char longest[ADDON_DETAIL_LEN];
+
+    memset(longest, 'x', sizeof(longest) - 1);
+    longest[sizeof(longest) - 1] = '\0';
+    TEST_ASSERT_LESS_THAN(sizeof(buf), addon_restart_failed_text(
+        buf, sizeof(buf), ADDON_STATE_INVALID, longest));
+    TEST_ASSERT_NOT_NULL(strstr(buf, longest));
+
+    /* a buffer too small is cut and ends in a NUL */
+    TEST_ASSERT_EQUAL(9, addon_restart_failed_text(buf, 10, ADDON_STATE_INVALID,
+                                                   "x"));
+    TEST_ASSERT_EQUAL_STRING("the add-o", buf);
+    TEST_ASSERT_EQUAL(0, addon_restart_failed_text(buf, 0, ADDON_STATE_INVALID,
+                                                   "x"));
+}
+
+void test_restart_list_field(void)
+{
+    static char buf[4096];
+    addon_out_t o = { buf, sizeof(buf), 0 };
+    addon_hooks_view_t v;
+    addon_info_t a;
+
+    memset(&v, 0, sizeof(v));
+    memset(&a, 0, sizeof(a));
+    snprintf(a.id, sizeof(a.id), "demo");
+    a.state = ADDON_STATE_RUNNING;
+    TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
+    buf[o.len] = '\0';
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"restartable\":false"));
+
+    o.len = 0;
+    a.restartable = true;
+    TEST_ASSERT_EQUAL(ADDON_PART_WHOLE, addon_json_part(&o, &a, &v, true));
+    buf[o.len] = '\0';
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"restartable\":true"));
+}

@@ -304,7 +304,7 @@ void test_hooks_http_part(void)
     TEST_ASSERT_NOT_NULL(strstr(buf, "\"logger_dropped\":7"));
 
     /* the first add-on too long: the head kept, the part without hooks */
-    o.cap = 720;                        /* 660 before the logger fields */
+    o.cap = 760;                        /* 660 before the logger fields, 720 before restartable */
     o.len = (size_t)snprintf(buf, sizeof(buf), "%s", head);
     TEST_ASSERT_EQUAL(ADDON_PART_NO_HOOKS, addon_json_part(&o, &a, &v, true));
     TEST_ASSERT_EQUAL(0, strncmp(buf, head, strlen(head)));

@@ -147,8 +147,8 @@ PAGES.__addons=async(view,sub)=>{
         title:off||bad?"Let it start again after a restart":
           "Stop it and keep it off, also after a restart. Its files and settings stay.",
         onclick:()=>toggle(a,off||bad)},off||bad?"Enable":"Disable"),
-      /* 2026-12-29: the states the engine restarts one add-on in */
-      a.state==="running"||a.state==="crashed"||a.state==="stopped"?
+      /* 2026-12-29: the engine says (GET /api/addons restartable) */
+      a.restartable?
         h("button",{class:"btn sm",
           title:"Stop it and start it again, reading its settings again",
           onclick:()=>restartOne(a)},"Restart"):"",

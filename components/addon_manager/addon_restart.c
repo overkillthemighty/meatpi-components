@@ -42,6 +42,7 @@ static const char *TAG = "addon_manager";
 /* set by addon_restart_one() (addon_run), read by the handler after the
    handshake: only one restart is under way (the engine's busy flag) */
 static const char *volatile s_refused;
+static char s_failed[192];              /* addon_restart_failed_text() */
 
 /* 2026-12-29: an upgrade replaced the folder: the old VM may run on, but a
    start or a restart would read the new files before the restart the
@@ -76,11 +77,17 @@ void addon_restart_input(const addon_slot_t *s, addon_restart_in_t *in)
     in->replaced = (s->replaced[0] != '\0');
     addon_unlock();
     in->no_task = !addon_manager_has_task();
+    in->sleep_pending = addon_manager_sleep_pending();
 }
 
 const char *addon_restart_refused(void)
 {
     return s_refused;
+}
+
+const char *addon_restart_failed(void)
+{
+    return s_failed;
 }
 
 /* addon_run: the state may have changed since the HTTP check, so it is
@@ -91,6 +98,7 @@ void addon_restart_one(addon_slot_t *s)
 {
     addon_restart_in_t in;
 
+    s_failed[0] = '\0';
     addon_restart_input(s, &in);
     s_refused = addon_restart_refusal(&in);
 
@@ -102,7 +110,29 @@ void addon_restart_one(addon_slot_t *s)
     addon_stop_one(s, ADDON_REASON_NONE);
     (void)addon_settings_reload(addon_slot_index(s));
     addon_start_unless_replaced(s);
-    ESP_LOGI(TAG, "%s restarted by request (settings read again)", s->man.id);
+
+    /* the real outcome: only a running add-on has restarted (it may be
+       parked on a replaced folder, refused at its load, or have crashed in
+       its main run) */
+    char detail[ADDON_DETAIL_LEN];
+
+    addon_lock();
+
+    addon_state_t st = s->state;
+
+    memcpy(detail, s->detail, sizeof(detail));
+    addon_unlock();
+
+    if (st == ADDON_STATE_RUNNING)
+    {
+        ESP_LOGI(TAG, "%s restarted by request (settings read again)",
+                 s->man.id);
+        return;
+    }
+
+    (void)addon_restart_failed_text(s_failed, sizeof(s_failed), st, detail);
+    ESP_LOGW(TAG, "%s: restart by request: it did not start again (%s)",
+             s->man.id, detail[0] != '\0' ? detail : addon_state_name(st));
 }
 
 static addon_slot_t *find_slot(const char *id)
@@ -183,6 +213,12 @@ esp_err_t addon_restart_handler(httpd_req_t *req, const char *id)
     {
         /* its state changed on the way: addon_run declined */
         return addon_send_error(req, "409 Conflict", addon_restart_refused());
+    }
+
+    if (addon_restart_failed()[0] != '\0')
+    {
+        return addon_send_error(req, "500 Internal Server Error",
+                                addon_restart_failed());
     }
 
     addon_off_audit(s->man.id, ADDON_AUDIT_RESTARTED, req);

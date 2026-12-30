@@ -332,6 +332,14 @@ static esp_err_t do_disable(httpd_req_t *req, addon_slot_t *s,
         return answer(req, s, -1);
     }
 
+    /* 2026-12-29: before off_by or the flag are touched: a restart under way
+       would decline on them and the stop below would find busy and roll
+       back */
+    if (addon_manager_busy())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_ERR_BUSY);
+    }
+
     /* the intent first (2026-12-24): the flag, then the stop. A stop that
        times out leaves the add-on off after a restart, and the queued stop
        finds its flag */

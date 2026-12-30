@@ -28,6 +28,8 @@
 #include "addon_restart.h"
 #include "addon_disable.h"
 
+#include <stdio.h>
+
 const char *addon_restart_refusal(const addon_restart_in_t *in)
 {
     if (in->state == ADDON_STATE_REMOVED)
@@ -52,7 +54,9 @@ const char *addon_restart_refusal(const addon_restart_in_t *in)
         return ADDON_ERR_RESTART_NOT_STARTED;
     }
 
-    if (in->state == ADDON_STATE_STOPPED && in->reason == ADDON_REASON_SLEEP)
+    /* a stop for sleep that waits is as good as done: nothing is started */
+    if (in->sleep_pending ||
+        (in->state == ADDON_STATE_STOPPED && in->reason == ADDON_REASON_SLEEP))
     {
         return ADDON_ERR_RESTART_SLEEP;
     }
@@ -63,4 +67,19 @@ const char *addon_restart_refusal(const addon_restart_in_t *in)
     }
 
     return NULL;
+}
+
+size_t addon_restart_failed_text(char *buf, size_t cap, addon_state_t st,
+                                 const char *detail)
+{
+    int w = snprintf(buf, cap, "the add-on was stopped but did not start "
+                     "again: %s", (detail != NULL && detail[0] != '\0')
+                     ? detail : addon_state_name(st));
+
+    if (w < 0 || cap == 0)
+    {
+        return 0;
+    }
+
+    return ((size_t)w < cap) ? (size_t)w : cap - 1;
 }

@@ -105,7 +105,7 @@ static TaskHandle_t s_task EXT_RAM_BSS_ATTR;
 static bool s_inited EXT_RAM_BSS_ATTR;
 static bool s_halted EXT_RAM_BSS_ATTR;              /* stopped for sleep  */
 static volatile bool s_stop_pending EXT_RAM_BSS_ATTR; /* a STOP_ALL waits */
-static volatile bool s_rm_pending EXT_RAM_BSS_ATTR; /* a REMOVE/DISABLE  */
+static volatile bool s_rm_pending EXT_RAM_BSS_ATTR; /* a REMOVE/DISABLE/RESTART */
 
 /* ---- shared with the other files --------------------------------------- */
 
@@ -461,6 +461,12 @@ static void addon_task(void *arg)
                 retire_one(&s_slots[msg.slot], msg.kind);
                 s_rm_pending = false;
                 (void)xSemaphoreGive(s_rm_done);
+                /* 2026-12-29: addon_run clears busy, after its give: a
+                   request that timed out leaves it set until its late message
+                   is done, so its give is never credited to the next one */
+                addon_lock();
+                s_rm_busy = false;
+                addon_unlock();
             }
         }
 
@@ -510,26 +516,24 @@ static esp_err_t retire(uint8_t slot, uint8_t kind)
     }
 
     addon_msg_t msg = { .kind = kind, .slot = slot };
-    esp_err_t err = ESP_ERR_TIMEOUT;
 
-    (void)xSemaphoreTake(s_rm_done, 0);     /* a late give of a timed out one */
+    (void)xSemaphoreTake(s_rm_done, 0);     /* a give left unread */
     s_rm_pending = true;                /* addon_run yields between calls */
 
     if (xQueueSend(s_inbox, &msg, pdMS_TO_TICKS(ADDON_STOP_WAIT_MS)) != pdTRUE)
     {
+        /* never queued: nothing will run, so busy is cleared here */
+        addon_lock();
         s_rm_pending = false;
-        err = ESP_FAIL;                 /* never queued: nothing will run */
-    }
-    else if (xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) ==
-             pdTRUE)
-    {
-        err = ESP_OK;
+        s_rm_busy = false;
+        addon_unlock();
+        return ESP_FAIL;
     }
 
-    addon_lock();
-    s_rm_busy = false;
-    addon_unlock();
-    return err;
+    /* queued: busy is cleared by addon_run when the message is done, also
+       after this wait timed out (the next request is then told "busy") */
+    return (xSemaphoreTake(s_rm_done, pdMS_TO_TICKS(2 * ADDON_STOP_WAIT_MS)) ==
+            pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 
 esp_err_t addon_manager_remove(uint8_t slot)
@@ -551,6 +555,11 @@ esp_err_t addon_manager_restart(uint8_t slot)
 bool addon_manager_has_task(void)
 {
     return s_task != NULL;
+}
+
+bool addon_manager_sleep_pending(void)
+{
+    return s_stop_pending;
 }
 
 bool addon_manager_busy(void)

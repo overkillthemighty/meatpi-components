@@ -10,7 +10,7 @@
    and limits). Save sends the WHOLE section (a PUT replaces it: GET, merge,
    PUT); the add-on reads its settings at its start, so the page then offers
    to restart the add-on (2026-12-29: POST /api/addons/<id>/restart, when its
-   state is running, crashed or stopped), else to restart the WiCAN, which is
+   list says `restartable`), else to restart the WiCAN, which is
    also the fallback when the add-on's restart is refused. The field kinds are
    in addons_fields.js (loaded when this opens). */
 (()=>{
@@ -229,8 +229,8 @@ PAGES.__addonsettings=async(view,a,o)=>{
     f.el.scrollIntoView({block:"center",behavior:"smooth"});
   };
   const nm=a.name||id;
-  /* 2026-12-29: the states the engine restarts one add-on in */
-  const restartable=a.state==="running"||a.state==="crashed"||a.state==="stopped";
+  /* 2026-12-29: the engine's answer when the page was opened */
+  const restartable=!!a.restartable;
   const wicanBtn=()=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{
     if(await confirmModal("Restart the WiCAN now? It is back in about 15 seconds.",
       "Restart"))await restartNow();}},"Restart");
@@ -245,8 +245,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
         msg.replaceChildren(banner("info","check",nm+" restarted with the new settings."));
       }catch(e){
         msg.replaceChildren(banner("crit","alert",
-          (e.message||"The add-on did not restart")+". Restart the WiCAN to apply. ",
-          wicanBtn()));
+          (e.message||"The add-on did not restart")+" ",wicanBtn()));
       }
     };
     return banner("info","check",h("b",{},"Saved. "),

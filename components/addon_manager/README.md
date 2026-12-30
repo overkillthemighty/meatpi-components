@@ -850,7 +850,7 @@ old limit (below) stops it until the next boot.
 |---|---|
 | `POST /api/addons/<id>/disable` | writes the flag first, then stops it now if it runs (the uninstall's stop path: up to 3 s to queue and 6 s to finish, so 9 s at worst). `200 {"id":"<id>","state":"disabled"}` |
 | `POST /api/addons/<id>/enable` | clears the flag. `200 {"id":"<id>","state":"enabled","restart_needed":true}`: add-ons are read at boot, so it starts after a restart (it is not started live: the registrations are init-time) |
-| `GET /api/addons` | state `disabled` plus `"disabled_by":"user"\|"crashes"`; state `enabled` (enabled again, waits for the restart); its `version`, `crashes`, `reason` and `detail` (the last crash) stay |
+| `GET /api/addons` | `restartable` (2026-12-29: `POST .../restart` would restart it); state `disabled` plus `"disabled_by":"user"\|"crashes"`; state `enabled` (enabled again, waits for the restart); its `version`, `crashes`, `reason` and `detail` (the last crash) stay |
 
 Both are idempotent (disabling a disabled add-on, enabling an enabled one:
 `200`). The refusals, word for word (a JSON `{"error": ...}`):
@@ -959,15 +959,33 @@ or `stopped` (not a stop for sleep, not a replaced folder).
 | `409` | `the add-on is uninstalled: it is gone after the next restart` |
 | `409` | `the add-on was updated: restart the WiCAN to start the new version` |
 | `409` | `the add-on was not started at boot: restart the WiCAN` (`invalid`, `loaded`, `skipped`, `enabled`, or no `addon_run` task) |
-| `409` | `the add-ons are stopped for sleep` |
+| `409` | `the add-ons are stopped for sleep` (also while a stop for sleep is waiting: nothing is started) |
 | `409` | `another add-on is being uninstalled or disabled: try again` (a change is under way) |
 | `500` | `the add-on did not restart in time: try again`; `the add-on could not be asked to restart: try again` (never queued) |
+| `500` | `the add-on was stopped but did not start again: <detail>` (it was stopped and is not running: parked on a replaced folder, refused at its load, or crashed in its main run; the slot's detail, its state word when there is none) |
 
 The state is looked at again on `addon_run` before anything stops: a state
-that changed after the HTTP check answers `409` with its sentence and does
-nothing. The security log word is `restarted` (over `http`, only for a
-restart that happened), and the I line is `<id> restarted by request
-(settings read again)`. The pure check is `addon_restart_core.c`.
+that changed after the HTTP check, or a stop for sleep that waits, answers
+`409` with its sentence and does nothing. The outcome is read after the
+start: only an add-on that is `running` has restarted. Then the security log
+word is `restarted` (over `http`) and the I line is `<id> restarted by
+request (settings read again)`; otherwise the answer is the `500` above, one
+W line `<id>: restart by request: it did not start again (<detail>)`, and no
+record. A request that timed out leaves the engine busy until its message is
+done (`addon_run` clears the flag, not the HTTP side), so the next one gets
+the busy `409` and a late finish is never taken for its answer. A disable
+asked while a restart is under way gets the same busy `409`, before it
+changes anything. The pure check is `addon_restart_core.c`.
+
+`GET /api/addons` carries `restartable` (bool) for each add-on: the same
+check as above, computed on the state read for the list (false when the
+engine has no task or a stop for sleep is waiting). The Add-ons page shows
+Restart, and the settings page its post-save offer, only when it is true.
+
+**Limit:** `settings_manager` keeps reporting `pending_reboot:true` for
+`addon_<id>` after such a restart (its applied snapshot is the boot's); the
+Add-ons page ignores that flag for add-on sections, and the add-on runs with
+the saved values after a restart of the add-on.
 
 ### Installing a package (.wca), 2026-12-29
 
@@ -1219,7 +1237,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (181 tests, under AddressSanitizer and
+`host_test/` (184 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1474,7 +1492,7 @@ went back), the options of `ble.scan` (every range at its edges and one past it 
 deliveries run on the device (no Berry here); the `ble` stand-in for the PC
 harness is the add-on repo's.
 
-Restart of one add-on (2026-12-29, `test_restart.c` 8 tests): the states that
+Restart of one add-on (2026-12-29, `test_restart.c` 11 tests): the states that
 may restart (running, crashed with either reason, stopped), each refusal
 with its exact sentence (turned off by the user, by crashes and until the
 next boot, and the engine's disable in flight; removed, also over a flag;
@@ -1483,5 +1501,8 @@ skipped and enabled, and any state with no task; stopped for sleep, said
 before a replaced mark and only for a stopped one), every state of the
 engine against its one answer, the route `/restart` (with a query, and
 `restarts` and `restart/x` refused), the audit word `restarted` and the
-answer's JSON. The task's stop and start, the settings read again and the
+answer's JSON, a stop for sleep that waits (running, crashed and stopped
+refused, the earlier sentences still first, allowed again after it), the 500
+sentence of an add-on that did not start again (detail, the state's word, the
+longest detail, a cut buffer) and the `restartable` field of the list. The task's stop and start, the settings read again and the
 HTTP handler run on the device.

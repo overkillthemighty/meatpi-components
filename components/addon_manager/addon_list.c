@@ -36,6 +36,7 @@
 #include "addon_manager_private.h"
 #include "addon_ble.h"
 #include "addon_uninstall.h"
+#include "addon_restart.h"
 
 static const char *TAG = "addon_manager";
 
@@ -76,6 +77,16 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         a->logger_dropped = s->logger_dropped;
         addon_ble_info(addon_slot_index(s), &a->ble_scanning, &a->ble_reports,
                        &a->ble_dropped, &a->ble_errors);
+        /* 2026-12-29: the pure refusal check, the state read here */
+        addon_restart_in_t in =
+        {
+            .state = s->state, .reason = s->reason, .off_by = s->off_by,
+            .replaced = (s->replaced[0] != '\0'),
+            .no_task = !addon_manager_has_task(),
+            .sleep_pending = addon_manager_sleep_pending(),
+        };
+
+        a->restartable = (addon_restart_refusal(&in) == NULL);
         a->uptime_s = (s->state == ADDON_STATE_RUNNING)
                       ? (uint32_t)((now - s->started_ms) / 1000) : 0;
     }

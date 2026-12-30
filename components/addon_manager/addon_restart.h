@@ -63,6 +63,7 @@ typedef struct
     uint8_t        off_by;      /* addon_off_by_t: off, or going off  */
     bool           replaced;    /* an upgrade replaced its folder            */
     bool           no_task;     /* no addon_run task (nothing ran at boot)   */
+    bool           sleep_pending; /* a stop for sleep waits (not done yet)   */
 } addon_restart_in_t;
 
 /** NULL: the add-on may restart (running, crashed, or stopped but not for
@@ -73,8 +74,8 @@ const char *addon_restart_refusal(const addon_restart_in_t *in);
 void addon_restart_input(const addon_slot_t *s, addon_restart_in_t *in);
 
 /** The addon_run side (addon_manager.c's inbox): the check again, then
- *  stop, settings read again, start. Sets what addon_restart_refused()
- *  returns. */
+ *  stop, settings read again, start. Sets what addon_restart_refused() and
+ *  addon_restart_failed() return. */
 void addon_restart_one(addon_slot_t *s);
 
 /** The sentence with which the last addon_restart_one() refused, NULL when
@@ -89,6 +90,19 @@ esp_err_t addon_manager_restart(uint8_t slot);
 
 /** The addon_run task exists (addon_manager.c). */
 bool addon_manager_has_task(void);
+
+/** A stop for sleep was asked and is not done yet (addon_manager.c). */
+bool addon_manager_sleep_pending(void);
+
+/** The 500 sentence when the add-on was stopped but is not running again:
+ *  `the add-on was stopped but did not start again: <detail>` (the state's
+ *  word when @p detail is empty), cut to fit @p cap. @return its length. */
+size_t addon_restart_failed_text(char *buf, size_t cap, addon_state_t st,
+                                 const char *detail);
+
+/** The 500 sentence of the last restart that stopped the add-on and did not
+ *  start it, "" when it started (see addon_restart_refused()). */
+const char *addon_restart_failed(void);
 
 /** The stop and the start the restart is made of (addon_manager.c). */
 void addon_stop_one(addon_slot_t *s, addon_reason_t why);
