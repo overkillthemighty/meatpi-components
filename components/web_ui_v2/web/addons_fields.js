@@ -137,11 +137,23 @@ kinds.choice=(cx,fd,p)=>{
   return f;
 };
 
-/* a comma list shown as chips: words, and scripts (o.suggest lists more) */
+/* a comma list shown as chips: words, and scripts (o.suggest lists more).
+   exclusive_with (2026-12-30): keys of other lists; an entry may be in only
+   one of them (not offered, not added, an error when stored in both) */
 const listField=(cx,fd,p,o)=>{
   const k=fd.key,re=fd.pattern?rx(fd.pattern):(o.pattern||null);
-  const get=()=>String(cx.vals[k]??"").split(",").map(s=>s.trim()).filter(Boolean);
+  const split=v=>String(v??"").split(",").map(s=>s.trim()).filter(Boolean);
+  const get=()=>split(cx.vals[k]);
   const norm=w=>fd.upper?w.trim().toUpperCase():w.trim();
+  const ex=[].concat(fd.exclusive_with||[]).map(String).filter(x=>x!==k&&cx.props[x]);
+  /* the label of the other list that holds w, or "" */
+  const taken=w=>{
+    for(const k2 of ex)if(split(cx.vals[k2]).map(norm).includes(w)){
+      const f2=cx.fields.find(x=>x.keys.includes(k2));
+      return f2?f2.label:k2;
+    }
+    return "";
+  };
   const box=h("div",{class:"as-chips"}),sug=h("div",{class:"as-sug"});
   const inp=h("input",{type:"text",placeholder:fd.placeholder||o.hint,
     autocomplete:"off",spellcheck:"false"});
@@ -152,6 +164,8 @@ const listField=(cx,fd,p,o)=>{
     const cur=get();
     for(const w of String(raw).split(",").map(norm).filter(Boolean)){
       if(re&&!re.test(w)){note.textContent=bad(w);return;}
+      const t=taken(w);
+      if(t){note.textContent="\""+w+"\" is already under \""+t+"\". Remove it there first.";return;}
       if(!cur.includes(w))cur.push(w);
     }
     note.textContent="";inp.value="";put(cur);
@@ -162,21 +176,30 @@ const listField=(cx,fd,p,o)=>{
   function draw(){
     const cur=get();
     box.replaceChildren(...cur.map(w=>{
-      const n=o.note?o.note(w):"";
+      const t=taken(w),n=t?"also under "+t:(o.note?o.note(w):"");
       return h("span",{class:"chip "+(n?"warn":"info"),title:n},h("span",{class:"d"}),
         w+(n?" ("+n+")":""),
         h("button",{type:"button",class:"as-x",title:"Remove "+w,
           "aria-label":"Remove "+w,onclick:()=>put(cur.filter(x=>x!==w))},"\u00d7"));
     }));
-    sug.replaceChildren(...(o.suggest?o.suggest(cur,w=>put([...get(),w])):[]));
+    sug.replaceChildren(...(o.suggest?o.suggest(cur,w=>put([...get(),w]),taken):[]));
   }
   draw();
   if(o.ready)o.ready.then(draw);
   const f=single(fd,h("div",{},box,sug,inp,note),()=>{
     const cur=get();
     for(const w of cur)if(re&&!re.test(w))return bad(w);
+    for(const w of cur){
+      const t=taken(w);
+      if(t)return "\""+w+"\" is also under \""+t+"\". Keep it in one list only.";
+    }
     return check(cx.vals[k],p);
   });
+  if(ex.length){
+    /* the other list changed: redraw, and drop an error that no longer holds */
+    f.sync=()=>{draw();if(!get().some(taken))f.clear();};
+    queueMicrotask(draw);             /* once every field exists: its label */
+  }
   return f;
 };
 
@@ -193,13 +216,13 @@ kinds.scripts=(cx,fd,p)=>{
   return listField(cx,fd,p,{hint:"Or type a script name and press Enter",
     pattern:/^[A-Za-z0-9_]+$/,ready,
     note:w=>(names&&!names.includes(w))?"no script on the unit":"",
-    suggest:(cur,pick)=>{
+    suggest:(cur,pick,taken)=>{
       if(names==null)return [];
-      const free=names.filter(n=>!cur.includes(n));
+      const free=names.filter(n=>!cur.includes(n)&&!taken(n));
       if(!names.length)return [h("span",{class:"help"},
         "No script"+(pre?" starting with "+pre:"")+
         " is on the unit yet. Add one on the Scripts page.")];
-      return [h("span",{class:"help"},free.length?"Add a script:":"All scripts are added."),
+      return [h("span",{class:"help"},free.length?"Add a script:":"No other script to add."),
         ...free.map(n=>h("button",{type:"button",class:"btn sm gh",
           onclick:()=>pick(n)},ic("plus"),n))];
     }});
