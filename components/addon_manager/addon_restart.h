@@ -43,14 +43,14 @@ struct httpd_req;
 /* the sentences of the 409 refusals, word for word (ADDON_ERR_REMOVED and
    ADDON_ERR_BUSY are in addon_disable.h) */
 #define ADDON_ERR_RESTART_OFF \
-    "the add-on is turned off: turn it on with Enable on the Add-ons page, "
+    "the add-on is turned off: turn it on with Enable on the Add-ons page, " \
     "then restart the WiCAN"
 #define ADDON_ERR_RESTART_REPLACED \
     "the add-on was updated: restart the WiCAN to start the new version"
 #define ADDON_ERR_RESTART_NOT_STARTED \
     "the add-on was not started at boot: restart the WiCAN"
 #define ADDON_ERR_RESTART_SLEEP \
-    "the add-ons are stopped because the WiCAN is going to sleep: try again "\
+    "the add-ons are stopped because the WiCAN is going to sleep: try again " \
     "after it wakes up"
 /* the 500 sentences */
 #define ADDON_ERR_RESTART_TIMEOUT \
