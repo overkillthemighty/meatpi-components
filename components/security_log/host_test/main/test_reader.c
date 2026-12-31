@@ -331,8 +331,8 @@ void test_write_within(void)
     TEST_ASSERT_EQUAL_UINT32(600000, sl_write_within_ms(SECURITY_LOG_DATA_EXPIRED, SL_FOLDED));
     TEST_ASSERT_TRUE(SL_DATA_FOLD_MS >= 2U * 60000U); /* never a write in each of ten minutes */
 
-    /* a number of the data class that this build does not know: as the
-       class goes */
-    TEST_ASSERT_EQUAL_UINT32(5000, sl_write_within_ms(200, SL_ADDED));
+    /* a number this build does not know (from 96: the addon class): as the
+       class goes, 60 s for a new record since 2026-12-30 */
+    TEST_ASSERT_EQUAL_UINT32(60000, sl_write_within_ms(200, SL_ADDED));
     TEST_ASSERT_EQUAL_UINT32(600000, sl_write_within_ms(200, SL_FOLDED));
 }
