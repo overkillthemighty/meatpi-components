@@ -34,7 +34,8 @@
  *   ble.read(svc, chr, fn) -> true | nil          fn(data, nil) or fn(nil, err)
  *   ble.write(svc, chr, data, [opts,] [fn]) -> true | nil   opts {response:
  *                       true}; fn(ok, err)
- *   ble.subscribe(svc, chr, fn) -> true | nil     fn(data) per notification
+ *   ble.subscribe(svc, chr, fn [, {stream}]) -> true | nil
+ *                                                 fn(data, gap) per notification
  *   ble.unsubscribe(svc, chr) -> true | nil
  *   ble.services(fn) -> true | nil               2026-12-31: fn(list, nil, more) or
  *                       fn(nil, err); list: [{uuid, handle, chars: [{uuid, handle,
@@ -242,8 +243,10 @@ static void body(bvm *vm, void *arg)
 
             break;
 
-        default:                        /* NOTIFY */
+        default:                        /* NOTIFY: fn(data, gap) (2026-12-31) */
             be_pushbytes(vm, c->data, c->len);
+            be_pushbool(vm, c->gap);
+            argc = 2;
             break;
     }
 
@@ -507,20 +510,56 @@ static int m_write(bvm *vm)
     be_return(vm);
 }
 
+/* 2026-12-31: opts of ble.subscribe at 4, a map: only "stream" (true or false) */
+static bool sub_opts(bvm *vm, int map)
+{
+    char msg[ADDON_BO_MSG];
+    bool stream = false;
+
+    be_getmember(vm, map, ".p");
+    be_pushiter(vm, -1);
+
+    while (be_iter_hasnext(vm, -2))
+    {
+        be_iter_next(vm, -2);           /* the key, then the value */
+
+        const char *key = be_isstring(vm, -2) ? be_tostring(vm, -2) : "?";
+
+        if (!addon_conn_sub_opt_key_ok(key, msg, sizeof(msg)))
+        {
+            raise_value(vm, msg);
+        }
+
+        if (!be_isbool(vm, -1))
+        {
+            addon_conn_msg_opt_type(msg, sizeof(msg), "subscribe", "stream", ADDON_BO_BOOL);
+            be_raise(vm, "type_error", msg);
+        }
+
+        stream = be_tobool(vm, -1);
+        be_pop(vm, 2);
+    }
+
+    be_pop(vm, 2);
+    return stream;
+}
+
 static int m_subscribe(bvm *vm)
 {
     addon_slot_t *s = cur(vm);
     addon_uuid_t svc, chr;
     uint32_t op = 0;
+    int top = be_top(vm);
 
-    if (be_top(vm) < 3 || !be_isfunction(vm, 3))
+    if (top < 3 || top > 4 || !be_isfunction(vm, 3) || (top == 4 && !be_ismapinstance(vm, 4)))
     {
-        be_raise(vm, "type_error", "ble.subscribe(service, characteristic, function)");
+        be_raise(vm, "type_error", "ble.subscribe(service, characteristic, function, [map])");
     }
 
     parse_uuids(vm, "subscribe", &svc, &chr);
 
-    const char *why = addon_ble_conn_subscribe(s, &svc, &chr, true, &op);
+    bool stream = (top == 4) && sub_opts(vm, 4);
+    const char *why = addon_ble_conn_subscribe(s, &svc, &chr, true, stream, &op);
 
     if (why != NULL)
     {
@@ -548,7 +587,7 @@ static int m_unsubscribe(bvm *vm)
 
     parse_uuids(vm, "unsubscribe", &svc, &chr);
 
-    const char *why = addon_ble_conn_subscribe(s, &svc, &chr, false, &op);
+    const char *why = addon_ble_conn_subscribe(s, &svc, &chr, false, false, &op);
 
     if (why != NULL)
     {

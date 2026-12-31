@@ -237,7 +237,7 @@ static void on_notify(addon_slot_t *s, const addon_cev_t *ev)
     uint8_t i = addon_slot_index(s);
     char key[ADDON_CONN_KEY_MAX];
     addon_conn_call_t c = { .kind = ADDON_CC_NOTIFY, .key = key, .data = ev->data,
-                            .len = ev->len, .ok = true };
+                            .len = ev->len, .ok = true, .gap = ev->gap };
 
     if (!addon_csubs_has(&cn_conn[i]->subs, ev->svc, ev->chr))
     {

@@ -30,7 +30,8 @@
  *
  * ble_manager calls on_cev() on the NimBLE host task for every event of the
  * link: it copies the event into the add-on's queue (8 events, PSRAM, values cut
- * to 256 bytes; a NOTIFY of a characteristic that has one waiting replaces it)
+ * to 256 bytes; a NOTIFY of a characteristic that has one waiting replaces it,
+ * unless the add-on subscribed it as a stream; a lost one sets gap on the next)
  * and wakes addon_run, never more and never a lock addon_run holds. addon_run
  * (addon_ble_conn_run.c, called from addon_ble_run) takes the events in order,
  * keeps the state of the link (connecting, up, ending), ends a lease when
@@ -177,6 +178,11 @@ static void on_cev(const ble_manager_cev_t *e, void *ctx)
     }
 
     portENTER_CRITICAL(&ble_mux);
+
+    /* 2026-12-31: a stream subscription's notifications are never replaced; the table is
+       read under ble_mux (addon_ble_conn_subscribe writes it under the same lock) */
+    ev.stream = e->kind == BLE_MANAGER_CEV_NOTIFY &&
+                addon_csubs_stream(&c->subs, ev.svc, ev.chr);
 
     addon_cq_put_t r = addon_cq_put(&c->q, &ev);
 
@@ -360,13 +366,15 @@ const char *addon_ble_conn_write(addon_slot_t *s, const addon_uuid_t *svc,
 }
 
 const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
-                                     const addon_uuid_t *chr, bool on, uint32_t *op)
+                                     const addon_uuid_t *chr, bool on, bool stream,
+                                     uint32_t *op)
 {
     char owner[BLE_MANAGER_SCAN_OWNER_LEN];
     char w[BLE_MANAGER_CENTRAL_WHY];
     conn_t *c;
     uint8_t link;
     bool existed = false;
+    bool ok = true;
     const char *no = ready(s, &c, &link, owner, sizeof(owner));
 
     if (no != NULL)
@@ -374,7 +382,14 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
         return no;
     }
 
-    if (on && !addon_csubs_add(&c->subs, svc->b, chr->b, &existed))
+    if (on)
+    {
+        portENTER_CRITICAL(&ble_mux);
+        ok = addon_csubs_add(&c->subs, svc->b, chr->b, stream, &existed);
+        portEXIT_CRITICAL(&ble_mux);
+    }
+
+    if (on && !ok)
     {
         snprintf(s_why, sizeof(s_why), "%d characteristics are subscribed already: the most",
                  ADDON_CONN_SUBS);

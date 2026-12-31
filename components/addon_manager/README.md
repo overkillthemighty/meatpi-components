@@ -735,7 +735,7 @@ encryption ends the link, and `on_disconnect` says `pairing_refused`.
 | `ble.connect(addr[, opts], fn)` → true or nil | `addr` is `"aa:bb:cc:dd:ee:ff"`; `opts` `addr_type` (`"public"` or `"random"`; the type of the last scan report of that address, else public) and `timeout_ms` (1000..10000, 5000). `fn(ok, info)` runs later: `ok` true with `info.mtu`, or false with `info.reason` (`timeout`, `connect_failed (HCI 0x3e)`, `cancelled`, `no_room`, ...). nil with a W line when refused at once |
 | `ble.read(svc, chr, fn)` → true or nil | `fn(data, nil)` (a `bytes`) or `fn(nil, err)`; `err` is ble_manager's word (`not_found`, `timeout`, `read_not_permitted`, `insufficient_authentication`, ...) |
 | `ble.write(svc, chr, data[, opts][, fn])` → true or nil | `data` bytes or string; `opts` `{response: true}`; `fn(ok, err)` |
-| `ble.subscribe(svc, chr, fn)` → true or nil | `fn(data)` for each notification or indication; 8 characteristics at most |
+| `ble.subscribe(svc, chr, fn[, opts])` → true or nil | `fn(data, gap)` for each notification or indication; 8 characteristics at most. `opts` `{stream: true}` (2026-12-31) keeps every notification in order instead of letting the newest replace the one waiting; `gap` is true when a notification of this characteristic was replaced or dropped since the last one delivered ("Streams" below). A handler declared with one parameter still works. Subscribing again changes the mode |
 | `ble.unsubscribe(svc, chr)` → true or nil | |
 | `ble.services(fn)` → true or nil | what the device offers, without a UUID to ask for (2026-12-31, "Discovery" below): `fn(list, nil, more)` or `fn(nil, err)`; one at a time |
 | `ble.disconnect()` → bool | true when a link was open or being made |
@@ -773,11 +773,30 @@ callbacks are forgotten with it.
 glue copies the event into a queue of the add-on (8 entries, a value up to 256
 bytes, in PSRAM) and wakes `addon_run`, which delivers each under the add-on's
 deadline and CPU share. A notification of a characteristic that has one waiting
-replaces it (the latest value wins); the connect, disconnect, read, write and
+replaces it (the latest value wins; not in stream mode, below); the connect, disconnect, read, write and
 subscribe answers are never replaced. A value of more than 256 bytes is cut
 (W line `ble: a value of N bytes was cut to 256`). When the queue is full the
 oldest notification goes (counted in `notifies_dropped`); with none to drop the
 link is ended with the W line `ble: event queue full, connection ended`.
+
+**Streams (2026-12-31).** The latest-wins rule is right for a sensor value and
+wrong for a protocol whose frame spans several notifications (a 300-byte frame
+over an MTU of 247 comes as two or more): a replaced notification loses half a
+frame. `ble.subscribe(svc, chr, fn, {stream: true})` marks the characteristic
+as a stream: each of its notifications is queued in order and none replaces
+another (the queue, 8 x 256 bytes, is the same). When the queue is full the
+rule above stands, the oldest waiting notification goes (of any characteristic)
+and `notifies_dropped` counts it. `fn(data, gap)`: `gap` is true when at least
+one notification of this characteristic was replaced or dropped since the last
+one delivered to `fn`, so a stream parser knows to throw away a half-built
+frame and wait for the next start; plain subscriptions get `gap` too (true when
+the value replaced an older one). `opts` is a map with the one key `stream`
+(true or false, default false); another key raises `value_error` (`ble.subscribe:
+unknown option <key>: the only one is stream`), a `stream` that is not a bool
+raises `type_error` (`ble.subscribe: stream must be true or false`). The
+host task reads the stream flag from the subscription table under the same
+spin lock as the queue (`addon_ble_conn.c`); the queue rules and the gap marks
+are in `addon_ble_conn_core.c`, host-tested.
 
 **Reporting.** `GET /api/addons` `ble` object: `connected` (a link is up),
 `connects` (links that came up), `connect_fails` (not counting `cancelled`),
@@ -1631,7 +1650,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (270 tests, under AddressSanitizer and
+`host_test/` (276 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1929,6 +1948,8 @@ The staging, the swap, the folder lock and the audit record are glue and run on 
 Stability fixes (2026-12-30, 3 tests: `test_publish_note_clears_dropped_name` in `test_publish.c`, `test_disable_no_psram_reason` in `test_disable.c`, `test_sd_folder_path` in `test_logsd.c`; 226 to 229): a full list's dropped live name is passed to the clear callback, and only that one (not a name pruned because it is gone already, not when there is room, not for a name already on the list, not with a NULL callback); the reason `no_psram` (its name, the way back from the name, `addon_reason_is_crash()` false for it and true for `oom`, `exception`, `timeout`, `cpu`); the SD folder path of an uninstall (`/sd/addons/<id>`, nothing for an empty, NULL, `..`, `a/b`, `../x` or upper-case id, and nothing for a buffer that is too small, so a delete can never reach `/sd/addons` itself). The glue (the uninstall's SD removal and its `sd` answer, the nested `log()` guard, the retry without a count in `addon_crash.c`) runs on the device; the PC harness (62 of 62 tests) has a stand-in for `filesystem_delete_tree`.
 
 Discovery (2026-12-31, 21 tests: `test_ble_disc.c` 10 and `test_usb.c` 11; 229 to 250): the words of the GATT properties (each bit alone, all eight in the order of the bits, none), the grouping of the flat entries into services with characteristics (a service with none, characteristics before any service skipped, nothing, a full buffer of 128), the size of the buffer (20 bytes an entry, 2,560), the UUID text an add-on is shown and its round trip through `addon_uuid_parse` (16, 32 and 128 bit), the table that allows one discovery at a time (a read is no discovery, the next may begin once the answer is taken, the sweep of a link that ended), the refusal sentences (`a discovery is running already`, `not connected`, `no memory for the discovery`), the event queue's rules for the new event (never replaced, room made by dropping a notification, FULL when there is none); the USB class words (every code and the others), the device's class word (its own, the first interface's when 0, `other` with none), the 4-digit lower case IDs, the BCD text (`2.00`, `1.10`, `12.34`, a short buffer), the speed words (1 to 3, 0, 4, 5, 255), the endpoint direction and type words (the bits above the type ignored), the clamp on the snapshot's arrays; and the permission `usb.info` (parsed, twice granted once, a bit of its own, in the manifest and in the order of GET /api/addons, default deny, ten near misses such as `usb`, `usb.inf`, `USB.INFO` still refused with `permission "<name>" is not known`, the permissions API, an update that adds it names it). The glue (the copy on the host task under the spin lock, the Berry lists, the module's registration) runs on the device and in the PC harness (69 of 69 tests; `harness.ble_services()`, `harness.ble_hold()` and `harness.usb_device()` are its stand-ins; tests/device/blediscover and tests/device/usbinfo).
+
+Stream mode (2026-12-31, `test_ble_conn_stream.c`, 6 tests; 270 to 276): stream notifications of one characteristic queue in order with none replaced and no gap, a plain subscription beside it still replaces (and its delivered value reports the gap), a full queue drops the oldest notification and the next one of that characteristic only reports the gap, once (another characteristic none; non-notification events never carry it), the subscription table's stream flag (off by default, a new subscribe sets it either way, gone with the entry), and the option sentences (`ble.subscribe: unknown option streem: the only one is stream`, an empty key, a case difference, a key cut at 24 characters, `ble.subscribe: stream must be true or false`). The Berry parsing runs in the PC harness (`tests/device/bleconn/test/stream.be`, 78 of 78 tests).
 
 The `crypto` module (2026-12-31, 20 tests: `test_crypto.c` 11 and `test_crypto_ecdh.c` 9; 250 to 270), against known answers: MD5 (RFC 1321: seven strings, the empty one included), SHA-256 (FIPS 180: empty, `abc`, the 448-bit and the 896-bit messages), HMAC-SHA-256 (RFC 4231 cases 1, 2 and 6, an empty key and empty data), HKDF-SHA-256 (RFC 5869 cases 1 and 3, an empty salt as none, `len` 1 and 255 and the refusals 0 and 256), AES-128 and AES-256 in CBC (NIST SP 800-38A F.2.1, F.2.2, F.2.5, F.2.6, with and without PKCS7), ECB (F.1.1, F.1.5) and CTR (F.5.1 with its carry, F.5.5, a cut length, a nonce left unchanged), PKCS7 for 0, 3, 16, 31 bytes (against python-cryptography) and every length from 0 to 48 with a 32-byte key, the decrypt that finds bad padding (pad byte 0, 17, 255, a wrong inner byte, one byte short: each `BAD_PAD`, the plain text wiped from the output), a length that is not whole blocks or is empty (the same nil), a block of 16 bytes of 0x10 (an empty text), the sizes (no pad and 15 bytes, a key of 24 or 0 bytes, an output too small, nothing without pad); the argument rules with their exact sentences (4096 bytes, key, iv, nonce, block, the multiple of 16 without pad, `random` and `hkdf` ranges, the curve names, the private key sizes) and the four nil texts; ECDH on secp160r1 (two fixed key pairs and a pair with a private key of `n - 1`, python-ecdsa 0.19.2: the public key of each private key, the shared secret both ways, raw and `0x04` forms), secp256r1 (python-ecdsa) and x25519 (RFC 7748 6.1), the key and secret sizes, the curve names (exact, case sensitive), the peer keys refused (a byte of X or Y changed, (0, 0), X = Y = all ones, one short, two long, a `0x05` prefix, x25519 u = 0 and u = 1, 33 bytes, 31 bytes, the top bit of u ignored) with the secret left untouched, the private keys refused (0, `n`, above `n`, all ones; `n - 1` accepted; x25519 clamps anything), fresh key pairs on all three curves (the public key is the private key's, each pair new, the secret the same both ways), the EcoFlow round trip (secp160r1, `key = secret[0..15]`, `iv = md5(secret)`, AES-128-CBC) and a timing report (printed, not asserted). The glue runs on the device and in the PC harness (75 of 75 tests, 70 before and 2 of another add-on; `tests/device/cryptotest`: the vectors through Berry, the nil on bad padding and `crypto.error()`, every refusal with its sentence, the 4096-byte limit of each function, the EcoFlow round trip, the key pairs of the other curves).
 

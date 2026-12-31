@@ -121,6 +121,9 @@ typedef struct
 {
     uint8_t  kind;              /* addon_cev_kind_t                         */
     bool     cut;               /* the value was longer than ADDON_CONN_DATA */
+    bool     stream;            /* NOTIFY of a stream subscription: never replaced (2026-12-31) */
+    bool     gap;               /* NOTIFY, set by addon_cq_take: one of this characteristic
+                                   was replaced or dropped before it (2026-12-31) */
     uint8_t  reason;            /* DOWN, FAILED: the HCI reason             */
     uint16_t mtu;               /* UP                                       */
     uint16_t len;               /* bytes in data                            */
@@ -134,12 +137,22 @@ typedef struct
 /** Sets @p ev's value from @p d (@p n bytes), cut to ADDON_CONN_DATA. */
 void addon_cev_set_data(addon_cev_t *ev, const uint8_t *d, size_t n);
 
+/* 2026-12-31: a characteristic that lost a notification and has not had one
+   delivered since (the gap the next one reports) */
 typedef struct
 {
-    addon_cev_t e[ADDON_CONN_Q];
-    uint8_t     head;
-    uint8_t     count;
-    uint32_t    dropped;        /* notifications replaced or dropped        */
+    bool    used;
+    uint8_t svc[16], chr[16];
+} addon_cgap_t;
+
+typedef struct
+{
+    addon_cev_t  e[ADDON_CONN_Q];
+    uint8_t      head;
+    uint8_t      count;
+    uint32_t     dropped;       /* notifications replaced or dropped        */
+    addon_cgap_t gap[ADDON_CONN_SUBS];
+    uint8_t      gap_next;      /* the place the next mark takes when all are used */
 } addon_cq_t;
 
 typedef enum
@@ -151,7 +164,10 @@ typedef enum
 } addon_cq_put_t;
 
 void addon_cq_reset(addon_cq_t *q);
-/** UP, DOWN, FAILED, READ, WRITTEN and SUBSCRIBED are never replaced. */
+/** UP, DOWN, FAILED, READ, WRITTEN and SUBSCRIBED are never replaced. A NOTIFY
+ *  with ev->stream is not replaced either (2026-12-31): it waits in order. A
+ *  NOTIFY replaced or dropped marks its characteristic's gap; addon_cq_take
+ *  reports it (out->gap) on the next NOTIFY of that characteristic and clears it. */
 addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev);
 bool addon_cq_take(addon_cq_t *q, addon_cev_t *out);
 bool addon_cq_pending(const addon_cq_t *q);
@@ -200,6 +216,7 @@ bool addon_cops_has_kind(const addon_cops_t *t, uint8_t kind);
 typedef struct
 {
     bool    used;
+    bool    stream;             /* 2026-12-31: notifications queue in order, none replaced */
     uint8_t svc[16], chr[16];
 } addon_csub_t;
 
@@ -209,10 +226,12 @@ typedef struct
 } addon_csubs_t;
 
 void addon_csubs_clear(addon_csubs_t *t);
-/** Adds it (already there: nothing changes, @p existed true). false when
- *  ADDON_CONN_SUBS are held. */
+/** Adds it (already there: no new place, @p existed true, and the stream flag
+ *  is updated, 2026-12-31). false when ADDON_CONN_SUBS are held. */
 bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],
-                     bool *existed);
+                     bool stream, bool *existed);
+/** True when the characteristic is subscribed in stream mode. */
+bool addon_csubs_stream(const addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
 bool addon_csubs_has(const addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
 bool addon_csubs_remove(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
 
@@ -242,6 +261,9 @@ bool addon_conn_timeout_ok(int64_t v, char *err, size_t n);
 void addon_conn_msg_addr(char *out, size_t n);
 void addon_conn_msg_atype(char *out, size_t n);
 void addon_conn_msg_uuid(char *out, size_t n, const char *call);
+/** ble.subscribe's options (2026-12-31): true when @p key is one it knows
+ *  ("stream"), else the sentence in @p err. */
+bool addon_conn_sub_opt_key_ok(const char *key, char *err, size_t n);
 /** "ble.<call>: <key> must be <what>" for a wrong kind of an option. */
 void addon_conn_msg_opt_type(char *out, size_t n, const char *call, const char *key,
                              addon_bo_kind_t kind);
@@ -288,7 +310,8 @@ const char *addon_ble_conn_write(addon_slot_t *s, const addon_uuid_t *svc,
                                  const addon_uuid_t *chr, const uint8_t *d, size_t n,
                                  bool response, bool has_fn, uint32_t *op);
 const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
-                                     const addon_uuid_t *chr, bool on, uint32_t *op);
+                                     const addon_uuid_t *chr, bool on, bool stream,
+                                     uint32_t *op);
 
 /** ble.services (2026-12-31): queues a discovery of everything the device offers
  *  (one DISCOVERED event answers). NULL: queued (@p op is its id), else the
@@ -334,7 +357,7 @@ typedef enum
     ADDON_CC_DISC,              /* on_disconnect(reason); the link's callbacks are forgotten */
     ADDON_CC_READ,              /* fn(data, nil) or fn(nil, err); single use */
     ADDON_CC_WRITE,             /* fn(ok, err); single use                  */
-    ADDON_CC_NOTIFY,            /* fn(data)                                 */
+    ADDON_CC_NOTIFY,            /* fn(data, gap) (gap: 2026-12-31)          */
     ADDON_CC_DISCOVERED,        /* fn(list, nil, more) or fn(nil, err); single use (2026-12-31) */
     ADDON_CC_FORGET,            /* only the key is taken out of the map     */
 } addon_cc_kind_t;
@@ -348,6 +371,7 @@ typedef struct
     size_t          len;
     uint16_t        mtu;
     bool            ok;
+    bool            gap;                /* NOTIFY: a value was lost before this one */
     const addon_disc_entry_t *disc;     /* DISCOVERED: @c len entries           */
     bool            more;               /* DISCOVERED: the list was cut         */
 } addon_conn_call_t;

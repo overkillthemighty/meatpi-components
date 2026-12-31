@@ -379,22 +379,22 @@ void test_conn_subscriptions(void)
     for (uint8_t k = 0; k < ADDON_CONN_SUBS; k++)
     {
         c[0] = k;
-        TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, &existed));
+        TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, false, &existed));
         TEST_ASSERT_FALSE(existed);
     }
 
     c[0] = 200;
-    TEST_ASSERT_FALSE(addon_csubs_add(&t, s, c, &existed));  /* the ninth */
+    TEST_ASSERT_FALSE(addon_csubs_add(&t, s, c, false, &existed));  /* the ninth */
     TEST_ASSERT_FALSE(existed);
     c[0] = 3;
-    TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, &existed));   /* again: no new place */
+    TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, false, &existed));   /* again: no new place */
     TEST_ASSERT_TRUE(existed);
     TEST_ASSERT_TRUE(addon_csubs_has(&t, s, c));
     TEST_ASSERT_TRUE(addon_csubs_remove(&t, s, c));
     TEST_ASSERT_FALSE(addon_csubs_has(&t, s, c));
     TEST_ASSERT_FALSE(addon_csubs_remove(&t, s, c));
     c[0] = 200;
-    TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, &existed));   /* the freed place */
+    TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, false, &existed));   /* the freed place */
     s[5] = 1;                                                /* another service, same chr */
     TEST_ASSERT_FALSE(addon_csubs_has(&t, s, c));
 }

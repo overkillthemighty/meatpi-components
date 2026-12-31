@@ -155,6 +155,8 @@ void addon_cq_reset(addon_cq_t *q)
     q->head = 0;
     q->count = 0;
     q->dropped = 0;
+    memset(q->gap, 0, sizeof(q->gap));
+    q->gap_next = 0;
 }
 
 static addon_cev_t *at(addon_cq_t *q, uint8_t i)
@@ -162,9 +164,58 @@ static addon_cev_t *at(addon_cq_t *q, uint8_t i)
     return &q->e[(q->head + i) % ADDON_CONN_Q];
 }
 
+static bool same_chr_p(const uint8_t svc[16], const uint8_t chr[16], const addon_cev_t *ev)
+{
+    return memcmp(svc, ev->svc, 16) == 0 && memcmp(chr, ev->chr, 16) == 0;
+}
+
 static bool same_chr(const addon_cev_t *a, const addon_cev_t *b)
 {
     return memcmp(a->svc, b->svc, 16) == 0 && memcmp(a->chr, b->chr, 16) == 0;
+}
+
+/* 2026-12-31: the characteristic of @p ev lost a notification */
+static void gap_mark(addon_cq_t *q, const addon_cev_t *ev)
+{
+    int free_at = -1;
+
+    for (uint8_t i = 0; i < ADDON_CONN_SUBS; i++)
+    {
+        if (q->gap[i].used && same_chr_p(q->gap[i].svc, q->gap[i].chr, ev))
+        {
+            return;
+        }
+
+        if (!q->gap[i].used && free_at < 0)
+        {
+            free_at = i;
+        }
+    }
+
+    if (free_at < 0)
+    {
+        free_at = q->gap_next;
+        q->gap_next = (uint8_t)((q->gap_next + 1) % ADDON_CONN_SUBS);
+    }
+
+    q->gap[free_at].used = true;
+    memcpy(q->gap[free_at].svc, ev->svc, 16);
+    memcpy(q->gap[free_at].chr, ev->chr, 16);
+}
+
+/* true (and cleared) when the characteristic of @p ev has a gap marked */
+static bool gap_take(addon_cq_t *q, const addon_cev_t *ev)
+{
+    for (uint8_t i = 0; i < ADDON_CONN_SUBS; i++)
+    {
+        if (q->gap[i].used && same_chr_p(q->gap[i].svc, q->gap[i].chr, ev))
+        {
+            q->gap[i].used = false;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /* removes entry @p i (oldest is 0), keeping the order of the others */
@@ -182,9 +233,10 @@ addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev)
 {
     addon_cq_put_t r = ADDON_CQ_PUT;
 
-    if (ev->kind == ADDON_CEV_NOTIFY)
+    if (ev->kind == ADDON_CEV_NOTIFY && !ev->stream)
     {
-        /* the latest of a characteristic wins, in the old one's place */
+        /* the latest of a characteristic wins, in the old one's place (2026-12-31: not for
+           a stream subscription, whose notifications each wait their turn) */
         for (uint8_t i = 0; i < q->count; i++)
         {
             addon_cev_t *w = at(q, i);
@@ -193,6 +245,7 @@ addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev)
             {
                 *w = *ev;
                 q->dropped++;
+                gap_mark(q, ev);
                 return ADDON_CQ_REPLACED;
             }
         }
@@ -213,6 +266,7 @@ addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev)
             return ADDON_CQ_FULL;
         }
 
+        gap_mark(q, at(q, i));
         drop_at(q, i);
         q->dropped++;
         r = ADDON_CQ_MADE_ROOM;
@@ -231,6 +285,7 @@ bool addon_cq_take(addon_cq_t *q, addon_cev_t *out)
     }
 
     *out = q->e[q->head];
+    out->gap = (out->kind == ADDON_CEV_NOTIFY) && gap_take(q, out);
     q->head = (uint8_t)((q->head + 1) % ADDON_CONN_Q);
     q->count--;
     return true;
@@ -358,13 +413,23 @@ static addon_csub_t *sub_find(const addon_csubs_t *t, const uint8_t svc[16],
     return NULL;
 }
 
-bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],
-                     bool *existed)
+bool addon_csubs_stream(const addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16])
 {
-    *existed = sub_find(t, svc, chr) != NULL;
+    const addon_csub_t *e = sub_find(t, svc, chr);
 
-    if (*existed)
+    return e != NULL && e->stream;
+}
+
+bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],
+                     bool stream, bool *existed)
+{
+    addon_csub_t *old = sub_find(t, svc, chr);
+
+    *existed = old != NULL;
+
+    if (old != NULL)
     {
+        old->stream = stream;           /* 2026-12-31: a new subscribe sets the mode */
         return true;
     }
 
@@ -373,6 +438,7 @@ bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[
         if (!t->e[i].used)
         {
             t->e[i].used = true;
+            t->e[i].stream = stream;
             memcpy(t->e[i].svc, svc, 16);
             memcpy(t->e[i].chr, chr, 16);
             return true;
@@ -525,6 +591,17 @@ void addon_conn_msg_atype(char *out, size_t n)
 void addon_conn_msg_uuid(char *out, size_t n, const char *call)
 {
     snprintf(out, n, "ble.%s: a service or characteristic is not a UUID", call);
+}
+
+bool addon_conn_sub_opt_key_ok(const char *key, char *err, size_t n)
+{
+    if (strcmp(key, "stream") == 0)
+    {
+        return true;
+    }
+
+    snprintf(err, n, "ble.subscribe: unknown option %.24s: the only one is stream", key);
+    return false;
 }
 
 void addon_conn_msg_opt_type(char *out, size_t n, const char *call, const char *key,

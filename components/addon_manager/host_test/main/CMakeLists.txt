@@ -29,6 +29,7 @@ idf_component_register(
          "test_ble_check.c"
          "test_ble_conn.c"
          "test_ble_conn_more.c"
+         "test_ble_conn_stream.c"
          "test_ble_disc.c"
          "test_usb.c"
          "test_crypto.c"
