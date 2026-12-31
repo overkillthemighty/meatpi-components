@@ -474,12 +474,18 @@ static void test_new_string_survives_table_growth_gc(void)
     }
 
     unsigned refused = s_refused;
+    /* longer than a 32-byte pool slot: a freed one goes back to malloc, where
+       ASan sees a read of it */
+    static const char *NEW = "the_new_string_made_while_the_table_grows";
 
-    be_pushstring(s_vm, "the_new_one");
+    be_pushstring(s_vm, NEW);
     TEST_ASSERT_EQUAL_UINT_MESSAGE(refused + 1, s_refused, "the growth was refused once");
-    TEST_ASSERT_EQUAL_STRING("the_new_one", be_tostring(s_vm, -1));
-    be_pushstring(s_vm, "the_new_one");     /* found in the table: the same text */
-    TEST_ASSERT_EQUAL_STRING("the_new_one", be_tostring(s_vm, -1));
+    TEST_ASSERT_EQUAL_STRING(NEW, be_tostring(s_vm, -1));
+    const bstring *first = var_tostr(s_vm->top - 1);
+    be_pushstring(s_vm, NEW);           /* found in the table: the same string */
+    TEST_ASSERT_EQUAL_STRING(NEW, be_tostring(s_vm, -1));
+    TEST_ASSERT_TRUE_MESSAGE(first == var_tostr(s_vm->top - 1),
+                             "one string in the table, not two");
     be_pop(s_vm, 2);
 }
 

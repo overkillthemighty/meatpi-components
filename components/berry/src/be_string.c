@@ -292,11 +292,11 @@ void be_gcstrtab(bvm *vm)
     }
     if (BE_USE_DEBUG_GC || comp_is_gc_debug(vm)) {
         resize(vm, tab->count + 4);
-    } else {
-        if (tab->count < size >> 2 && size > 8) {
-            resize(vm, size >> 1);
-        }
     }
+    /* 2026-12-31: no shrink here. It allocated inside a collection: refused,
+       it forced a nested collection, and a throw left the strings rehashed for
+       half the size with the old size kept (lookups missed). The table stays
+       at its largest size, a pointer per slot. */
 }
 
 uint32_t be_strhash(const bstring *s)

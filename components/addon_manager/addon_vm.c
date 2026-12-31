@@ -187,6 +187,7 @@ void addon_vm_compute(int64_t us)
 
     us = (us < room) ? us : room;
     s_io_us += us;
+    s_waits_us += us;   /* as a wait: else the waits past the credit lose it */
     s_comp_us += us;
 
     if (s_deadline_us != 0)

@@ -21,10 +21,14 @@ blist* be_list_new(bvm *vm)
     blist *list = cast_list(gco);
     if (list) {
         list->count = 0;
-        list->capacity = 2;
+        /* 2026-12-31: nothing to free until the data exists; the slot may hold
+           an old pointer, and a throw from be_malloc deletes this list */
+        list->capacity = 0;
+        list->data = NULL;
         var_setlist(vm->top, list);
         be_incrtop(vm);
-        list->data = be_malloc(vm, datasize(list->capacity));
+        list->data = be_malloc(vm, datasize(2));
+        list->capacity = 2;
         be_stackpop(vm, 1);
     }
     return list;

@@ -74,7 +74,11 @@ bindings: `components/uds_manager/TASK_uds_manager.md` §5 and
    - `be_string.c` `resize` / `be_gcstrtab`: a collection forced inside
      `resize()`'s realloc could shrink the same table under it; a
      `resizing` flag in `struct bstringtable` (`be_vm.h`) leaves the size
-     alone then (strings are still freed).
+     alone then (strings are still freed). `be_gcstrtab` no longer shrinks
+     the table at all (only the debug-build resize stays): a shrink inside
+     a collection could fail the same way.
+   - `be_list.c` `be_list_new`: `data` and `capacity` are set before the
+     first allocation, so a collection forced by it sees an empty list.
    - `be_func.c` `init_upvals`: a native closure's upvalue slots are set to
      NULL before they are allocated (a collection marked garbage pointers);
      `be_gc.c` `free_ntvclos` skips NULL slots.
