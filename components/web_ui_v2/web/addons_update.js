@@ -95,7 +95,7 @@ function dialog(it,added,go){
     sec("What's new",true),h("p",{},l.summary||"No summary for this version.")];
   if(added.length)what.push(sec(added.length===1?"Asks for a new permission":"Asks for "+added.length+" new permissions"),
     list(added.map(n=>h("li",{},permText(n)," ",h("code",{class:"help"},n)))));
-  if(l.min_fw)what.push(sec("Needs"),list([h("li",{},"Firmware "+l.min_fw+" or later")]));
+  if(l.min_fw)what.push(sec("Requirements"),list([h("li",{},"Firmware "+l.min_fw+" or later")]));
   if(r){
     const use=["Up to "+kb(r.psram_kb)+" of memory"];
     if(r.sd_kb)use.push("Up to "+kb(r.sd_kb)+" on the SD card");
