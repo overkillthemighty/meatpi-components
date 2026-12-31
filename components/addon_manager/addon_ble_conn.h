@@ -187,6 +187,8 @@ bool addon_cops_add(addon_cops_t *t, uint8_t kind, uint32_t op, bool has_fn,
                     const uint8_t svc[16], const uint8_t chr[16]);
 /** The request of @p op, taken out of the table; false: none. */
 bool addon_cops_take(addon_cops_t *t, uint32_t op, addon_cop_t *out);
+/** True when @p op waits and is of @p kind; the table is not changed (2026-12-31). */
+bool addon_cops_peek_kind(const addon_cops_t *t, uint32_t op, uint8_t kind);
 /** The oldest waiting request, taken out (a link that ended); false: none. */
 bool addon_cops_take_any(addon_cops_t *t, addon_cop_t *out);
 size_t addon_cops_count(const addon_cops_t *t);

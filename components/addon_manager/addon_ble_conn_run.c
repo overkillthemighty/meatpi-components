@@ -216,7 +216,9 @@ static void on_discovered(addon_slot_t *s, const addon_cev_t *ev)
     char key[ADDON_CONN_KEY_MAX];
     conn_t *cn = cn_conn[i];
 
-    if (!addon_cops_take(&cn->ops, ev->op, &op) || op.kind != ADDON_COP_DISC)
+    /* the kind first (2026-12-31): a mismatch leaves the op to its own answer */
+    if (!addon_cops_peek_kind(&cn->ops, ev->op, ADDON_COP_DISC) ||
+        !addon_cops_take(&cn->ops, ev->op, &op))
     {
         return;
     }

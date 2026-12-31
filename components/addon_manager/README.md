@@ -713,7 +713,7 @@ list with 0 or 1 map (the one port): nothing attached is `[]`.
 ```
 {vid:"239a", pid:"4405", class, subclass, protocol,            numbers: the device's own
  class_name, usb:"2.00", version:"1.00", speed, configs,       words and text, see below
- manufacturer, product,                                        text, "" when it has none
+ product,                                                      text, "" when it has none
  interfaces:[{number, alt, class, subclass, protocol, class_name,
               endpoints, ep:[{addr, dir, type, max_packet}], driver}],
  more_interfaces}
@@ -730,7 +730,18 @@ endpoint address as a number, `dir` is `in` or `out`, `type` is `control`, `iso`
 `more_interfaces` says more were cut. `driver` is the WiCAN class driver bound to the
 interface (`""`: none). A copy of what `usb_eth_host` read when the device was
 mounted: no USB traffic, nothing opened, and no serial number (the snapshot has
-none). `manufacturer` is `""` today.
+none). No manufacturer either: CherryUSB reads it into a buffer it reuses for the
+serial number, so it is left out rather than given as an empty text.
+
+Limits of the USB stack (CherryUSB, `usbh_core.c`): a device with an interface of 4
+or more endpoints, an interface number of 8 or more, or a second alternate setting
+is refused at enumeration, never mounted, and so not in the list (`[]` with the
+port's light on). The cuts above are a guard against a device that miscounts.
+
+Memory: `ble.services` builds the whole list inside the add-on's own heap before
+`fn` runs. An add-on too close to its `psram_kb` cap can run out while the list is
+built; it is then stopped like any add-on out of memory (`oom`) and `fn` does not
+run. Leave about 32 KB free (estimated) for a device with 128 entries.
 
 ### How the hooks reach the add-on
 

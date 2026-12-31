@@ -98,10 +98,13 @@ _Static_assert(ADDON_DISC_MAX == BLE_MANAGER_DISC_MAX_ENTRIES,
 _Static_assert(ADDON_DISC_SVC == BLE_MANAGER_DISC_SVC && ADDON_DISC_CHR == BLE_MANAGER_DISC_CHR,
                "the entry kinds are ble_manager's");
 
-/* 2026-12-31, under ble_mux: a DISCOVERED event's entries into the buffer of the
-   connection (made by ble.services before it asked, so it is there), the count and
-   the cut flag into the event. Field by field: no layout of ble_manager's is relied on. */
-static void copy_discovered(conn_t *c, const ble_manager_cev_t *e, addon_cev_t *ev)
+/* 2026-12-31: a DISCOVERED event's entries into the buffer of the connection (made by
+   ble.services before it asked, so it is there; its pointer read under ble_mux), the
+   count and the cut flag into the event. Outside the lock: between ble.services and
+   this event the host task is the buffer's only writer and addon_run reads it only
+   after taking the event. Field by field: no layout of ble_manager's is relied on. */
+static void copy_discovered(addon_disc_buf_t *b, const ble_manager_cev_t *e,
+                            addon_cev_t *ev)
 {
     size_t n = e->len;
 
@@ -113,7 +116,7 @@ static void copy_discovered(conn_t *c, const ble_manager_cev_t *e, addon_cev_t *
         ev->cut = true;
     }
 
-    if (c->disc == NULL || e->data == NULL || e->status != 0)
+    if (b == NULL || e->data == NULL || e->status != 0)
     {
         return;                         /* len 0: the status says why, or nothing is shown */
     }
@@ -123,10 +126,10 @@ static void copy_discovered(conn_t *c, const ble_manager_cev_t *e, addon_cev_t *
         ble_manager_disc_entry_t d;
 
         memcpy(&d, e->data + i * sizeof(d), sizeof(d));
-        c->disc->e[i].kind = (d.kind == BLE_MANAGER_DISC_SVC) ? ADDON_DISC_SVC : ADDON_DISC_CHR;
-        c->disc->e[i].props = d.props;
-        memcpy(c->disc->e[i].uuid, d.uuid, 16);
-        c->disc->e[i].handle = d.handle;
+        b->e[i].kind = (d.kind == BLE_MANAGER_DISC_SVC) ? ADDON_DISC_SVC : ADDON_DISC_CHR;
+        b->e[i].props = d.props;
+        memcpy(b->e[i].uuid, d.uuid, 16);
+        b->e[i].handle = d.handle;
     }
 
     ev->len = (uint16_t)n;
@@ -164,12 +167,16 @@ static void on_cev(const ble_manager_cev_t *e, void *ctx)
         addon_cev_set_data(&ev, e->data, e->len);
     }
 
-    portENTER_CRITICAL(&ble_mux);
-
     if (e->kind == BLE_MANAGER_CEV_DISCOVERED)
     {
-        copy_discovered(c, e, &ev);     /* the entries into the connection's buffer */
+        portENTER_CRITICAL(&ble_mux);
+        addon_disc_buf_t *b = c->disc;
+        portEXIT_CRITICAL(&ble_mux);
+
+        copy_discovered(b, e, &ev);     /* 2.5 KB at most: never with interrupts off */
     }
+
+    portENTER_CRITICAL(&ble_mux);
 
     addon_cq_put_t r = addon_cq_put(&c->q, &ev);
 

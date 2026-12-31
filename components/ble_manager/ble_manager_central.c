@@ -488,6 +488,16 @@ static esp_err_t queue_op(const char *owner, uint8_t link, blm_cen_op_t *h,
     };
     blm_cen_verdict_t v;
 
+    if (op_out == NULL)                 /* 2026-12-31: every kind; it is written below */
+    {
+        if (why != NULL)
+        {
+            strlcpy(why, "a Bluetooth request needs somewhere to put its id",
+                    BLE_MANAGER_CENTRAL_WHY);
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+
     if (h->kind == BLM_OP_DISCOVER)
     {
         r.uuids = (op_out != NULL);     /* no uuids to give; the pointer still */

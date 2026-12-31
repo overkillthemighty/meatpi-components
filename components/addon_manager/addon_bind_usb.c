@@ -132,7 +132,7 @@ static void push_device(bvm *vm, const usb_eth_host_device_detail_t *d)
     put_str(vm, "version", text);
     put_str(vm, "speed", addon_usb_speed_word(d->speed));
     put_int(vm, "configs", d->configs);
-    put_str(vm, "manufacturer", d->manufacturer);
+    /* no manufacturer: CherryUSB does not keep it, and "" would read as "none" */
     put_str(vm, "product", d->product);
     be_pushstring(vm, "interfaces");
     be_newobject(vm, "list");

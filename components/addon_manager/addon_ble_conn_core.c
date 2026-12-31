@@ -283,6 +283,19 @@ bool addon_cops_take(addon_cops_t *t, uint32_t op, addon_cop_t *out)
     return false;
 }
 
+bool addon_cops_peek_kind(const addon_cops_t *t, uint32_t op, uint8_t kind)
+{
+    for (size_t i = 0; i < ADDON_CONN_OPS; i++)
+    {
+        if (t->e[i].used && t->e[i].op == op)
+        {
+            return t->e[i].kind == kind;
+        }
+    }
+
+    return false;
+}
+
 bool addon_cops_take_any(addon_cops_t *t, addon_cop_t *out)
 {
     for (size_t i = 0; i < ADDON_CONN_OPS; i++)

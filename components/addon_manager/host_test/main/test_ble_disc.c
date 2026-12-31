@@ -226,6 +226,12 @@ void test_disc_one_at_a_time_table(void)
     TEST_ASSERT_TRUE(addon_cops_has_kind(&t, ADDON_COP_DISC));
     TEST_ASSERT_TRUE(addon_cops_has_kind(&t, ADDON_COP_READ));
 
+    /* the kind is looked at without taking (2026-12-31) */
+    TEST_ASSERT_TRUE(addon_cops_peek_kind(&t, 2, ADDON_COP_DISC));
+    TEST_ASSERT_FALSE(addon_cops_peek_kind(&t, 2, ADDON_COP_READ));
+    TEST_ASSERT_FALSE(addon_cops_peek_kind(&t, 99, ADDON_COP_DISC));
+    TEST_ASSERT_TRUE(addon_cops_has_kind(&t, ADDON_COP_DISC));      /* still there */
+
     addon_cop_t op;
 
     TEST_ASSERT_TRUE(addon_cops_take(&t, 2, &op));
