@@ -408,6 +408,7 @@ static const char *place(inst_t *in, bool *upgrade)
 {
     char dir[DIR_LEN];
     char path[PATH_LEN];
+    char disk[ADDON_VERSION_LEN] = "";      /* the version the folder holds */
 
     in->status = 500;
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", in->id);
@@ -448,6 +449,7 @@ static const char *place(inst_t *in, bool *upgrade)
                                  sizeof(in->err)) == ESP_OK)
         {
             snprintf(in->from, sizeof(in->from), "%s", in->man.version);
+            snprintf(disk, sizeof(disk), "%s", in->man.version);
         }
 
         /* what runs wins over what the folder holds */
@@ -457,6 +459,18 @@ static const char *place(inst_t *in, bool *upgrade)
         {
             return ADDON_WCA_ERR_KEEP;
         }
+    }
+
+    /* 2026-12-30: an update that started from one version does not overwrite
+       another (a manual install or an uninstall came between); the folder
+       lock is held, so nothing changes after this look */
+    const char *changed = addon_wca_from_check(in->opts, *upgrade ? disk : "",
+                                               in->err, sizeof(in->err));
+
+    if (changed != NULL)
+    {
+        in->status = 409;
+        return changed;
     }
 
     swap_t r = swap(dir, in->id, *upgrade);
@@ -564,8 +578,11 @@ esp_err_t addon_inst_commit(addon_inst_t *in, addon_install_result_t *r)
 
     (void)addon_wca_audit(detail, sizeof(detail), in->id, in->version,
                           upgrade);
-    security_log_event(SECURITY_LOG_ADDON_STATE, SECURITY_LOG_VIA_HTTP, who,
-                       detail);
+    /* 2026-12-30: a job of the device (the add-on updater) is not a request */
+    security_log_event(SECURITY_LOG_ADDON_STATE,
+                       (in->opts != NULL && in->opts->by_device)
+                           ? SECURITY_LOG_VIA_DEVICE : SECURITY_LOG_VIA_HTTP,
+                       who, detail);
     ESP_LOGI(TAG, "%s %s installed (%s%s): starts after a restart", in->id,
              in->version, upgrade ? "upgrade from " : "new",
              upgrade ? in->from : "");

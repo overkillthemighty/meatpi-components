@@ -218,6 +218,14 @@ typedef struct
     const addon_perms_t *want_perms;    /* NULL: no check                     */
     const char          *who;           /* the security log's actor ("" when
                                            NULL), e.g. "addon_update"         */
+    bool                 by_device;     /* the actor is a job of the device, not a
+                                           request: logged via the device, not
+                                           via HTTP (2026-12-30)              */
+    const char          *want_from;     /* NULL: no check. Else the version the
+                                           add-on's folder holds must be exactly
+                                           this ("" = none, a new install), else
+                                           409 `the add-on changed ...`, checked
+                                           under the folder lock (2026-12-30) */
 } addon_install_opts_t;
 
 /** How an install from a buffer ended. */
@@ -252,6 +260,10 @@ esp_err_t addon_manager_install_buffer(const uint8_t *pkg, size_t len,
                                        const addon_install_opts_t *o,
                                        addon_install_result_t *r);
 
+/** An install from a buffer is running or being claimed (2026-12-30): a
+ *  restart waits for it (the composition root's restart hold). Any task. */
+bool addon_manager_install_busy(void);
+
 /** The largest package install_buffer takes (204800 bytes, as the route). */
 size_t addon_manager_package_max(void);
 
@@ -274,6 +286,10 @@ esp_err_t addon_manager_perms_parse(const char *const *names, size_t n,
 size_t addon_manager_perms_added(const addon_perms_t *old,
                                  const addon_perms_t *neu, char *names_out,
                                  size_t cap);
+
+/** The two sets grant the same (ble.scan and ble.connect include ble.state, a
+ *  plain `serial` covers every serial:VID:PID): addon_perm_core.c, 2026-12-30. */
+bool addon_perms_same(const addon_perms_t *a, const addon_perms_t *b);
 
 /** Whether the @p running firmware satisfies a release's @p min_fw, a bare
  *  version `X.Y.Z[-alfa.N|-beta.N]` (2026-12-30): the rule an install applies

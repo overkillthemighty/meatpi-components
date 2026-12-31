@@ -190,6 +190,7 @@ void test_install_firmware_ok_edges(void);
 void test_install_want_check_matches(void);
 void test_install_want_check_refusals(void);
 void test_install_want_check_perm_implications(void);
+void test_install_from_check(void);
 void test_install_want_mismatch_stops_at_the_manifest(void);
 void test_wca_unfinished_sentences(void);
 
@@ -489,6 +490,7 @@ void app_main(void)
     RUN_TEST(test_install_want_check_matches);
     RUN_TEST(test_install_want_check_refusals);
     RUN_TEST(test_install_want_check_perm_implications);
+    RUN_TEST(test_install_from_check);
     RUN_TEST(test_install_want_mismatch_stops_at_the_manifest);
     RUN_TEST(test_wca_recover_action_table);
     RUN_TEST(test_wca_recover_action_impossible);

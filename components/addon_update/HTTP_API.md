@@ -96,7 +96,8 @@ The snapshot. Never mutates, never fetches.
 Body: none, or `{}`. Asks for a check of the list now.
 
 - 202 `{"job_id":N,"state":"checking"}`; a check that already runs answers
-  its own id.
+  its own id. An install job running (even in its own `checking` step) is 409
+  `busy`: a check never answers an install's id (2026-12-30).
 - 400 `bad_request` (a body that is not a JSON object);
   409 `busy` (another add-on update job runs), `busy_firmware`, `no_network`,
   `no_source` (no address to read the list from yet: the firmware updater has
@@ -154,19 +155,24 @@ checks that the package is the release the list describes. `failed` carries
 `error`: any code of the refusals above, `fetch_failed`, `http_<status>`,
 `cert_expired`/`cert_future`/`cert_name`/`cert_untrusted`/`cert` (the
 certificate was refused), `size_mismatch` (the size is not the listed one, or
-the server's Content-Length is not), `sha256_mismatch`, `install_refused`
+the server's Content-Length is not; an answer with no Content-Length says in
+`detail` that the server did not send the size), `sha256_mismatch`, `install_refused`
 (the installer said no: `detail` has its sentence) or `package_mismatch`
 (the package is not the release the list describes: another id, version or
-permissions), `sha256_unavailable`, `up_to_date` (it was installed in the
-meantime). The security log records the install as made by `addon_update`.
+permissions), `changed` (2026-12-30: the add-on's folder held another
+version than the one the update started from when the swap came, a manual
+install or an uninstall in between: nothing was overwritten),
+`unknown_addon` (it was uninstalled after the request), `sha256_unavailable`,
+`up_to_date` (it was installed in the meantime). The security log records the install as made by `addon_update`, via the device
+(it is a job, not a request).
 
 ## POST /api/addon_update/abort
 
 Body: none, or `{}`. Stops the install job before the package is written.
 
 - 200 `{"aborted":true,"job_id":N}`: the job ends `aborted` within a moment
-  (a download stops between two chunks; a list read that is already running
-  finishes first).
+  (a download stops between two chunks or in the pause between attempts; a
+  list read that is already running finishes first).
 - 409 `no_job` (no install job runs), `too_late` (the package is being
   installed: it finishes).
 - 400 `bad_request` for a body that is not a JSON object.

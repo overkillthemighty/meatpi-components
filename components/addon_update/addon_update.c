@@ -260,18 +260,28 @@ static void adu_task(void *arg)
         adu_cmd_t cmd;
         TickType_t wait = pdMS_TO_TICKS(ADU->job.active ? 1000 : 5000);
 
-        if (xQueueReceive(ADU->cmds, &cmd, wait) == pdTRUE && !ADU->stopped)
+        if (xQueueReceive(ADU->cmds, &cmd, wait) == pdTRUE)
         {
-            switch (cmd.type)
+            if (ADU->stopped)
             {
-                case ADU_CMD_CHECK:
-                    adu_run_check(cmd.job_id);
-                    break;
-                case ADU_CMD_INSTALL:
-                    adu_run_install(&cmd);
-                    break;
-                default:
-                    break;
+                /* 2026-12-30: an install taken while the sleep stops us ends
+                   its job (`aborted`), it is not dropped with the job left
+                   active for good */
+                adu_drop_cmd(&cmd);
+            }
+            else
+            {
+                switch (cmd.type)
+                {
+                    case ADU_CMD_CHECK:
+                        adu_run_check(cmd.job_id);
+                        break;
+                    case ADU_CMD_INSTALL:
+                        adu_run_install(&cmd);
+                        break;
+                    default:
+                        break;
+                }
             }
 
             ESP_LOGD(TAG, "task stack headroom %u B",
@@ -323,15 +333,20 @@ esp_err_t addon_update_check_now(uint32_t *job_id, char *why)
 
     if (ADU->job.active)
     {
-        bool checking = ADU->job.state == ADDON_UPDATE_JOB_CHECKING;
+        /* 2026-12-30: only a running CHECK is joined; an install job (even in
+           its own `checking` step) is busy, and its id is not handed out */
+        adu_check_request_t what = adu_check_request(true, ADU->job.install,
+                                                     ADU->job.state ==
+                                                     ADDON_UPDATE_JOB_CHECKING);
 
-        if (job_id != NULL)
+        if (what == ADU_CHECK_JOIN && job_id != NULL)
         {
             *job_id = ADU->job.id;
         }
 
         adu_unlock();
-        return checking ? ESP_OK : refuse(why, "busy", ESP_ERR_INVALID_STATE);
+        return (what == ADU_CHECK_JOIN) ? ESP_OK
+                                        : refuse(why, "busy", ESP_ERR_INVALID_STATE);
     }
 
     adu_unlock();
@@ -446,10 +461,29 @@ esp_err_t addon_update_start(void)
     return ESP_OK;
 }
 
+bool addon_update_installing(void)
+{
+    bool writing;
+
+    if (!ADU->inited)
+    {
+        return false;
+    }
+
+    adu_lock();
+    writing = ADU->job.active && ADU->job.state == ADDON_UPDATE_JOB_INSTALLING;
+    adu_unlock();
+    return writing;
+}
+
 esp_err_t addon_update_stop(void)
 {
+    /* 2026-12-30: the flags under the lock, so the job's look before
+       `installing` (also under it) sees them or has already gone on */
+    adu_lock();
     ADU->stopped = true;
     ADU->abort = true;
+    adu_unlock();
 
     /* a job that is already writing the package is finished, never cut off
        (2026-12-30): before `installing` it ends `aborted` by itself; once
@@ -457,9 +491,7 @@ esp_err_t addon_update_stop(void)
        ms of flash work), 20 s at the most */
     for (int i = 0; i < ADU_STOP_WAIT_MS / 100; i++)
     {
-        bool writing = ADU->job.active && ADU->job.state == ADDON_UPDATE_JOB_INSTALLING;
-
-        if (!writing)
+        if (!addon_update_installing())
         {
             break;
         }

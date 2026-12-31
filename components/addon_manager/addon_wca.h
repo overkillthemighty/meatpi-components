@@ -146,6 +146,13 @@ const char *addon_wca_want_check(const addon_manifest_t *man,
                                  const addon_install_opts_t *o, char *buf,
                                  size_t cap);
 
+/** 2026-12-30 (addon_wca_check.c): the version the add-on's folder holds now
+ *  (@p held, "" none) against what an update started from
+ *  (@p o->want_from, NULL: no check): NULL when it is the same, else the 409
+ *  sentence (ADDON_WCA_FMT_CHANGED) in @p buf. */
+const char *addon_wca_from_check(const addon_install_opts_t *o, const char *held,
+                                 char *buf, size_t cap);
+
 /* ---- what the install route says and does (pure, tested) --------------- */
 
 /* the refusals of POST /api/addons/install that are not the package's */
@@ -175,6 +182,9 @@ const char *addon_wca_want_check(const addon_manifest_t *man,
     "the package asks for other permissions than the release list says"
 #define ADDON_WCA_ERR_RESERVED "manifest.json: the id install is reserved"
 #define ADDON_WCA_ERR_MANIFEST "manifest.json: " /* + the manifest's sentence */
+/* the add-on is not the version the update was checked against (2026-12-30) */
+#define ADDON_WCA_FMT_CHANGED \
+    "the add-on changed while the update was fetched (it was %s, it is now %s)"
 #define ADDON_WCA_FMT_BIG "the package is larger than %u KB"
 /* 2026-12-29: a slot whose folder an upgrade replaced; + the new version */
 #define ADDON_WCA_FMT_REPLACED "updated to %s: restart the WiCAN to start it"

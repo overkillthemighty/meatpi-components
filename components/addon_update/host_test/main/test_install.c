@@ -399,6 +399,8 @@ void test_install_sentences(void)
           "add-on downloads wait for WiFi: the device is on mobile data" },
         { "insufficient_ram", 409, "not enough free memory for a secure download right now" },
         { "no_memory", 409, "not enough free external memory to hold the package right now" },
+        { "changed", 409, "the add-on was changed by something else while the update was "
+                          "fetched: nothing was overwritten" },
         { "no_job", 409, "no add-on install is running" },
         { "too_late", 409, "the package is being installed and can no longer be stopped" },
         { "bad_request", 400, "bad request" },

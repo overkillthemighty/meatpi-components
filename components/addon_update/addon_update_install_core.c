@@ -249,6 +249,12 @@ bool adu_fetch_retryable(const char *code)
 const char *adu_install_refusal_code(const char *sentence)
 {
     if (sentence != NULL &&
+        strncmp(sentence, "the add-on changed while the update", 35) == 0)
+    {
+        return "changed";       /* addon_manager's 409: another version is there now */
+    }
+
+    if (sentence != NULL &&
         ((strncmp(sentence, "the package is ", 15) == 0 &&
           strstr(sentence, ", the release list says ") != NULL) ||
          strncmp(sentence, "the package asks for other permissions", 38) == 0))
@@ -257,6 +263,75 @@ const char *adu_install_refusal_code(const char *sentence)
     }
 
     return "install_refused";
+}
+
+/* ---- the job's decisions --------------------------------------------------------- */
+
+adu_check_request_t adu_check_request(bool job_active, bool job_install,
+                                      bool job_checking)
+{
+    if (!job_active)
+    {
+        return ADU_CHECK_START;
+    }
+
+    return (job_checking && !job_install) ? ADU_CHECK_JOIN : ADU_CHECK_BUSY;
+}
+
+bool adu_stopped_cmd_ends_job(bool cmd_is_install, uint32_t cmd_job_id,
+                              bool job_active, bool job_install, uint32_t job_id)
+{
+    return cmd_is_install && job_active && job_install && cmd_job_id == job_id;
+}
+
+const char *adu_resolve_failure_code(bool installed, bool plan_ok,
+                                     const char *plan_code)
+{
+    if (!installed)
+    {
+        return "unknown_addon";
+    }
+
+    return (!plan_ok && plan_code != NULL && plan_code[0] != '\0') ? plan_code
+                                                                   : "up_to_date";
+}
+
+adu_attempt_next_t adu_attempt_next(const char *code, int attempt, int attempts,
+                                    bool stop_wanted)
+{
+    if (!adu_fetch_retryable(code) || attempt >= attempts)
+    {
+        return ADU_ATTEMPT_DONE;
+    }
+
+    return stop_wanted ? ADU_ATTEMPT_ABORT : ADU_ATTEMPT_RETRY;
+}
+
+void adu_length_detail(int64_t content_length, uint32_t size, char *out, size_t cap)
+{
+    if (content_length < 0)
+    {
+        snprintf(out, cap, "the server did not send the size of the package, "
+                 "the release list says %lu bytes", (unsigned long)size);
+        return;
+    }
+
+    snprintf(out, cap, "the server says %lld bytes, the release list says %lu",
+             (long long)content_length, (unsigned long)size);
+}
+
+adu_parse_rc_t adu_list_replace(adu_list_t *held, adu_list_t *scratch,
+                                const char *json, size_t len,
+                                const char *device_type, char *why, size_t cap)
+{
+    adu_parse_rc_t rc = adu_list_parse(json, len, device_type, scratch, why, cap);
+
+    if (rc == ADU_PARSE_OK)
+    {
+        *held = *scratch;
+    }
+
+    return rc;
 }
 
 /* ---- words ------------------------------------------------------------------------- */
@@ -317,6 +392,9 @@ const char *adu_code_text(const char *code)
         { "cellular_blocked", "add-on downloads wait for WiFi: the device is on mobile data" },
         { "insufficient_ram", "not enough free memory for a secure download right now" },
         { "no_memory", "not enough free external memory to hold the package right now" },
+        { "changed",
+          "the add-on was changed by something else while the update was fetched: "
+          "nothing was overwritten" },
         { "no_job", "no add-on install is running" },
         { "too_late", "the package is being installed and can no longer be stopped" },
         { "bad_request", "bad request" },

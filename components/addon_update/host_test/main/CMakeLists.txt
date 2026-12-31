@@ -12,6 +12,7 @@ idf_component_register(
          "test_list_bounds.c"
          "test_select.c"
          "test_install.c"
+         "test_job.c"
          "${comp_dir}/addon_update_core.c"
          "${comp_dir}/addon_update_list.c"
          "${comp_dir}/addon_update_install_core.c"

@@ -71,6 +71,13 @@ void test_install_verify(void);
 void test_install_failure_words(void);
 void test_install_sentences(void);
 void test_install_arg_rules(void);
+void test_job_check_request(void);          /* test_job.c */
+void test_job_stopped_cmd(void);
+void test_job_resolve_failure_code(void);
+void test_job_attempt_next(void);
+void test_job_length_detail(void);
+void test_job_list_replace(void);
+void test_job_changed_code(void);
 
 void setUp(void)
 {
@@ -517,5 +524,12 @@ void app_main(void)
     RUN_TEST(test_install_failure_words);
     RUN_TEST(test_install_sentences);
     RUN_TEST(test_install_arg_rules);
+    RUN_TEST(test_job_check_request);
+    RUN_TEST(test_job_stopped_cmd);
+    RUN_TEST(test_job_resolve_failure_code);
+    RUN_TEST(test_job_attempt_next);
+    RUN_TEST(test_job_length_detail);
+    RUN_TEST(test_job_list_replace);
+    RUN_TEST(test_job_changed_code);
     UNITY_END();
 }

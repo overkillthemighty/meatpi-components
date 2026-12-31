@@ -214,3 +214,20 @@ const char *addon_wca_want_check(const addon_manifest_t *man,
 
     return NULL;
 }
+
+/* 2026-12-30: an update checked one version of the add-on and finds another
+   in the folder by the time it installs (a manual .wca install, an uninstall
+   and a new install): it does not overwrite it */
+const char *addon_wca_from_check(const addon_install_opts_t *o, const char *held,
+                                 char *buf, size_t cap)
+{
+    if (o == NULL || o->want_from == NULL || strcmp(o->want_from, held) == 0)
+    {
+        return NULL;
+    }
+
+    snprintf(buf, cap, ADDON_WCA_FMT_CHANGED,
+             (o->want_from[0] != '\0') ? o->want_from : "none",
+             (held[0] != '\0') ? held : "none");
+    return buf;
+}

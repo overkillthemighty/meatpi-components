@@ -761,6 +761,7 @@ to PSRAM).
 | `addon_manager_stop()` | every add-on stopped (sleep); the task looks at its inbox between callbacks and between starts, so it waits 3 s at most (a main file runs 2 s at most, a callback gets no grace while a stop waits); from `ext_manager_stop()` |
 | `addon_manager_list(out, max)` | a copy of the add-ons' state (`addon_info_t`; since 2026-12-30 with `installed_version_pending`: the version of a package installed this boot that waits for a restart, from the `replaced` mark of an upgrade, "" when none); any task |
 | `addon_manager_install_buffer(pkg, len, opts, result)` | install a `.wca` package that is already in memory, through the route's own flow (2026-12-30; "Install from a buffer" below); `addon_install_buffer.c` |
+| `addon_manager_install_busy()` | an install is running or claimed (the composition root's restart hold asks it; 2026-12-30) |
 | `addon_manager_package_max()` | the largest package, 204800 bytes (`ADDON_WCA_MAX`) |
 | `addon_manager_perms_parse(names, n, out, why, cap)` | permission names into an `addon_perms_t`, with the manifest's table and sentences (2026-12-30; pure, `addon_perm_core.c`) |
 | `addon_manager_perms_added(old, neu, names_out, cap)` | how many permissions the new set has that the old one does not cover, and their names, comma separated (2026-12-30; pure) |
@@ -1282,7 +1283,10 @@ before, status for status and sentence for sentence.
 ```c
 typedef struct { const char *want_id; const char *want_version;
                  const addon_perms_t *want_perms;  /* NULL: no check */
-                 const char *who; } addon_install_opts_t;
+                 const char *who;
+                 bool by_device;        /* logged via the device, not HTTP */
+                 const char *want_from; /* NULL: no check; else the version the
+                                           folder holds now, "" none */ } addon_install_opts_t;
 typedef struct { int status; char error[192]; char id[16]; char version[16];
                  char name[32]; char from[16]; bool upgrade;
                  bool settings_kept; } addon_install_result_t;
@@ -1308,6 +1312,13 @@ size_t addon_manager_package_max(void);          /* 204800 */
   permissions than the release list says` (the two sets must be equal as grants,
   see below; the id and version are judged first). The check is
   `addon_wca_want_check()` in `addon_wca_check.c` (pure).
+- `want_from` (2026-12-30, review of the add-on update checker): when set, the
+  version the add-on's folder holds is compared with it under the folder lock,
+  just before the swap; another version (or none, or one where none was) refuses
+  with `409 the add-on changed while the update was fetched (it was X, it is now
+  Y)` and nothing is overwritten (`addon_wca_from_check()`, pure). `by_device`
+  writes the audit record via the device instead of via HTTP (the update job is
+  not a request); the HTTP route leaves it false.
 - The security-log record is the route's (`<id> installed|upgraded <version>`,
   over `http`); its actor is `o->who` ("" for NULL). The route passes the peer's
   address as before.
@@ -1401,7 +1412,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (225 tests, under AddressSanitizer and
+`host_test/` (226 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1684,7 +1695,7 @@ implications (`ble.scan` and `ble.connect` cover `ble.state`, not each other; a 
 new id named alone, `serial` alone when the new set has both), a cut or NULL or zero-size output, and
 `addon_perms_same()`.
 
-The install from a buffer (2026-12-30, `test_install_buffer.c`, 10 tests): the manifest `firmware` field with
+The install from a buffer (2026-12-30, `test_install_buffer.c`, 11 tests; the last, `test_install_from_check`, is from the review of the update checker): the manifest `firmware` field with
 a pre-release (`>=6.0.0-beta.1929` against 6.0.0-beta.1928, 1929, 1930, 6.0.0, 6.0.1, 6.1.0-alfa.1, 5.9.9,
 6.0.0-alfa.99999 and a git-describe tail; the alfa and beta orders; N as a number; `>=6.0.0` and the empty
 field unchanged; an unparsable running version as 0.0.0; 17 forms refused as `FW_FORM` and the two sentences
@@ -1692,5 +1703,6 @@ word for word); the check of the id, version and permissions against a release l
 each mismatch with its exact sentence, the id and version judged before the permissions, fewer or more
 permissions either way, the ble and serial implications); and a package fed to the reader in 1 KB pieces
 with the check at the manifest's end: a mismatch stops it after `manifest.json`, with no other file begun.
+`addon_wca_from_check()` (`want_from`, checked under the folder lock in `place()`): no options or no `want_from` check nothing; the version the update started from, or none for a new install, passes; a manual install, an uninstall, a new install and a downgrade in between each refuse with `the add-on changed while the update was fetched (it was X, it is now Y)`, 409, `none` for no folder. `by_device` logs the install via the device (the update job) instead of via HTTP; `addon_manager_install_busy()` is the restart hold's question. Glue, device.
 `addon_manager_firmware_ok()` (2 tests): a bare `min_fw` against beta builds, a release, a higher number, the strict pre-release order, a git-describe tail; NULL, empty, a `>=` form, `6.0`, `rc.1`, a NULL or unparsable running version and a `min_fw` over 47 characters.
 The staging, the swap, the folder lock and the audit record are glue and run on the device.

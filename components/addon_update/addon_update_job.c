@@ -56,6 +56,7 @@ typedef struct
     uint32_t job_id;
     char     id[ADDON_ID_LEN];
     char     version[ADDON_VERSION_LEN];   /**< as asked, "" = the offered one   */
+    char     from[ADDON_VERSION_LEN];      /**< the installed version the request saw */
     char     confirm[ADU_CONFIRM_LEN];
     uint32_t flags;
     adu_release_t rel;                     /**< the release to install            */
@@ -233,7 +234,10 @@ static bool resolve_again(job_ctx_t *c)
 
     adu_lock();
 
-    if (!ADU->list_valid)
+    /* a read that failed is not a read: a yank must beat the list held from
+       before (2026-12-30), so the install needs this read to succeed (an
+       unchanged list, the ETag answer, counts as read) */
+    if (!o.ok || !ADU->list_valid)
     {
         const char *code = !o.ok ? o.error
                                  : (ADU->list_state == ADU_LIST_NO_LIST) ? "no_list"
@@ -273,7 +277,7 @@ static bool resolve_again(job_ctx_t *c)
             snprintf(detail, sizeof(detail), "needs firmware %s", plan.needs_fw);
         }
 
-        fail((plan.ok || inst == NULL) ? "up_to_date" : plan.code, detail);
+        fail(adu_resolve_failure_code(inst != NULL, plan.ok, plan.code), detail);
         return false;
     }
 
@@ -324,6 +328,8 @@ static bool stage_and_install(const job_ctx_t *c, uint8_t *buf)
         .want_version = c->rel.version,
         .want_perms = &c->rel.perms,
         .who = "addon_update",
+        .by_device = true,              /* the job's own record, not a request's */
+        .want_from = c->from,           /* 2026-12-30: not over another version  */
     };
     addon_install_result_t ir;
     const char *bad;
@@ -361,13 +367,22 @@ static bool stage_and_install(const job_ctx_t *c, uint8_t *buf)
         return false;
     }
 
-    /* the last place to stop: after this the package is written */
+    /* the last place to stop: after this the package is written. Under the
+       lock, so the sleep stop (which sets its flags under it) and a firmware
+       job that began since the first look cannot slip past (2026-12-30) */
     adu_lock();
 
     if (stop_wanted())
     {
         adu_unlock();
         aborted();
+        return false;
+    }
+
+    if (adu_firmware_busy())
+    {
+        adu_unlock();
+        fail("busy_firmware", "a firmware job began while the package was fetched");
         return false;
     }
 
@@ -388,6 +403,14 @@ static bool stage_and_install(const job_ctx_t *c, uint8_t *buf)
     return true;
 }
 
+/** The restart, on a task of its own with an internal stack (2026-12-30). */
+static void restart_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(ADU_RESTART_DELAY_MS));
+    restart_tracker_restart(RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE,
+                            RESTART_TRACKER_SOURCE_UNKNOWN, (uint32_t)(uintptr_t)arg);
+}
+
 void adu_run_install(const adu_cmd_t *cmd)
 {
     static job_ctx_t c EXT_RAM_BSS_ATTR;            /* the task's alone */
@@ -406,6 +429,7 @@ void adu_run_install(const adu_cmd_t *cmd)
     c.flags = ADU->job.flags;
     snprintf(c.id, sizeof(c.id), "%s", ADU->job.addon);
     snprintf(c.confirm, sizeof(c.confirm), "%s", ADU->job.confirm);
+    snprintf(c.from, sizeof(c.from), "%s", ADU->job.from);
     /* pinned to the release the request resolved to: the list is judged again
        for THAT version (withdrawn? firmware? channel?), a newer one that
        appeared meanwhile is not installed unconfirmed */
@@ -458,8 +482,27 @@ void adu_run_install(const adu_cmd_t *cmd)
     if (installed && (c.flags & ADDON_UPDATE_FLAG_RESTART) != 0U)
     {
         ESP_LOGI(TAG, "restarting in %d ms to start %s", ADU_RESTART_DELAY_MS, c.id);
-        vTaskDelay(pdMS_TO_TICKS(ADU_RESTART_DELAY_MS));
-        restart_tracker_restart(RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE,
-                                RESTART_TRACKER_SOURCE_UNKNOWN, c.job_id);
+
+        /* internal: the restart runs the shutdown handlers (as fw_update does);
+           this task's stack is PSRAM (2026-12-30) */
+        if (xTaskCreate(restart_task, "adu_restart", 3072,
+                        (void *)(uintptr_t)c.job_id, 5, NULL) != pdPASS)
+        {
+            restart_task((void *)(uintptr_t)c.job_id);
+        }
+    }
+}
+
+void adu_drop_cmd(const adu_cmd_t *cmd)
+{
+    adu_lock();
+    bool ends = adu_stopped_cmd_ends_job(cmd->type == ADU_CMD_INSTALL, cmd->job_id,
+                                         ADU->job.active, ADU->job.install, ADU->job.id);
+
+    adu_unlock();
+
+    if (ends)
+    {
+        aborted();
     }
 }

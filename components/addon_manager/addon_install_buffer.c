@@ -79,6 +79,11 @@ static esp_err_t from_buffer(const uint8_t *pkg, size_t len,
     return err;
 }
 
+bool addon_manager_install_busy(void)
+{
+    return addon_install_busy();
+}
+
 esp_err_t addon_manager_install_buffer(const uint8_t *pkg, size_t len,
                                        const addon_install_opts_t *o,
                                        addon_install_result_t *r)

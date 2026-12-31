@@ -1732,6 +1732,13 @@ const PROTECT={
     if(w.enabled!==false&&n.enabled===false)pnote(o,1,"WiCAN stops checking for updates by itself.","A new version that fixes a security problem is shown only after you press Check now.");
     else if(w.enabled===false&&n.enabled!==false)pnote(o,0,"WiCAN checks for updates by itself again.","A new version is shown here and in Home Assistant. Nothing installs by itself.");
   },
+  /* addons_update (2026-12-30): its address decides where add-on code is downloaded from */
+  addons_update(w,n,o){
+    const was=w.base_url||"",now=n.base_url||"";
+    if(was===now)return;
+    if(now)pnote(o,1,"Add-on updates are read from "+hostOf(now)+".","Add-on code is downloaded from that server and installed on WiCAN. An add-on runs with the permissions you confirm for it, and an update from a server you do not trust can read the car's data.");
+    else pnote(o,0,"Add-on updates use the address of the firmware updates again.","Add-on code is downloaded from the same place as firmware updates.");
+  },
 };
 /* a group of PROTECT in the list of changes since the last visit: "This group decides ..." */
 const PROTECT_GROUPS={
@@ -1747,6 +1754,7 @@ const PROTECT_GROUPS={
   mqtt_manager:"which MQTT broker WiCAN publishes to",
   ha_webhooks:"where the pushes to Home Assistant go",
   fw_update:"how WiCAN checks for updates, and developer mode",
+  addons_update:"where WiCAN downloads add-on code from",
 };
 /* the notes of what is staged. A group the device does not answer for adds
    nothing: its save fails a moment later and says why. */

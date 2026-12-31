@@ -89,8 +89,9 @@ or the check failed), `not_https`.
 | `addon_update_init()` | Log and settings descriptors, the two routes. No network. Runs in `ext_manager_init_late` (order 1010, after addon_manager's 1000). |
 | `addon_update_start()` | The task; the first check 150 s after the network is up (fw_update asks at 90 s), then every `check_interval_h` +-10 % (30 minutes after a failed one; 5 minutes after one that found a firmware job or upload running). Refuses (`ESP_ERR_INVALID_STATE`) when the settings did not apply. Runs in `ext_manager_start_late`. |
 | `addon_update_stop()` | Parks the task (`ext_manager_stop`, the sleep sequence): an install job still before `installing` ends `aborted`; one already installing is waited for (20 s at the most), never cut off. |
-| `addon_update_check_now(&id, why)` | A check on the task; a running check answers its id. Refusals: `busy`, `busy_firmware`, `no_network`, `no_source`, `not_https`. |
+| `addon_update_check_now(&id, why)` | A check on the task; a running check answers its id (an install job running is `busy`, 2026-12-30). Refusals: `busy`, `busy_firmware`, `no_network`, `no_source`, `not_https`. |
 | `addon_update_install(id, version, confirm_csv, flags, &out, why)` | Ask for an update of an INSTALLED add-on (2026-12-30). The synchronous refusals, in order, then the job is queued. `ESP_OK`: queued, the same job already running (its id), or `out.already`. `ESP_ERR_NOT_ALLOWED`: refused, `why` is the code. `flags`: `ADDON_UPDATE_FLAG_RESTART`, `ADDON_UPDATE_FLAG_DOWNGRADE`. |
+| `addon_update_installing()` | An install job is writing the package (state `installing`); main's restart hold waits for it (2026-12-30). Any task. |
 | `addon_update_abort(&job_id, why)` | Stops the install job before `installing`: `ESP_OK` (it ends `aborted`), `ESP_ERR_NOT_FOUND` `no_job`, `ESP_ERR_INVALID_STATE` `too_late`. |
 | `addon_update_status(*out)` | The snapshot (`addon_update_status_t`, 10112 B by `sizeof` on the host: keep it off task stacks). RAM only. |
 | `addon_update_set_source_provider(fn)` | The firmware updater's address, certificate set and channel (main's glue; `fw_update_get_source()`). |
@@ -140,7 +141,7 @@ confirmed fails `needs_confirm_permissions`.
 | `checking` | the path again (network, WiFi, no firmware job), the list read again (the ETag), the release resolved again for the version the request pinned (a withdrawal, a firmware too old or a changed channel is caught), the confirm again, memory | `failed` + code |
 | `downloading` | a PSRAM buffer of exactly `size`; Content-Length must equal it (`size_mismatch` + detail); more than `size` bytes stop the stream; the SHA-256 is computed as it arrives; three attempts, 3 s apart, for a transport failure or a 5xx; a refused certificate, a 4xx or a wrong length is final; `received`, `total`, `pct`, `attempt` | `failed`, `aborted` |
 | `verifying` | the received size, then the digest, against the list | `size_mismatch`, `sha256_mismatch` |
-| `installing` | `addon_manager_install_buffer` with the id, the version and the permissions the list gave (`who` `addon_update`: addon_manager writes the security-log record) | `install_refused` + `detail` (its sentence), `package_mismatch` (the package is not the release the list describes) |
+| `installing` | `addon_manager_install_buffer` with the id, the version and the permissions the list gave (`who` `addon_update`, `by_device`: addon_manager writes the security-log record via the device; `want_from` = the version the request saw: another version in the folder is `changed`, 409, nothing overwritten) | `install_refused` + `detail` (its sentence), `package_mismatch` (the package is not the release the list describes) |
 | `installed` | `restart_needed: true`: the new files start after a restart | |
 
 The job runs on the component's 12 KB PSRAM stack: addon_manager's install
@@ -152,8 +153,10 @@ is 409 `too_late`. The sleep stop is an abort in the same way and never cuts
 off a package being written (it waits for it, 20 s at the most). The job holds
 the device awake (`sleep_manager_hold`) while it runs.
 
-`restart:true` calls `restart_tracker_restart()` 1.5 s after `installed`, with
-the planned reason `addon_update` (value 15, appended to restart_tracker's
+`restart:true` starts a short-lived restart task with an internal stack (3 KB,
+as fw_update's) that waits 1.5 s and calls `restart_tracker_restart()` after
+`installed`, so the shutdown handlers do not run on the PSRAM stack; with the
+planned reason `addon_update` (value 15, appended to restart_tracker's
 enum). Without it the user restarts. A downgrade only with a NAMED older
 version and `allow_downgrade:true` (else 409 `downgrade`); a withdrawn release
 is never a rollback target.
@@ -161,6 +164,35 @@ is never a rollback target.
 **The last result** of each add-on (id, from, to, state, error, detail, time)
 is kept in RAM for this boot and shown as `installed[].last_result` and in
 the `job` while it is the latest.
+
+**After review (2026-12-30).** What the independent review of the install job
+found, and what was done:
+
+- A restart never cuts an install: main's restart hold (`main_glue_addon_install_hold()`)
+  names `an add-on is being installed` while `addon_manager_install_busy()` (a
+  `.wca` upload or the job's own install) or `addon_update_installing()` is
+  true, so every restart, the firmware update's reboot included, waits for it
+  (the hold's 90 s at the most). The job also looks at the busy provider again
+  under the lock just before `installing`; a firmware job that began meanwhile
+  ends it `busy_firmware`. fw_update itself is not changed: its reboot already
+  respects the hold.
+- The sleep stop sets its flags under the lock, the job looks at them under
+  the same lock before `installing`: either the job has gone on (the stop
+  waits for it) or it ends `aborted`.
+- A command taken from the queue while the service is stopping ends its
+  install job `aborted` (`adu_drop_cmd`), it does not leave the job active.
+- A check request while an install job runs, in any of its steps, is 409 `busy`.
+- Codes: an add-on uninstalled after the request is `unknown_addon` (not
+  `up_to_date`); an abort during the 3 s pause between download attempts is
+  `aborted`; a download with no Content-Length says that the server did not
+  send the size; an add-on that is another version in the folder than the
+  update started from is `changed`. addon_manager checks that under the folder
+  lock, right before the swap.
+- A refused list (`list_invalid`, `list_wrong_device`, `too_large`) leaves the
+  last good list and its ETag in place: it is parsed into a scratch list of the
+  task's own (a second 43 KB PSRAM object) and copied over only when accepted
+  (`adu_list_replace`). When the held list came from another address than the
+  one asked now, it is dropped.
 
 ## Settings (`addons_update`, version 1, reboot-to-apply)
 
@@ -183,10 +215,10 @@ The section is `addons_update`, not `addon_update`: addon_manager owns
 | `addon_update.c` | lifecycle, the task (12 KB PSRAM stack: the TLS handshake and the parse run on it), the command queue, the one state object (PSRAM, under the lock), the schedule with jitter, the sleep hold, the providers, the ext_manager pack |
 | `addon_update_check.c` | the check runner on the task: the source, the fetch, the parse into the view, the schedule after it; `adu_refresh_list()` is that work without a job (the install job reads the list again with it) |
 | `addon_update_api.c` | `addon_update_install()` and `addon_update_abort()`: the synchronous refusals in order, then the job is created and queued |
-| `addon_update_job.c` | the install job on the task: checking, downloading, verifying, installing, the end states, the restart, the last result per add-on |
+| `addon_update_job.c` | the install job on the task: checking, downloading, verifying, installing, the end states, the restart (a task of its own), the last result per add-on, the command dropped by a stop |
 | `addon_update_download.c` | the package GET into a PSRAM buffer of exactly the listed size with an incremental SHA-256 (PSA), three attempts, the abort between chunks |
 | `addon_update_fetch.c` | the list with its ETag into a PSRAM buffer of at most 48 KB through `http_client_manager_stream`: https only, a 5xx asked once more, a refused certificate named (the pattern of `fw_update_fetch.c`) |
-| `addon_update_core.c/.h`, `addon_update_list.c`, `addon_update_install_core.c` | PURE, host-tested: the version grammar and order, channel visibility, the source rule, the list's address, how a check ended (404 = `no_list`, ok), the permission-name sets, the HA summary text; the bounded parse and the selection; and for the install what a request is about (`adu_install_resolve`), the permission confirm (`adu_confirm_check`), the memory rules, the digest check, which failures are asked again, how addon_manager's refusal is named, the sentences and statuses of the codes and of the 400s |
+| `addon_update_core.c/.h`, `addon_update_list.c`, `addon_update_install_core.c` | PURE, host-tested: the version grammar and order, channel visibility, the source rule, the list's address, how a check ended (404 = `no_list`, ok), the permission-name sets, the HA summary text; the bounded parse and the selection; and for the install what a request is about (`adu_install_resolve`), the permission confirm (`adu_confirm_check`), the memory rules, the digest check, which failures are asked again, how addon_manager's refusal is named, the sentences and statuses of the codes and of the 400s; the job's decisions (a check request beside an install, a command taken while stopping, the code after resolving again, what a download attempt leads to, the Content-Length detail, the list swap) |
 | `addon_update_status.c` | the snapshot: every installed add-on (from `addon_manager_list()`) against the list |
 | `addon_update_ha.c` | `addon_update_ha_summary()`: the three HA keys' values, from the snapshot (RAM only) |
 | `addon_update_settings.c`, `addon_update_http.c`, `addon_update_cli.c` | the standard's set |
@@ -209,6 +241,7 @@ main wires three providers (`main_glue_addon.c`, `main_glue_wire_addon_update()`
 |---|---|---|
 | the task stack | PSRAM static | 12288 B (headroom to be audited, `stackaudit`). The spec said 10 KB; the client's handshake wants 8 KB or more and the parse sits on top |
 | the list view (`adu_list_t`: 32 add-ons, 64 releases) | PSRAM static | 43.5 KB (a release 540 B) |
+| the scratch list a new list is parsed into (2026-12-30, `take_list`) | PSRAM static | 43.5 KB, the task's alone (a refused list leaves the held one) |
 | the snapshot in the HTTP handler, the console and the event | PSRAM static, one each | 10112 B (`addon_update_status_t`, `sizeof` on the host: the last results are in it) |
 | the last result of each add-on | PSRAM static (in the state) | 8 x 288 B |
 | the package staging buffer | PSRAM heap, during a job | exactly the listed size, at most 200 KB; refused unless the largest free block is size + 256 KB |
@@ -244,7 +277,7 @@ characters) from `addon_update_ha_summary()`; only installed add-ons count.
 
 ## Tests
 
-`host_test/` (43 Unity tests, under AddressSanitizer and
+`host_test/` (50 Unity tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer; its README): the version grammar and order, the
 channels, the https and base-URL rules, the list's address and the notes
 address, the source rule (the firmware updater's or an own one, the channel
@@ -271,9 +304,21 @@ unknown); the digest (a known SHA-256, `size_mismatch` before
 `sha256_mismatch`, upper case refused); which failures are asked again;
 addon_manager's real refusal sentences named `package_mismatch`; every
 sentence of every code and the 400s that name their field; the id, version and
-permission-name rules of the body. The device-only parts (the task, the
+permission-name rules of the body. The job's decisions (7 tests, `test_job.c`,
+from the review): a check request with no job, a check running and an install
+in each state (joined only for a check); a command taken while stopping (an
+install of its own job ends it, a check, an older or newer job, no job and a
+check job end nothing); the code after resolving again (an uninstalled add-on
+`unknown_addon` whatever the plan says, the plan's code, `up_to_date`); the
+download after an attempt (a retry until the last attempt, a stop before the
+pause is an abort, on the last attempt and for a final code the failure
+stands); the Content-Length detail (-1 and any negative say the server did
+not send the size, a number, 0, a size over 4 GB, a short buffer); the list
+swap (nothing held and refused, taken, each refusal keeps the good one, the
+next good one replaces it whole); `changed` named from addon_manager's real
+sentence, its text and status. The device-only parts (the task, the
 download, the PSA digest, the route) are covered by the build and by the
 device checks u2 to u9 and u11 of the spec. restart_tracker's suite checks
 the new planned reason (value 15, `addon_update`, `invalid` moved to 16).
 addon_manager's own suite has the matching 2 tests of
-`addon_manager_firmware_ok()` (225 there).
+`addon_manager_firmware_ok()` (226 there, with the `want_from` check).

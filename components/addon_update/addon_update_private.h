@@ -223,6 +223,9 @@ void adu_refresh_list(adu_outcome_t *o);
 /* ---- the install job (addon_update_job.c), on the task -------------------------- */
 
 void adu_run_install(const adu_cmd_t *cmd);
+/** A command taken while the service is stopping: an install's job ends
+ *  `aborted` (nothing else would end it). */
+void adu_drop_cmd(const adu_cmd_t *cmd);
 /** Remember how an install ended (under the lock). */
 void adu_result_put(const char *id, const char *from, const char *to,
                     addon_update_job_state_t state, const char *error,

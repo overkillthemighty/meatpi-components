@@ -58,6 +58,15 @@ network. Under AddressSanitizer and UndefinedBehaviorSanitizer.
   sentences named `package_mismatch` or `install_refused`; the sentence and
   status of every code and the 400 sentences that name their field; the id,
   version and permission-name rules of the body.
+- the job's decisions (`test_job.c`, 7 tests, 2026-12-30, from the review of
+  the install job): a check request beside no job, a check and an install (an
+  install is `busy` in every state); a command taken while stopping (only an
+  install of its own job ends it); the code after resolving again
+  (`unknown_addon` for an uninstalled add-on); what a download attempt leads
+  to (retry, abort in the pause, the last attempt, final codes); the
+  Content-Length detail (none sent, a number, 0, over 4 GB, a short buffer);
+  the list swap (a refused list leaves the good one, in each refusal);
+  `changed` from addon_manager's real sentence with its text and status 409.
 
 Run: `bash tools/run_host_tests.sh addon_update`.
-Expected: Unity `43 Tests 0 Failures 0 Ignored`.
+Expected: Unity `50 Tests 0 Failures 0 Ignored`.

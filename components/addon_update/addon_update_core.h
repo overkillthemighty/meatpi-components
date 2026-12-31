@@ -384,6 +384,57 @@ bool adu_fetch_retryable(const char *code);
  *  else `install_refused`. */
 const char *adu_install_refusal_code(const char *sentence);
 
+/* ---- the job's decisions, pure (2026-12-30, review of the install job) ------------ */
+
+/** What a check request does when a job may be running: start one, join the
+ *  running check, or answer busy (an install is running, even in its own
+ *  `checking` step: the job is not a check's to share). */
+typedef enum
+{
+    ADU_CHECK_START = 0,
+    ADU_CHECK_JOIN,
+    ADU_CHECK_BUSY,
+} adu_check_request_t;
+
+adu_check_request_t adu_check_request(bool job_active, bool job_install,
+                                      bool job_checking);
+
+/** A command taken from the queue while the service is stopping (the sleep):
+ *  true when it must end the job it belongs to (`aborted`), because the job
+ *  was made when the install was accepted and nobody else will end it. A
+ *  check has no job yet; a command of an older or another job ends nothing. */
+bool adu_stopped_cmd_ends_job(bool cmd_is_install, uint32_t cmd_job_id,
+                              bool job_active, bool job_install, uint32_t job_id);
+
+/** The code of an install job that could not go on after resolving again:
+ *  `unknown_addon` when the add-on is no longer installed, else the plan's
+ *  code when the plan refused, else `up_to_date`. */
+const char *adu_resolve_failure_code(bool installed, bool plan_ok,
+                                     const char *plan_code);
+
+/** What the download does after an attempt ended with @p code ("" fine). */
+typedef enum
+{
+    ADU_ATTEMPT_DONE = 0,     /**< no more attempts: the code stands              */
+    ADU_ATTEMPT_RETRY,        /**< another attempt after the pause                */
+    ADU_ATTEMPT_ABORT,        /**< an abort or the sleep stop: end `aborted`      */
+} adu_attempt_next_t;
+
+adu_attempt_next_t adu_attempt_next(const char *code, int attempt, int attempts,
+                                    bool stop_wanted);
+
+/** The detail of a download whose Content-Length is not the listed size: the
+ *  server did not send one (chunked, -1) or says another number. */
+void adu_length_detail(int64_t content_length, uint32_t size, char *out, size_t cap);
+
+/** A list read from the network: parsed into @p scratch and, only when it is
+ *  accepted, copied over @p held. A refused list (`list_invalid`,
+ *  `list_wrong_device`, ...) leaves the last good one as it was. Returns the
+ *  parse's verdict; @p why as adu_list_parse(). */
+adu_parse_rc_t adu_list_replace(adu_list_t *held, adu_list_t *scratch,
+                                const char *json, size_t len,
+                                const char *device_type, char *why, size_t cap);
+
 /** The HTTP status of a refusal code: 404 for unknown_addon, unknown_version,
  *  not_visible and yanked; 400 bad_request; else 409. */
 int adu_code_status(const char *code);

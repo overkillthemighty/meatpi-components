@@ -153,9 +153,7 @@ static void dl_verdict(const dl_sink_t *d, esp_err_t err,
     else if (d->bad_length)
     {
         snprintf(out->code, sizeof(out->code), "size_mismatch");
-        snprintf(out->detail, sizeof(out->detail),
-                 "the server says %lld bytes, the release list says %lu",
-                 (long long)d->length, (unsigned long)d->size);
+        adu_length_detail(d->length, d->size, out->detail, sizeof(out->detail));
     }
     else if (d->overflow)
     {
@@ -249,8 +247,23 @@ esp_err_t adu_download(const char *url, const char *cert_set, uint8_t *buf,
         ESP_LOGW(TAG, "package download, attempt %d of %d: %s (status %d)", attempt,
                  ADU_DL_ATTEMPTS, out->code, info.status_code);
 
-        if (!adu_fetch_retryable(out->code) || attempt == ADU_DL_ATTEMPTS ||
-            !retry_pause())
+        /* 2026-12-30: an abort in the pause is `aborted`, not the last
+           attempt's transport code */
+        adu_attempt_next_t next = adu_attempt_next(out->code, attempt, ADU_DL_ATTEMPTS,
+                                                   stop_wanted());
+
+        if (next == ADU_ATTEMPT_RETRY && !retry_pause())
+        {
+            next = ADU_ATTEMPT_ABORT;
+        }
+
+        if (next == ADU_ATTEMPT_ABORT)
+        {
+            snprintf(out->code, sizeof(out->code), "aborted");
+            out->detail[0] = '\0';
+        }
+
+        if (next != ADU_ATTEMPT_RETRY)
         {
             break;
         }

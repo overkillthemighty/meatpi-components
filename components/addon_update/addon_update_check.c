@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -55,19 +56,21 @@ static void settle(const adu_outcome_t *o)
                                 : (int64_t)ADU_RETRY_FAIL_S * 1000000);
 }
 
-/** The list into the view, under the lock. @p o receives the outcome. */
+/** The list into the view, under the lock. @p o receives the outcome. A refused
+ *  list leaves the last good one (and its ETag) as it was (2026-12-30): it is
+ *  parsed into a scratch list of the task's own first. */
 static void take_list(const adu_fetch_result_t *r, const adu_source_t *src,
                       adu_outcome_t *o)
 {
+    static adu_list_t scratch EXT_RAM_BSS_ATTR;     /* ~43 KB, the task's alone */
     char why[48];
-    adu_parse_rc_t rc = adu_list_parse(r->body, r->len, CONFIG_WICAN_DEVICE_TYPE,
-                                       &ADU->list, why, sizeof(why));
-
-    ADU->list_valid = rc == ADU_PARSE_OK;
-    ADU->list_dropped = ADU->list.dropped;
+    adu_parse_rc_t rc = adu_list_replace(&ADU->list, &scratch, r->body, r->len,
+                                         CONFIG_WICAN_DEVICE_TYPE, why, sizeof(why));
 
     if (rc == ADU_PARSE_OK)
     {
+        ADU->list_valid = true;
+        ADU->list_dropped = ADU->list.dropped;
         snprintf(ADU->etag, sizeof(ADU->etag), "%s", r->etag);
         snprintf(ADU->list_base, sizeof(ADU->list_base), "%s", src->base_url);
         adu_outcome_from_fetch("", o);
@@ -76,7 +79,15 @@ static void take_list(const adu_fetch_result_t *r, const adu_source_t *src,
         return;
     }
 
-    ADU->etag[0] = '\0';
+    if (strcmp(ADU->list_base, src->base_url) != 0)
+    {
+        /* the held list came from another address: it is not this server's */
+        memset(&ADU->list, 0, sizeof(ADU->list));
+        ADU->list_valid = false;
+        ADU->list_dropped = 0;
+        ADU->etag[0] = '\0';
+    }
+
     adu_outcome_from_fetch(adu_parse_code(rc), o);
     ESP_LOGW(TAG, "the add-on list was refused: %s (%s)", adu_parse_code(rc), why);
 }

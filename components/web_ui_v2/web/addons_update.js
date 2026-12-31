@@ -54,6 +54,7 @@ const CODE={
   size_mismatch:"the file is not the size the release list says",sha256_mismatch:"the download did not match its checksum",
   sha256_unavailable:"the checksum could not be computed",install_refused:"the add-on installer refused the package",
   package_mismatch:"the package is not the release the list describes",aborted:"cancelled",
+  changed:"the add-on was changed by something else while the update was fetched",
   cert_expired:"the server's certificate has expired, or WiCAN's clock runs ahead",
   cert_future:"the server's certificate is not valid yet by WiCAN's clock",
   cert_name:"the server's certificate is for another name",

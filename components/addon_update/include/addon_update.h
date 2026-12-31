@@ -184,9 +184,14 @@ esp_err_t addon_update_start(void);
 /** Parks the task (the sleep prepare hook). */
 esp_err_t addon_update_stop(void);
 
+/** An install job is writing the package (2026-12-30, state `installing`): the
+ *  composition root's restart hold waits for it. Any task. */
+bool addon_update_installing(void);
+
 /**
- * Ask for a check of the list now. ESP_OK: queued, or one is running (its
- * id). Refusals (@p why, ADDON_UPDATE_CODE_LEN, nullable): ESP_ERR_INVALID_STATE
+ * Ask for a check of the list now. ESP_OK: queued, or a check is running (its
+ * id; an install job running is `busy`, 2026-12-30). Refusals (@p why,
+ * ADDON_UPDATE_CODE_LEN, nullable): ESP_ERR_INVALID_STATE
  * `busy` (another job runs) or not started; ESP_ERR_NOT_ALLOWED `busy_firmware`
  * (a firmware job or upload runs), `no_network`, `no_source` (no address to
  * ask), `not_https` (the address is plain http); ESP_ERR_NO_MEM when the

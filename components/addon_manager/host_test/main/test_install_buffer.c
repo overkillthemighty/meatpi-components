@@ -158,17 +158,17 @@ void test_install_want_check_matches(void)
     addon_manifest_t m = manifest(MAN);
     const char *const names[] = { "values.read", "store", "publish", "serial" };
     addon_perms_t p = perms(names, 4);
-    addon_install_opts_t o = { "meshtastic", "0.1.5", &p, "addon_update" };
+    addon_install_opts_t o = { "meshtastic", "0.1.5", &p, "addon_update", false, NULL };
     char buf[192];
 
     TEST_ASSERT_NULL(addon_wca_want_check(&m, &o, buf, sizeof(buf)));
     TEST_ASSERT_NULL(addon_wca_want_check(&m, NULL, buf, sizeof(buf)));
 
-    addon_install_opts_t none = { NULL, NULL, NULL, NULL };
+    addon_install_opts_t none = { NULL, NULL, NULL, NULL, false, NULL };
 
     TEST_ASSERT_NULL(addon_wca_want_check(&m, &none, buf, sizeof(buf)));
 
-    addon_install_opts_t only_id = { "meshtastic", NULL, NULL, NULL };
+    addon_install_opts_t only_id = { "meshtastic", NULL, NULL, NULL, false, NULL };
 
     TEST_ASSERT_NULL(addon_wca_want_check(&m, &only_id, buf, sizeof(buf)));
 }
@@ -180,19 +180,19 @@ void test_install_want_check_refusals(void)
     addon_perms_t p = perms(names, 4);
     char buf[192];
 
-    addon_install_opts_t other_ver = { "meshtastic", "0.1.4", &p, "x" };
+    addon_install_opts_t other_ver = { "meshtastic", "0.1.4", &p, "x", false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(
         "the package is meshtastic 0.1.5, the release list says meshtastic 0.1.4",
         addon_wca_want_check(&m, &other_ver, buf, sizeof(buf)));
 
-    addon_install_opts_t other_id = { "ridgid", "0.1.5", &p, "x" };
+    addon_install_opts_t other_id = { "ridgid", "0.1.5", &p, "x", false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(
         "the package is meshtastic 0.1.5, the release list says ridgid 0.1.5",
         addon_wca_want_check(&m, &other_id, buf, sizeof(buf)));
 
-    addon_install_opts_t ver_only = { NULL, "0.2.0", NULL, NULL };
+    addon_install_opts_t ver_only = { NULL, "0.2.0", NULL, NULL, false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(
         "the package is meshtastic 0.1.5, the release list says meshtastic 0.2.0",
@@ -201,21 +201,21 @@ void test_install_want_check_refusals(void)
     /* the id and version are judged before the permissions */
     const char *const fewer[] = { "store" };
     addon_perms_t less = perms(fewer, 1);
-    addon_install_opts_t both = { "meshtastic", "9", &less, "x" };
+    addon_install_opts_t both = { "meshtastic", "9", &less, "x", false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(
         "the package is meshtastic 0.1.5, the release list says meshtastic 9",
         addon_wca_want_check(&m, &both, buf, sizeof(buf)));
 
     /* fewer or more permissions than the list says, either way */
-    addon_install_opts_t fewer_o = { "meshtastic", "0.1.5", &less, "x" };
+    addon_install_opts_t fewer_o = { "meshtastic", "0.1.5", &less, "x", false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(S_PERMS,
                              addon_wca_want_check(&m, &fewer_o, buf, sizeof(buf)));
 
     const char *const more[] = { "values.read", "store", "publish", "serial", "sd" };
     addon_perms_t extra = perms(more, 5);
-    addon_install_opts_t more_o = { "meshtastic", "0.1.5", &extra, "x" };
+    addon_install_opts_t more_o = { "meshtastic", "0.1.5", &extra, "x", false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(S_PERMS,
                              addon_wca_want_check(&m, &more_o, buf, sizeof(buf)));
@@ -225,7 +225,7 @@ void test_install_want_check_refusals(void)
 
     memset(&zero, 0, sizeof(zero));
 
-    addon_install_opts_t zero_o = { NULL, NULL, &zero, NULL };
+    addon_install_opts_t zero_o = { NULL, NULL, &zero, NULL, false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(S_PERMS,
                              addon_wca_want_check(&m, &zero_o, buf, sizeof(buf)));
@@ -238,7 +238,7 @@ void test_install_want_check_perm_implications(void)
                                   "\"permissions\":[\"ble.scan\"]}");
     const char *const spelled[] = { "ble.state", "ble.scan" };
     addon_perms_t p = perms(spelled, 2);
-    addon_install_opts_t o = { "a", "1", &p, NULL };
+    addon_install_opts_t o = { "a", "1", &p, NULL, false, NULL };
     char buf[192];
 
     TEST_ASSERT_NULL(addon_wca_want_check(&m, &o, buf, sizeof(buf)));
@@ -248,10 +248,45 @@ void test_install_want_check_perm_implications(void)
                                   "\"permissions\":[\"serial:1:2\"]}");
     const char *const any[] = { "serial" };
     addon_perms_t pa = perms(any, 1);
-    addon_install_opts_t oa = { "a", "1", &pa, NULL };
+    addon_install_opts_t oa = { "a", "1", &pa, NULL, false, NULL };
 
     TEST_ASSERT_EQUAL_STRING(S_PERMS, addon_wca_want_check(&s, &oa, buf,
                                                            sizeof(buf)));
+}
+
+/* 2026-12-30: an update does not overwrite a version it did not start from */
+void test_install_from_check(void)
+{
+    char buf[192];
+    addon_install_opts_t none = { NULL, NULL, NULL, NULL, false, NULL };
+    addon_install_opts_t from = { NULL, NULL, NULL, "addon_update", true, "0.1.4" };
+    addon_install_opts_t fresh = { NULL, NULL, NULL, "addon_update", true, "" };
+
+    /* no options, no want_from: nothing is checked */
+    TEST_ASSERT_NULL(addon_wca_from_check(NULL, "0.9.9", buf, sizeof(buf)));
+    TEST_ASSERT_NULL(addon_wca_from_check(&none, "0.9.9", buf, sizeof(buf)));
+
+    /* the folder still holds the version the update started from */
+    TEST_ASSERT_NULL(addon_wca_from_check(&from, "0.1.4", buf, sizeof(buf)));
+    TEST_ASSERT_NULL(addon_wca_from_check(&fresh, "", buf, sizeof(buf)));
+
+    /* a manual install put another version there */
+    TEST_ASSERT_EQUAL_STRING(
+        "the add-on changed while the update was fetched (it was 0.1.4, it is now 0.1.5)",
+        addon_wca_from_check(&from, "0.1.5", buf, sizeof(buf)));
+
+    /* an uninstall removed it */
+    TEST_ASSERT_EQUAL_STRING(
+        "the add-on changed while the update was fetched (it was 0.1.4, it is now none)",
+        addon_wca_from_check(&from, "", buf, sizeof(buf)));
+
+    /* a new install came where none was */
+    TEST_ASSERT_EQUAL_STRING(
+        "the add-on changed while the update was fetched (it was none, it is now 0.1.0)",
+        addon_wca_from_check(&fresh, "0.1.0", buf, sizeof(buf)));
+
+    /* a downgrade is a change too */
+    TEST_ASSERT_NOT_NULL(addon_wca_from_check(&from, "0.1.3", buf, sizeof(buf)));
 }
 
 /* ---- before any other file of the package is written ----------------------- */
@@ -373,12 +408,12 @@ void test_install_want_mismatch_stops_at_the_manifest(void)
     flow_t f = { 0 };
     const char *const names[] = { "values.read", "store", "publish", "serial" };
     addon_perms_t p = perms(names, 4);
-    addon_install_opts_t good = { "meshtastic", "0.1.5", &p, "addon_update" };
-    addon_install_opts_t bad_ver = { "meshtastic", "0.1.4", &p, "addon_update" };
-    addon_install_opts_t bad_id = { "other", "0.1.5", &p, "addon_update" };
+    addon_install_opts_t good = { "meshtastic", "0.1.5", &p, "addon_update", false, NULL };
+    addon_install_opts_t bad_ver = { "meshtastic", "0.1.4", &p, "addon_update", false, NULL };
+    addon_install_opts_t bad_id = { "other", "0.1.5", &p, "addon_update", false, NULL };
     const char *const fewer[] = { "store" };
     addon_perms_t less = perms(fewer, 1);
-    addon_install_opts_t bad_perm = { "meshtastic", "0.1.5", &less, "x" };
+    addon_install_opts_t bad_perm = { "meshtastic", "0.1.5", &less, "x", false, NULL };
 
     package();
 
