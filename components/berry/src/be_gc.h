@@ -74,6 +74,7 @@ void be_gc_fix(bvm *vm, bgcobject *obj);
 void be_gc_unfix(bvm *vm, bgcobject *obj);
 bbool be_gc_fix_set(bvm *vm, bgcobject *obj, bbool fix);
 void be_gc_collect(bvm *vm);
+bbool be_gc_halted(bvm *vm);  /* destructors run: no raise (2026-12-30) */
 void be_gc_auto(bvm *vm);
 
 #endif

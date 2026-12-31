@@ -298,7 +298,8 @@ typedef enum
  *  worked. False for a crash that was not stored (the budget is spent, or
  *  the NVS write failed): the acknowledgement of the stored report must then
  *  stand. Pure. */
-bool rt_report_is_current(rt_report_decision_t decision, bool store_ok);
+bool rt_report_is_current(rt_report_decision_t decision, bool store_ok,
+                          bool same_crash);
 
 uint32_t rt_report_crc(const rt_report_t *report);
 bool     rt_report_valid(const rt_report_t *report);

@@ -43,8 +43,13 @@
 #if defined(ESP_PLATFORM) && !defined(CONFIG_IDF_TARGET_LINUX)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_log.h"
+#include <stdbool.h>
 
 #define GUARDS 4
+
+/* the add-on and script tasks register at boot, perhaps at once */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* written by each guarded task for itself, read by the same task */
 static struct
@@ -57,25 +62,35 @@ void berry_port_cstack_guard(const void *floor)
 {
     const void *t = xTaskGetCurrentTaskHandle();
     int free_at = -1;
+    bool done = false;
 
-    for (int i = 0; i < GUARDS; i++)
+    portENTER_CRITICAL(&s_mux);
+
+    for (int i = 0; i < GUARDS && !done; i++)
     {
         if (s_guard[i].task == t)
         {
             s_guard[i].floor = (const char *)floor;
-            return;
+            done = true;
         }
-
-        if (free_at < 0 && s_guard[i].task == NULL)
+        else if (free_at < 0 && s_guard[i].task == NULL)
         {
             free_at = i;
         }
     }
 
-    if (free_at >= 0 && floor != NULL)
+    if (!done && free_at >= 0 && floor != NULL)
     {
         s_guard[free_at].floor = (const char *)floor;
         s_guard[free_at].task = t;
+        done = true;
+    }
+
+    portEXIT_CRITICAL(&s_mux);
+
+    if (!done && floor != NULL)
+    {
+        ESP_LOGW("berry", "C-stack guard: %d tasks are guarded already", GUARDS);
     }
 }
 

@@ -423,22 +423,27 @@ void test_report_text_of_what_was_not_recorded(void)
 void test_report_is_current_only_when_stored_or_the_same(void)
 {
     /* the same crash again: the stored report says it */
-    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_KEEP, false));
+    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_KEEP, false, false));
     /* stored, and the write worked */
-    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_STORE, true));
+    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_STORE, true, false));
     /* stored, and the write failed: the stored report is the old one */
-    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_STORE, false));
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_STORE, false, false));
     /* the budget is spent: the crash is not stored, the ack stands */
-    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, false));
-    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, true));
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, false, false));
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, true, false));
 
     /* through the decision: an unrelated crash with the budget spent */
     report(&s_stored, 0x42209640U, T0, false);
     report(&s_fresh, 0x42001234U, T0 + 60, false);
     TEST_ASSERT_FALSE(rt_report_is_current(
-        rt_report_decide(&s_stored, &s_fresh, 0), false));
+        rt_report_decide(&s_stored, &s_fresh, 0), false, false));
     /* and the same crash again, with no budget at all */
     report(&s_fresh, 0x42209640U, T0 + 60, false);
     TEST_ASSERT_TRUE(rt_report_is_current(
-        rt_report_decide(&s_stored, &s_fresh, 0), false));
+        rt_report_decide(&s_stored, &s_fresh, 0), false, true));
+    /* 2026-12-31: the same crash with news (the brake parked) and no budget:
+       not written, but the stored report is still this crash */
+    report(&s_fresh, 0x42209640U, T0 + 60, true);
+    TEST_ASSERT_EQUAL(RT_REPORT_NO_BUDGET, rt_report_decide(&s_stored, &s_fresh, 0));
+    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_NO_BUDGET, false, true));
 }

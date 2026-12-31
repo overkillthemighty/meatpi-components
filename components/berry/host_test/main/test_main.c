@@ -405,9 +405,16 @@ static void test_guard_source_deep(void)
 {
     char *src = nested("x = ", "(", 100000, "1");
 
+    be_gc_collect(s_vm);
+    size_t before = s_used;
+
     TEST_ASSERT_NOT_EQUAL_INT(-12345, run_deep(src));
     TEST_ASSERT_NOT_EQUAL_INT(0, s_deep_rc);
     free(src);
+    /* the raise goes through the lexer's error path: its buffer is freed
+       (2026-12-31, review of batch 1) */
+    be_gc_collect(s_vm);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(before + 256, s_used);
     TEST_ASSERT_EQUAL_INT(0, run("z = ((((2))))\n"));
     TEST_ASSERT_EQUAL_INT(2, gint("z"));
 }
@@ -415,17 +422,21 @@ static void test_guard_source_deep(void)
 /* a tostring() that recurses through str(): native into Berry, every level */
 static void test_guard_recursive_tostring(void)
 {
-    TEST_ASSERT_NOT_EQUAL_INT(0, run_deep("class n var c def tostring() return str(self.c) end end\n"
-                                          "var a = 1\n"
-                                          "for i: 1 .. 200000 var b = n() b.c = a a = b end\n"
-                                          "s = str(a)\n"));
+    TEST_ASSERT_NOT_EQUAL_INT(0, run_deep(
+        "class n var c def tostring() return str(self.c) end end\n"
+        "var a = 1\n"
+        "for i: 1 .. 200000 var b = n() b.c = a a = b end\n"
+        "s = str(a)\n"));
+    /* the GC still runs: no raise came out of a destructor (2026-12-31) */
+    TEST_ASSERT_FALSE(be_gc_halted(s_vm));
     TEST_ASSERT_EQUAL_INT(0, run("ok = 1\n"));
 }
 
 /* below the floor nothing is refused, and with no guard nothing is checked */
 static void test_guard_shallow_and_off(void)
 {
-    TEST_ASSERT_EQUAL_INT(0, run_deep("import json\nd = size(json.load('[[[[[[[[[[1]]]]]]]]]]'))\n"));
+    TEST_ASSERT_EQUAL_INT(0, run_deep(
+        "import json\nd = size(json.load('[[[[[[[[[[1]]]]]]]]]]'))\n"));
     TEST_ASSERT_EQUAL_INT(1, gint("d"));
     TEST_ASSERT_EQUAL_INT(0, berry_port_cstack_low());
 }

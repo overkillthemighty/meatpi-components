@@ -142,9 +142,13 @@ rt_report_decision_t rt_report_decide(const rt_report_t *stored,
     return (budget > 0U) ? RT_REPORT_STORE : RT_REPORT_NO_BUDGET;
 }
 
-bool rt_report_is_current(rt_report_decision_t decision, bool store_ok)
+bool rt_report_is_current(rt_report_decision_t decision, bool store_ok,
+                          bool same_crash)
 {
-    return decision == RT_REPORT_KEEP || (decision == RT_REPORT_STORE && store_ok);
+    /* the stored report is this crash: kept, written, or the same identity
+       whose news could not be written (2026-12-31, review of batch 1) */
+    return decision == RT_REPORT_KEEP || (decision == RT_REPORT_STORE && store_ok) ||
+           same_crash;
 }
 
 /* ---- the report for its readers ------------------------------------------------ */

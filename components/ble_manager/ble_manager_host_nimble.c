@@ -431,6 +431,9 @@ esp_err_t blm_gatt_stack_up(const char *dev_name)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "NimBLE host task not created");
+        /* 2026-12-31: the central's events were made in this pool: free
+           them first, as the normal teardown does */
+        blm_cen_events_down();
         nimble_port_deinit();
         return err;
     }

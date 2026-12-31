@@ -1078,7 +1078,9 @@ static void cond_expr(bparser *parser, bexpdesc *e)
  */
 static void sub_expr(bparser *parser, bexpdesc *e, int prio)
 {
-    BE_CSTACK_CHECK(parser->vm);    /* nested expressions recurse in C */
+    if (berry_port_cstack_low()) {  /* nested expressions recurse in C */
+        push_error(parser, "nesting too deep for the stack");  /* frees the lexer */
+    }
     bfuncinfo *finfo = parser->finfo;
     btokentype op = get_unary_op(parser);  /* check if first token in unary op */
     if (op != OP_NOT_UNARY) {  /* unary op found */
@@ -1808,7 +1810,9 @@ static void stmtlist(bparser *parser)
 
 static void block(bparser *parser, int type)
 {
-    BE_CSTACK_CHECK(parser->vm);    /* nested blocks recurse in C */
+    if (berry_port_cstack_low()) {  /* nested blocks recurse in C */
+        push_error(parser, "nesting too deep for the stack");  /* frees the lexer */
+    }
     bblockinfo binfo;
     begin_block(parser->finfo, &binfo, type);
     stmtlist(parser);

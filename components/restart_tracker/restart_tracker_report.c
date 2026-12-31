@@ -247,7 +247,10 @@ bool rt_report_boot(const rt_crash_note_t *note,
 
     /* 2026-12-30: the ack is dropped only for a crash whose report is the stored
        one (restart_tracker_report_core.c) */
-    return rt_report_is_current(decision, store_ok);
+    bool same = have && rt_report_valid(&stored) &&
+                rt_report_identity(&stored.note) == rt_report_identity(&fresh.note);
+
+    return rt_report_is_current(decision, store_ok, same);
 }
 
 esp_err_t restart_tracker_get_report(restart_tracker_report_t *out)

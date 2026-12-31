@@ -73,6 +73,13 @@ void be_gc_setsteprate(bvm *vm, int rate)
     vm->gc.threshold = next_threshold(vm->gc);
 }
 
+/* 2026-12-30 (the C-stack guard): destructors run, and a raise now would
+   leave the GC halted for good (destruct_white) */
+bbool be_gc_halted(bvm *vm)
+{
+    return (vm->gc.status & GC_HALT) != 0;
+}
+
 void be_gc_setpause(bvm *vm, int pause)
 {
     if (pause) {
