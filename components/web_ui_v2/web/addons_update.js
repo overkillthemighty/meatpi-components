@@ -68,7 +68,6 @@ const codeText=(c,detail)=>{
 const JOB={checking:"Checking the release list",downloading:"Downloading",verifying:"Checking the download",
   installing:"Installing",installed:"Installed",failed:"Failed",aborted:"Cancelled"};
 const ago=s=>s==null?"":s<90?s+" s ago":s<5400?Math.round(s/60)+" min ago":s<172800?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago";
-const resText=r=>r?"memory up to "+r.psram_kb+" KB, SD card up to "+r.sd_kb+" KB, processor use "+r.cpu:"";
 const dismissed=new Set();      /* job ids whose restart banner said Later */
 let cx=null;                    /* the page's {paint,fail}, set by each call */
 
@@ -87,11 +86,24 @@ async function notes(url,version){
 function dialog(it,added,go){
   const l=it.latest||{};
   const name=it.name||it.id;
-  const what=[h("p",{},"Update "+name+" from "+it.installed+" to "+l.version+(l.summary?": "+l.summary:"")),
-    h("p",{class:"help"},"It keeps its settings and saved data, and starts after a restart.")];
-  if(added.length)what.push(h("p",{},h("b",{},"This update asks for "+(added.length===1?"a new permission":added.length+" new permissions")+":")),
-    h("ul",{style:"padding-left:18px;line-height:1.5"},...added.map(n=>h("li",{},permText(n)," ",h("code",{class:"help"},n)))));
-  if(l.resources)what.push(h("p",{class:"help"},"It may use: "+resText(l.resources)+"."));
+  const r=l.resources;
+  const kb=n=>n>=1024?Math.round(n/102.4)/10+" MB":n+" KB";
+  /* sections with a label and a rule (2026-12-31, Jeff: the parts ran together) */
+  const sec=(t,first)=>h("div",{class:"subhead",style:first?"margin-top:6px":""},t);
+  const list=items=>h("ul",{style:"padding-left:18px;line-height:1.5;margin:4px 0"},...items);
+  const what=[h("p",{},h("b",{},name),": "+it.installed+" to "+l.version),
+    sec("What's new",true),h("p",{},l.summary||"No summary for this version.")];
+  if(added.length)what.push(sec(added.length===1?"Asks for a new permission":"Asks for "+added.length+" new permissions"),
+    list(added.map(n=>h("li",{},permText(n)," ",h("code",{class:"help"},n)))));
+  if(l.min_fw)what.push(sec("Needs"),list([h("li",{},"Firmware "+l.min_fw+" or later")]));
+  if(r){
+    const use=["Up to "+kb(r.psram_kb)+" of memory"];
+    if(r.sd_kb)use.push("Up to "+kb(r.sd_kb)+" on the SD card");
+    use.push("Processor use: "+r.cpu);
+    what.push(sec("May use"),list(use.map(t=>h("li",{class:"help"},t))));
+  }
+  what.push(sec("Settings and data"),h("p",{class:"help"},"Settings and saved data are kept."),
+    h("p",{class:"help"},"The new version starts after the next restart of the WiCAN."));
   modal({title:added.length?"Install and allow?":"Update "+name+"?",body:h("div",{},...what),
     actions:[{label:"Cancel"},{label:added.length?"Install and allow":"Update",kind:"pri",fn:go}]});
 }
