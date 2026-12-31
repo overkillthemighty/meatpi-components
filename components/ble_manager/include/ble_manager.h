@@ -425,6 +425,7 @@ typedef enum
     BLE_MANAGER_CEV_WRITTEN,
     BLE_MANAGER_CEV_NOTIFY,
     BLE_MANAGER_CEV_SUBSCRIBED,
+    BLE_MANAGER_CEV_DISCOVERED,      /* 2026-12-31: services and characteristics found */
 } ble_manager_cev_kind_t;
 
 /* status of an event: 0 = ok, else one of these words (ble_manager_central_
@@ -455,7 +456,25 @@ typedef struct
     uint16_t len;
     const uint8_t *data;             /* READ/NOTIFY, valid only during the call */
     uint8_t reason;                  /* DOWN/FAILED: HCI reason                 */
+    uint8_t more;                    /* DISCOVERED: 1 = the list was cut (2026-12-31); 0 else */
 } ble_manager_cev_t;
+
+/* DISCOVERED (2026-12-31): @c data is an array of ble_manager_disc_entry_t, @c len
+   entries, valid only during the call. A service entry is followed by its
+   characteristics, then the next service. Discovery stops at 24 services or 128
+   entries: the event then has status 0 and @c more 1. */
+#define BLE_MANAGER_DISC_SVC         0
+#define BLE_MANAGER_DISC_CHR         1
+#define BLE_MANAGER_DISC_MAX_SVC     24
+#define BLE_MANAGER_DISC_MAX_ENTRIES 128
+
+typedef struct
+{
+    uint8_t kind;                    /* BLE_MANAGER_DISC_SVC or _CHR            */
+    uint8_t props;                   /* characteristic properties byte; 0 for a service */
+    uint8_t uuid[16];                /* air order, like the rest of the API     */
+    uint16_t handle;                 /* service: start handle; characteristic: value handle */
+} ble_manager_disc_entry_t;
 
 typedef void (*ble_manager_cev_cb_t)(const ble_manager_cev_t *ev, void *ctx);
 
@@ -484,6 +503,11 @@ esp_err_t ble_manager_central_disconnect(const char *owner, uint8_t link, char *
  *  requests wait per link (ESP_ERR_NO_MEM); one runs at a time. */
 esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_t svc[16],
                                    const uint8_t chr[16], uint32_t *op_out, char *why);
+/** Queue a discovery of everything the device has (2026-12-31): every primary
+ *  service and its characteristics. Same queue, owner and link checks as a read;
+ *  one DISCOVERED event follows. Does not fill the cache read/write/subscribe use. */
+esp_err_t ble_manager_central_discover(const char *owner, uint8_t link, uint32_t *op_out,
+                                       char *why);
 /** Queue a write of 0..512 bytes; WRITTEN follows. Without response the data
  *  must fit MTU-3 (ESP_ERR_INVALID_SIZE otherwise). */
 esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],

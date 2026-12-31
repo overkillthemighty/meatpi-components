@@ -131,7 +131,7 @@ blm_cen_verdict_t blm_cen_check_op(const blm_cen_opreq_t *r)
         return BLM_CEN_E_NOT_UP;
     }
 
-    if (!r->uuids)
+    if (!r->uuids && r->kind != BLM_OP_DISCOVER)
     {
         return BLM_CEN_E_UUID;
     }

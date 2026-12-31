@@ -16,6 +16,7 @@ extern void run_pairguard_tests(void);
 extern void run_scan_tests(void);
 extern void run_central_tests(void);
 extern void run_central_data_tests(void);
+extern void run_central_disc_tests(void);
 
 void app_main(void)
 {
@@ -27,5 +28,6 @@ void app_main(void)
     run_scan_tests();
     run_central_tests();
     run_central_data_tests();
+    run_central_disc_tests();
     UNITY_END();
 }

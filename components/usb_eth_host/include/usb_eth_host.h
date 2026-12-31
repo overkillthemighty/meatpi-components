@@ -29,6 +29,8 @@
 #include "esp_err.h"
 #include "esp_netif.h"
 
+#include "usb_eth_host_detail.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -128,6 +130,13 @@ typedef struct
 } usb_eth_host_device_t;
 
 bool usb_eth_host_get_attached_device(usb_eth_host_device_t *out);
+
+// The same device in detail (2026-12-31): ids, bcd versions, classes, speed,
+// names, every interface (the first 8) with its first 4 endpoints and the
+// CherryUSB class driver bound to it. A copy of what the mount hook read;
+// no USB traffic at query time. No serial number. False when nothing is
+// enumerated. Types in usb_eth_host_detail.h.
+bool usb_eth_host_get_attached_detail(usb_eth_host_device_detail_t *out);
 
 // Reports the RNDIS media/carrier state as last seen by the class driver.
 // Returns ESP_ERR_NOT_FOUND if no RNDIS device is attached.

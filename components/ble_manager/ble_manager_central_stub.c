@@ -84,6 +84,16 @@ esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_
     return ESP_ERR_INVALID_STATE;
 }
 
+esp_err_t ble_manager_central_discover(const char *owner, uint8_t link, uint32_t *op_out,
+                                       char *why)
+{
+    (void)owner;
+    stub_why(why);
+    (void)link;
+    (void)op_out;
+    return ESP_ERR_INVALID_STATE;
+}
+
 esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],
                                     const uint8_t chr[16], const uint8_t *d,
                                     size_t n, bool response, uint32_t *op_out, char *why)

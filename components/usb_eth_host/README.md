@@ -20,6 +20,7 @@ as lwIP's resolver 0 and re-asserted by a 5 s guard.
 | `usb_eth_host_get_active_driver(&d)`, `_get_active_ifkey(buf,len)` | Which class is bound and its netif key (→ `esp_netif_get_handle_from_ifkey`). |
 | `usb_eth_host_get_active_device_ids(&vid,&pid)` | (2026-08-24) `idVendor`/`idProduct` of the device behind the active driver: the ESPNetLink is `303A:4007`. False when none. |
 | `usb_eth_host_get_attached_device(&dev)` | (2026-10-07) the enumerated device itself, whatever its class: ids, the device and first-interface classes, the product string ("" on this port). From CherryUSB's mount / unmount hooks (`usb_eth_host_device.c`, MeatPi additions to the vendored core, see `cherryusb/PROVENANCE.md`); a u-blox receiver bound as CDC-ACM or a memory stick nobody binds had no ids before. False when nothing is enumerated. |
+| `usb_eth_host_get_attached_detail(&d)` | (2026-12-31) the same device in detail, a copy of what the mount hook read: vid/pid, `bcdUSB`/`bcdDevice`, device class/subclass/protocol, speed (CherryUSB `USB_SPEED_*`), `bNumConfigurations`, `bNumInterfaces`, manufacturer and product strings, and the first 8 interfaces (number, alt, class/subclass/protocol, `bNumEndpoints`, the first 4 endpoints: address, attributes, max packet, and the CherryUSB class driver bound to it, "" = none). `more_interfaces` says interfaces were cut. No USB traffic at query time; never the serial number. Strings are printable ASCII (other bytes `?`). Manufacturer is "" on this port: CherryUSB reads it into a buffer it reuses and hands the hook only the product. False when nothing is enumerated. Types in `usb_eth_host_detail.h`. |
 | `usb_eth_host_rndis_get_link(&up)` | RNDIS carrier state. |
 | `usb_eth_host_get_netif_config()`, `_netif_apply(ifkey,cfg)` | The netif config in force / re-apply to a live netif. |
 
@@ -48,6 +49,7 @@ None (configured through `usb_eth_host_start()` by `usb_host_manager`).
   attached.
 - `eth shared buf`: 4624 B internal DMA while attached.
 - Static: ~0.2 KB `.bss` (active driver/ifkey/VID/PID, DNS guard, flags).
+- 2026-12-31 detail snapshot: two `usb_eth_host_device_detail_t` (build scratch + live copy), ~0.9 KB `.bss` internal (estimated, not measured).
 
 ## Testing
 
@@ -62,3 +64,12 @@ the 2026-10-12 entry: a VBUS cycle of the ESPNetLink while the wire
 carried traffic aborted in the thread's control transfer). The proof is
 `POST /api/espnetlink/repair` repeated while the wire carries traffic (the
 garage bench's g6 leg and the repair hammer).
+
+Host tests (2026-12-31, `host_test/`, `usb_eth_host_detail_core.c` only):
+10 tests, 0 failures. They cover the string sanitising (printable ASCII,
+`?` for the rest, truncation at n-1 with the NUL, empty and NULL), the
+descriptor fields copied into the snapshot, the 47-character name cut, the
+cut flag at 8 interfaces (8 fits, 9 sets `more_interfaces`, the 9th slot is
+refused), the endpoint copy (first 4, `bNumEndpoints` kept as the device
+says, never past the parsed count) and an interface with no driver or a
+driver name cut to 15 characters. The mount-hook part is live only.

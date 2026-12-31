@@ -59,12 +59,18 @@ enum
     PH_CHR,             /* its characteristics                          */
     PH_DSC,             /* the CCCD                                     */
     PH_IO,              /* the read or write itself                     */
+    PH_DSVC,            /* discover: all services (2026-12-31)          */
+    PH_DCHR,            /* discover: one service's characteristics      */
 };
 
 static const char *TAG = "ble_manager";
 
 /* the host task's one buffer of a notification's value */
 static uint8_t s_nbuf[BLM_CEN_VAL_MAX] EXT_RAM_BSS_ATTR;
+
+/* 2026-12-31: a discovery's list, one per link in PSRAM (two links may each run
+   one on the host task at once; about 3 KB each) */
+static blm_disc_t s_disc[BLE_MANAGER_CENTRAL_MAX] EXT_RAM_BSS_ATTR;
 
 /* ---- uuids between NimBLE and the air order ------------------------------------------ */
 
@@ -147,6 +153,17 @@ static void complete(blm_cen_link_t *l, int status)
 
         case BLM_OP_WRITE:
             ev.kind = BLE_MANAGER_CEV_WRITTEN;
+            break;
+
+        case BLM_OP_DISCOVER:
+            ev.kind = BLE_MANAGER_CEV_DISCOVERED;
+
+            if (status == 0)
+            {
+                ev.data = (const uint8_t *)s_disc[l->idx].e;
+                ev.len = s_disc[l->idx].n;
+                ev.more = s_disc[l->idx].more ? 1 : 0;
+            }
             break;
 
         default:
@@ -337,6 +354,101 @@ static int dsc_cb(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_
     return 0;
 }
 
+/* ---- discovery of everything (2026-12-31): all services, then each one's
+   characteristics; the callbacks copy, then ask the next. Past a limit the rest is
+   read and dropped (the callback returns 0: the host ends its procedure itself) */
+
+static int dchr_cb(uint16_t conn, const struct ble_gatt_error *err,
+                   const struct ble_gatt_chr *chr, void *arg);
+
+static void disc_next(blm_cen_link_t *l)
+{
+    blm_disc_t *d = &s_disc[l->idx];
+
+    while (l->cur_svc < d->nsvc && blm_disc_open_svc(d, l->cur_svc))
+    {
+        const blm_disc_svc_t *s = &d->svc[l->cur_svc++];
+        int rc;
+
+        if (s->start >= s->end)
+        {
+            continue;                   /* no attribute but the declaration */
+        }
+
+        l->phase = PH_DCHR;
+        rc = ble_gattc_disc_all_chrs(l->conn, s->start, s->end, dchr_cb,
+                                     (void *)blm_cen_token(l));
+
+        if (rc != 0)
+        {
+            finish(l, blm_cen_status_of_hs(rc));
+        }
+
+        return;
+    }
+
+    finish(l, 0);
+}
+
+static int dchr_cb(uint16_t conn, const struct ble_gatt_error *err,
+                   const struct ble_gatt_chr *chr, void *arg)
+{
+    blm_cen_link_t *l = live(conn, arg, PH_DCHR);
+
+    if (l == NULL)
+    {
+        return 0;
+    }
+
+    if (err->status == 0 && chr != NULL)
+    {
+        uint8_t air[16];
+
+        uuid_to_air(&chr->uuid, air);
+        (void)blm_disc_add_chr(&s_disc[l->idx], air, chr->properties, chr->val_handle);
+    }
+    else if (err->status != BLE_HS_EDONE && err->status != 0)
+    {
+        finish(l, blm_cen_status_of_hs(err->status));
+    }
+    else
+    {
+        disc_next(l);
+    }
+
+    return 0;
+}
+
+static int dsvc_cb(uint16_t conn, const struct ble_gatt_error *err,
+                   const struct ble_gatt_svc *svc, void *arg)
+{
+    blm_cen_link_t *l = live(conn, arg, PH_DSVC);
+
+    if (l == NULL)
+    {
+        return 0;
+    }
+
+    if (err->status == 0 && svc != NULL)
+    {
+        uint8_t air[16];
+
+        uuid_to_air(&svc->uuid, air);
+        (void)blm_disc_add_svc(&s_disc[l->idx], air, svc->start_handle, svc->end_handle);
+    }
+    else if (err->status != BLE_HS_EDONE && err->status != 0)
+    {
+        finish(l, blm_cen_status_of_hs(err->status));
+    }
+    else
+    {
+        l->cur_svc = 0;
+        disc_next(l);
+    }
+
+    return 0;
+}
+
 static int read_cb(uint16_t conn, const struct ble_gatt_error *err,
                    struct ble_gatt_attr *attr, void *arg)
 {
@@ -448,6 +560,22 @@ static bool start_next(blm_cen_link_t *l, const blm_cen_op_t *op)
     blm_plan_t pl;
     ble_uuid_any_t u;
     int rc = 0;
+
+    if (op->kind == BLM_OP_DISCOVER)
+    {
+        l->busy = true;
+        l->phase = PH_DSVC;
+        blm_disc_clear(&s_disc[l->idx]);
+        rc = ble_gattc_disc_all_svcs(l->conn, dsvc_cb, (void *)tok);
+
+        if (rc != 0)
+        {
+            complete(l, blm_cen_status_of_hs(rc));
+            return false;
+        }
+
+        return true;
+    }
 
     blm_cen_plan(&l->dc, op, &pl);
 

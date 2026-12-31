@@ -111,6 +111,7 @@ typedef enum
     BLM_OP_READ = 1,
     BLM_OP_WRITE,
     BLM_OP_SUBSCRIBE,
+    BLM_OP_DISCOVER,        /* 2026-12-31: no uuids                           */
 } blm_op_kind_t;
 
 typedef struct
@@ -259,6 +260,32 @@ typedef struct
  *  discovery step until it says IO or FAIL. */
 void blm_cen_plan(const blm_dc_t *dc, const blm_cen_op_t *op, blm_plan_t *out);
 
+/* ---- the collector of a discovery (2026-12-31, pure): services first (24),
+   then each one's characteristics; one list of 128 entries ----------------- */
+
+typedef struct
+{
+    uint8_t uuid[16];
+    uint16_t start, end;
+} blm_disc_svc_t;
+
+typedef struct
+{
+    ble_manager_disc_entry_t e[BLE_MANAGER_DISC_MAX_ENTRIES];
+    blm_disc_svc_t svc[BLE_MANAGER_DISC_MAX_SVC];
+    uint16_t n;             /* entries                                         */
+    uint8_t nsvc;           /* services found                                  */
+    bool more;              /* something was cut                               */
+} blm_disc_t;
+
+void blm_disc_clear(blm_disc_t *d);
+/** A service found: false (and more) when 24 are held; it is not kept. */
+bool blm_disc_add_svc(blm_disc_t *d, const uint8_t uuid[16], uint16_t start, uint16_t end);
+/** Appends the entry of service @p i (< nsvc); false (and more) when full. */
+bool blm_disc_open_svc(blm_disc_t *d, uint8_t i);
+/** Appends a characteristic of the open service; false (and more) when full. */
+bool blm_disc_add_chr(blm_disc_t *d, const uint8_t uuid[16], uint8_t props, uint16_t val);
+
 /* ---- the pause of the scan for a connect (pure decisions; ble_manager_scan_
    restart.c does them) -------------------------------------------------------- */
 
@@ -405,7 +432,7 @@ typedef struct blm_cen_link
     /* the requests: the host task only */
     bool busy;              /* a request is out in the host                    */
     uint8_t phase;
-    uint8_t cur_svc;
+    uint8_t cur_svc;        /* discovery: the next service to ask             */
     uint8_t cur_chr;
     uint16_t tmp_start, tmp_end;
     bool tmp_found;

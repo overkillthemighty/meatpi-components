@@ -488,7 +488,11 @@ static esp_err_t queue_op(const char *owner, uint8_t link, blm_cen_op_t *h,
     };
     blm_cen_verdict_t v;
 
-    if (r.uuids)
+    if (h->kind == BLM_OP_DISCOVER)
+    {
+        r.uuids = (op_out != NULL);     /* no uuids to give; the pointer still */
+    }
+    else if (r.uuids)
     {
         memcpy(h->svc, svc, 16);
         memcpy(h->chr, chr, 16);
@@ -526,6 +530,14 @@ esp_err_t ble_manager_central_read(const char *owner, uint8_t link, const uint8_
     blm_cen_op_t h = { .kind = BLM_OP_READ };
 
     return queue_op(owner, link, &h, svc, chr, NULL, op_out, why);
+}
+
+esp_err_t ble_manager_central_discover(const char *owner, uint8_t link, uint32_t *op_out,
+                                       char *why)
+{
+    blm_cen_op_t h = { .kind = BLM_OP_DISCOVER };
+
+    return queue_op(owner, link, &h, NULL, NULL, NULL, op_out, why);
 }
 
 esp_err_t ble_manager_central_write(const char *owner, uint8_t link, const uint8_t svc[16],
