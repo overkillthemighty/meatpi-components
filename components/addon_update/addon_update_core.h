@@ -308,6 +308,113 @@ void adu_outcome_from_fetch(const char *code, adu_outcome_t *out);
 void adu_ha_names(const char *const *ids, const char *const *versions, size_t n,
                   char *out, size_t cap);
 
+/* ---- the install: what to do with a request (addon_update_install_core.c) ----------- */
+
+/** The packages' staging buffer needs this much PSRAM left beyond its own size
+ *  (2026-12-30): the largest free block must be at least size + this. */
+#define ADU_PSRAM_MARGIN        (256U * 1024U)
+/** The TLS handshake of the package download (internal RAM): free >= 24 KB
+ *  and the largest block >= 8 KB. */
+#define ADU_TLS_INTERNAL_FREE   (24U * 1024U)
+#define ADU_TLS_INTERNAL_BLOCK  (8U * 1024U)
+#define ADU_CONFIRM_LEN         400U   /**< a confirm list: 12 names of 31, commas */
+#define ADU_ADDED_LEN           160U   /**< the permissions an update adds         */
+
+typedef struct
+{
+    bool ok;                    /**< a release to install, or already installed   */
+    bool already;               /**< the named version is the installed one       */
+    int  http;                  /**< 200, 404 or 409                              */
+    char code[32];              /**< the refusal's snake_case code, "" when ok    */
+    const adu_release_t *rel;   /**< the release to install (NULL when already)   */
+    char needs_fw[ADU_MINFW_LEN];  /**< with needs_firmware                       */
+} adu_plan_t;
+
+/**
+ * What an install request is about (spec sections 5 and 6, 2026-12-30). Only
+ * an INSTALLED add-on can be updated (no catalog): @p installed is its
+ * version (the one waiting for a restart, if any), NULL when it is not
+ * installed, which is `unknown_addon` (404) as an add-on the list does not
+ * have is. A @p version (NULL or "" = the offered release) that is the
+ * installed one is `already`, whatever the list says. Else, in this order:
+ * `unknown_version` (404: the list has no such release), `not_visible` (404:
+ * not on @p channel), `yanked` (404), `downgrade` (409: older than the
+ * installed one without @p allow_downgrade), `needs_firmware` (409, with
+ * needs_fw). No version: the offered release of adu_select(); nothing newer
+ * is `up_to_date` (409), a newer one the firmware is too old for
+ * `needs_firmware`.
+ */
+void adu_install_resolve(const adu_list_t *l, const char *id, const char *version,
+                         const char *installed, uint8_t channel, const char *running,
+                         adu_fw_ok_fn fw_ok, bool allow_downgrade, adu_plan_t *out);
+
+/**
+ * The permission confirm: the permissions @p release has that @p installed
+ * does not cover (addon_manager_perms_added()) go into @p added (comma
+ * separated). True when there are none, or when @p confirm_csv names exactly
+ * them as a set (any order, a name twice counts once). False: the install
+ * needs `needs_confirm_permissions` with @p added. @p confirm_csv NULL = none.
+ */
+bool adu_confirm_check(const addon_perms_t *installed, const addon_perms_t *release,
+                       const char *confirm_csv, char *added, size_t added_cap);
+
+/** The staging buffer: the largest free PSRAM block is at least size + 256 KB. */
+bool adu_psram_ok(size_t largest_free, uint32_t size);
+/** The TLS pre-flight: internal RAM free >= 24 KB and its largest block >= 8 KB. */
+bool adu_tls_ram_ok(size_t internal_free, size_t internal_largest);
+/** The server's Content-Length is exactly the listed size (unknown, -1, is not). */
+bool adu_length_ok(int64_t content_length, uint32_t size);
+
+/** 64 lowercase hex digits and a NUL for a SHA-256 digest. */
+void adu_digest_hex(const uint8_t digest[32], char out[65]);
+
+/** What the download holds against the list: "" fine, `size_mismatch` when
+ *  @p received is not @p size, `sha256_mismatch` when the digest is not
+ *  @p want_hex. */
+const char *adu_verify(uint32_t received, uint32_t size, const uint8_t digest[32],
+                       const char *want_hex);
+
+/** Whether a failed download is asked again: a transport failure
+ *  (`fetch_failed`) or a 5xx answer (`http_5xx`); a refused certificate, a
+ *  4xx, a wrong length or an abort is final. */
+bool adu_fetch_retryable(const char *code);
+
+/** `package_mismatch` when addon_manager refused the package for not being
+ *  the release the list describes (its id and version, or its permissions),
+ *  else `install_refused`. */
+const char *adu_install_refusal_code(const char *sentence);
+
+/** The HTTP status of a refusal code: 404 for unknown_addon, unknown_version,
+ *  not_visible and yanked; 400 bad_request; else 409. */
+int adu_code_status(const char *code);
+
+/** The plain sentence of a code (the route's `error`); the code itself when
+ *  it has none. */
+const char *adu_code_text(const char *code);
+
+/* the request body's fields, for the 400 sentences */
+typedef enum
+{
+    ADU_ARG_BODY = 0,
+    ADU_ARG_ID,
+    ADU_ARG_VERSION,
+    ADU_ARG_CONFIRM,
+    ADU_ARG_RESTART,
+    ADU_ARG_DOWNGRADE,
+} adu_arg_t;
+
+#define ADU_CONFIRM_MAX_NAMES 12U
+
+/** The 400 sentence for a bad field: it names the field and the allowed range. */
+const char *adu_arg_text(adu_arg_t which);
+
+/** An add-on id: 1 to 15 characters of a-z, 0-9 and _ (addon_manager's rule). */
+bool adu_id_valid(const char *id);
+
+/** One name of `confirm_permissions`: 1 to 31 printable characters, no comma
+ *  or space (the names addon_manager reads are of that shape). */
+bool adu_confirm_name_ok(const char *name);
+
 #ifdef __cplusplus
 }
 #endif

@@ -126,6 +126,13 @@ static void fill_item(addon_update_item_t *it, const addon_info_t *info,
     snprintf(it->installed, sizeof(it->installed), "%s", info->version);
     snprintf(it->pending, sizeof(it->pending), "%s", info->installed_version_pending);
 
+    const addon_update_result_t *res = adu_result_get(info->id);
+
+    if (res != NULL)
+    {
+        it->last_result = *res;
+    }
+
     if (!ADU->list_valid)
     {
         snprintf(it->reason, sizeof(it->reason), "%s",
@@ -179,6 +186,8 @@ static void fill_engine(addon_update_status_t *o)
     o->job_state = j->state;
     snprintf(o->job_addon, sizeof(o->job_addon), "%s", j->addon);
     snprintf(o->job_version, sizeof(o->job_version), "%s", j->version);
+    snprintf(o->job_from, sizeof(o->job_from), "%s", j->from);
+    o->job_restart = (j->flags & ADDON_UPDATE_FLAG_RESTART) != 0U;
     o->job_received = j->received;
     o->job_total = j->total;
     o->job_attempt = j->attempt;

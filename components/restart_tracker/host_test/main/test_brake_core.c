@@ -404,9 +404,14 @@ void test_brake_record_fields_and_names(void)
     TEST_ASSERT_EQUAL_STRING(
         "alert_wake", restart_tracker_planned_reason_to_str(
                           RESTART_TRACKER_PLANNED_REASON_ALERT_WAKE));
+    /* the restart after an add-on update (2026-12-30): appended, value 15 */
+    TEST_ASSERT_EQUAL(15, RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE);
+    TEST_ASSERT_EQUAL_STRING(
+        "addon_update", restart_tracker_planned_reason_to_str(
+                            RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE));
     TEST_ASSERT_EQUAL_STRING(
         "invalid", restart_tracker_planned_reason_to_str(
-                       (restart_tracker_planned_reason_t)15));
+                       (restart_tracker_planned_reason_t)16));
     TEST_ASSERT_EQUAL_STRING(
         "boot", restart_tracker_source_to_str(RESTART_TRACKER_SOURCE_BOOT));
     TEST_ASSERT_EQUAL_STRING(

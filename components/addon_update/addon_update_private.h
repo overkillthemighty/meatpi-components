@@ -41,6 +41,7 @@
 
 #include "addon_update.h"
 #include "addon_update_core.h"
+#include "http_client_manager.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +56,11 @@ extern "C" {
 #define ADU_RETRY_FAIL_S     (30 * 60)
 #define ADU_HOLD_MINUTES     10
 #define ADU_HOLD_RENEW_US    (5LL * 60 * 1000000)
+#define ADU_DL_ATTEMPTS      3       /* a package download: transport failures    */
+#define ADU_DL_RETRY_MS      3000
+#define ADU_DL_TIMEOUT_MS    20000
+#define ADU_STOP_WAIT_MS     20000   /* the sleep stop waits for a package being written */
+#define ADU_RESTART_DELAY_MS 1500    /* restart:true, after `installed`           */
 
 /* ---- settings (addon_update_settings.c) -------------------------------------- */
 
@@ -88,13 +94,38 @@ typedef struct
 esp_err_t adu_fetch_list(const char *url, const char *cert_set,
                          const char *etag, adu_fetch_result_t *out);
 
+/** The code a failed request comes down to: a refused certificate named
+ *  (`cert_expired`, ...), else `fetch_failed`. */
+const char *adu_transport_code(esp_err_t err, const http_client_stream_info_t *info);
+
+/* ---- the package download (addon_update_download.c) ------------------------------ */
+
+typedef struct
+{
+    char     code[ADDON_UPDATE_CODE_LEN];   /**< "" fine, else the failure           */
+    char     detail[ADDON_UPDATE_DETAIL_LEN];
+    uint32_t received;
+    uint8_t  digest[32];                    /**< SHA-256 of what was received         */
+} adu_dl_result_t;
+
+/**
+ * GET the package at @p url (https only) into @p buf, exactly @p size bytes:
+ * Content-Length must be @p size and one byte more stops the stream; the
+ * SHA-256 is computed as it arrives. Three attempts for a transport failure
+ * or a 5xx (adu_fetch_retryable), 3 s apart. Progress and the attempt go to
+ * the job (under the lock), the sleep hold is renewed, and ADU->abort or
+ * ADU->stopped ends it with the code `aborted`. Returns ESP_OK when
+ * @p out->code is "".
+ */
+esp_err_t adu_download(const char *url, const char *cert_set, uint8_t *buf,
+                       uint32_t size, adu_dl_result_t *out);
+
 /* ---- the engine's state (addon_update.c) -------------------------------------- */
 
 typedef enum
 {
     ADU_CMD_CHECK = 0,
-    /* the next phase adds ADU_CMD_INSTALL here, with the job runner in
-       addon_update_job.c; the task's switch has the seam */
+    ADU_CMD_INSTALL,        /**< the job is in ADU->job (set by the request)    */
 } adu_cmd_type_t;
 
 typedef struct
@@ -127,6 +158,11 @@ typedef struct
     char     error[ADDON_UPDATE_CODE_LEN];
     char     detail[ADDON_UPDATE_DETAIL_LEN];
     bool     restart_needed;
+    /* an install job (set when the request is accepted, 2026-12-30) */
+    bool     install;       /**< an install, not a check                        */
+    char     from[ADDON_VERSION_LEN];
+    uint32_t flags;         /**< ADDON_UPDATE_FLAG_*                             */
+    char     confirm[ADU_CONFIRM_LEN];   /**< the permissions the user confirmed  */
 } adu_job_t;
 
 /** One PSRAM object (about 45 KB, the list most of it), read and written
@@ -143,6 +179,7 @@ typedef struct
     adu_check_t      check;
     adu_job_t        job;
     uint32_t         job_seq;
+    addon_update_result_t results[ADDON_MAX];   /**< last install per add-on, RAM */
     bool             inited;
     bool             started;
     volatile bool    stopped;
@@ -177,6 +214,20 @@ void adu_renew_hold(void);
 /* ---- the check runner (addon_update_check.c), on the task ------------------------ */
 
 void adu_run_check(uint32_t job_id);
+
+/** Read the list again and fold it into the view (the check's work without
+ *  its job): the source, the fetch with the ETag, the parse, the counters
+ *  and the schedule. @p o gets how it ended. Not under the lock. */
+void adu_refresh_list(adu_outcome_t *o);
+
+/* ---- the install job (addon_update_job.c), on the task -------------------------- */
+
+void adu_run_install(const adu_cmd_t *cmd);
+/** Remember how an install ended (under the lock). */
+void adu_result_put(const char *id, const char *from, const char *to,
+                    addon_update_job_state_t state, const char *error,
+                    const char *detail);
+const addon_update_result_t *adu_result_get(const char *id);   /* under the lock */
 
 /* ---- the status builder (addon_update_status.c) --------------------------------------- */
 

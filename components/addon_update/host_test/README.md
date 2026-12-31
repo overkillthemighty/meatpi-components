@@ -1,6 +1,7 @@
 # addon_update host suite
 
-Covers the PURE core only (`addon_update_core.c`, `addon_update_list.c`)
+Covers the PURE core only (`addon_update_core.c`, `addon_update_list.c`,
+`addon_update_install_core.c`)
 with addon_manager's real permission API and firmware rule compiled in
 (`addon_perm.c`, `addon_perm_core.c`, `addon_wca_check.c`); no IDF glue, no
 network. Under AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -40,5 +41,23 @@ network. Under AddressSanitizer and UndefinedBehaviorSanitizer.
   no downgrade, an unreadable installed version, a newest release blocked
   by the firmware with an older one offered.
 
+- the install's pure half (`test_install.c`, 10 tests, 2026-12-30): the
+  resolve of a request (the offered release, `up_to_date`, `needs_firmware`
+  with `needs_fw` for the offer, a named release and a rollback target, a
+  named newer release, `unknown_version`, `not_visible`, `yanked` (also as a
+  rollback target), `downgrade` with and without `allow_downgrade`, a
+  pre-release older than its release, an installed version that does not
+  parse, `already`, `unknown_addon` for an id that is not installed or not
+  listed or no list at all) with each code's HTTP status; the permission
+  confirm (nothing added, fewer permissions, the set in any order, a name
+  twice, a stale confirm, a confirm for what is not added, the implications
+  of ble.scan and `serial`); the memory bounds to the byte (size + 256 KB, 24
+  KB and 8 KB, Content-Length one more, one less, unknown); the digest (the
+  known SHA-256 of "abc", the size judged before the digest, upper case
+  refused); which failures are asked again; addon_manager's real refusal
+  sentences named `package_mismatch` or `install_refused`; the sentence and
+  status of every code and the 400 sentences that name their field; the id,
+  version and permission-name rules of the body.
+
 Run: `bash tools/run_host_tests.sh addon_update`.
-Expected: Unity `33 Tests 0 Failures 0 Ignored`.
+Expected: Unity `43 Tests 0 Failures 0 Ignored`.

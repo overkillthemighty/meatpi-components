@@ -31,8 +31,13 @@
  * release on its channel (a yanked release and one that needs a newer
  * firmware are never offered; a channel never offers a downgrade) and what
  * permissions that release would add. The list says nothing of add-ons the
- * device does not have: updates only. Nothing installs by itself, and in
- * this phase nothing installs at all (the install job is the next phase).
+ * device does not have: updates only. Nothing installs by itself: an
+ * install is asked for (`addon_update_install`, the route or the `addonupd`
+ * command) and runs as one job on the component's task (2026-12-30, phase
+ * 3): the list read again, the package downloaded into PSRAM over WiFi,
+ * its size and sha256 held against the list, then addon_manager's install
+ * from a buffer, which also holds the package to the release the list
+ * describes. A restart is still needed (or asked for with the install).
  * No list at the address (404) is `no_list`, not an error.
  *
  * It joins the boot through ext_manager (WICAN_EXTENSION, order 1010, after
@@ -60,25 +65,39 @@
 extern "C" {
 #endif
 
-#define ADDON_UPDATE_CODE_LEN    24
-#define ADDON_UPDATE_DETAIL_LEN  96
+#define ADDON_UPDATE_CODE_LEN    32
+#define ADDON_UPDATE_DETAIL_LEN  192
+#define ADDON_UPDATE_ADDED_LEN   160
 #define ADDON_UPDATE_SUMMARY_LEN 100
 #define ADDON_UPDATE_NOTES_LEN   192
 #define ADDON_UPDATE_PERMS_LEN   200
 #define ADDON_UPDATE_URL_LEN     200
 
-/** The task's job (this phase: a check only). */
+/** The task's job: a check, or an install. */
 typedef enum
 {
     ADDON_UPDATE_JOB_IDLE = 0,
     ADDON_UPDATE_JOB_CHECKING,
-    ADDON_UPDATE_JOB_DOWNLOADING,   /* the install job's states: next phase */
+    ADDON_UPDATE_JOB_DOWNLOADING,   /* the install job's states (phase 3)   */
     ADDON_UPDATE_JOB_VERIFYING,
     ADDON_UPDATE_JOB_INSTALLING,
     ADDON_UPDATE_JOB_INSTALLED,
     ADDON_UPDATE_JOB_FAILED,
     ADDON_UPDATE_JOB_ABORTED,
 } addon_update_job_state_t;
+
+/** How the last install of an add-on ended (this boot, RAM only). */
+typedef struct
+{
+    bool     valid;
+    char     id[ADDON_ID_LEN];
+    char     from[ADDON_VERSION_LEN];
+    char     to[ADDON_VERSION_LEN];
+    addon_update_job_state_t state;   /**< installed | failed | aborted        */
+    char     error[ADDON_UPDATE_CODE_LEN];
+    char     detail[ADDON_UPDATE_DETAIL_LEN];
+    int64_t  time;                    /**< unix seconds, 0 without a clock     */
+} addon_update_result_t;
 
 /** One installed add-on against the list. */
 typedef struct
@@ -111,6 +130,7 @@ typedef struct
     char     needs_fw[24];
     uint8_t  added_count;               /**< permissions the offer adds          */
     char     added_permissions[128];    /**< comma separated                     */
+    addon_update_result_t last_result;  /**< .valid false: none this boot        */
 } addon_update_item_t;
 
 /** The snapshot GET /api/addon_update renders (addon_update/HTTP_API.md). */
@@ -144,6 +164,8 @@ typedef struct
     addon_update_job_state_t job_state;
     char     job_addon[ADDON_ID_LEN];
     char     job_version[ADDON_VERSION_LEN];
+    char     job_from[ADDON_VERSION_LEN];  /**< the version it replaces          */
+    bool     job_restart;                  /**< restart:true was asked for       */
     uint32_t job_received;
     uint32_t job_total;
     uint8_t  job_attempt;
@@ -172,7 +194,53 @@ esp_err_t addon_update_stop(void);
  */
 esp_err_t addon_update_check_now(uint32_t *job_id, char *why);
 
-/** The snapshot (about 7 KB: keep it off task stacks). RAM only. */
+/** @name An install request's flags */
+/**@{*/
+#define ADDON_UPDATE_FLAG_RESTART   (1u << 0)  /**< restart 1.5 s after it installed */
+#define ADDON_UPDATE_FLAG_DOWNGRADE (1u << 1)  /**< a named older version is allowed */
+/**@}*/
+
+/** What an accepted install request answers. */
+typedef struct
+{
+    uint32_t job_id;
+    char     addon[ADDON_ID_LEN];
+    char     version[ADDON_VERSION_LEN];   /**< the release that will install   */
+    char     from[ADDON_VERSION_LEN];      /**< the version it replaces         */
+    bool     already;                      /**< that version is installed: no job */
+    bool     same_job;                     /**< the request's job was running   */
+    addon_update_job_state_t state;        /**< the job's state now             */
+    char     needs_fw[24];                 /**< with the refusal needs_firmware */
+    char     added[ADDON_UPDATE_ADDED_LEN];/**< with needs_confirm_permissions:
+                                                the permissions to confirm      */
+} addon_update_install_t;
+
+/**
+ * Ask for an update of an INSTALLED add-on (there is no catalog: an id that
+ * is not installed is `unknown_addon`). @p version NULL or "" = the offered
+ * release; a named older one needs ADDON_UPDATE_FLAG_DOWNGRADE.
+ * @p confirm_csv are the permission names the user confirmed, comma
+ * separated: they must equal, as a set, what the release adds to what the
+ * installed version has (NULL = none). ESP_OK: the job is queued (or is
+ * already running for this id and version: its id), or @p out->already says
+ * the version is installed. ESP_ERR_NOT_ALLOWED: refused, @p why (code len)
+ * holds the code (`busy`, `busy_firmware`, `no_network`, `cellular_blocked`,
+ * `no_source`, `not_https`, `no_list`, `no_manifest`, `unknown_addon`,
+ * `unknown_version`, `not_visible`, `yanked`, `up_to_date`, `needs_firmware`
+ * (+ out->needs_fw), `needs_confirm_permissions` (+ out->added), `downgrade`,
+ * `no_memory`, `insufficient_ram`); ESP_ERR_INVALID_ARG a bad id;
+ * ESP_ERR_NO_MEM the queue was full. Any task but the component's.
+ */
+esp_err_t addon_update_install(const char *id, const char *version,
+                               const char *confirm_csv, uint32_t flags,
+                               addon_update_install_t *out, char *why);
+
+/** Stop the install job: ESP_OK (it ends `aborted`), ESP_ERR_NOT_FOUND
+ *  `no_job`, ESP_ERR_INVALID_STATE `too_late` (the package is being
+ *  installed). @p why nullable. */
+esp_err_t addon_update_abort(uint32_t *job_id, char *why);
+
+/** The snapshot (about 10 KB: keep it off task stacks). RAM only. */
 esp_err_t addon_update_status(addon_update_status_t *out);
 
 /** Set when the list or a job changes (one consumer: the HA glue, later). */

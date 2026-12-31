@@ -85,6 +85,17 @@ static bool is_cert_reason(http_client_fail_reason_t why)
            why == HTTP_CLIENT_FAIL_CERT;
 }
 
+const char *adu_transport_code(esp_err_t err, const http_client_stream_info_t *info)
+{
+    /* a refused certificate is named (a unit whose clock is wrong would read
+       "could not be fetched" with nothing to go on); every other failure
+       stays the one code */
+    http_client_fail_reason_t why = http_client_manager_fail_reason(err, &info->fail);
+
+    return is_cert_reason(why) ? http_client_manager_fail_reason_str(why)
+                               : "fetch_failed";
+}
+
 esp_err_t adu_fetch_list(const char *url, const char *cert_set,
                          const char *etag, adu_fetch_result_t *out)
 {
@@ -168,16 +179,8 @@ esp_err_t adu_fetch_list(const char *url, const char *cert_set,
 
     if (err != ESP_OK)
     {
-        /* a refused certificate is named (a unit whose clock is wrong would
-           read "could not be fetched" with nothing to go on); every other
-           failure stays the one code */
-        http_client_fail_reason_t why =
-            http_client_manager_fail_reason(err, &info.fail);
-
         heap_caps_free(sink.buf);
-        snprintf(out->code, sizeof(out->code), "%s",
-                 is_cert_reason(why) ? http_client_manager_fail_reason_str(why)
-                                     : "fetch_failed");
+        snprintf(out->code, sizeof(out->code), "%s", adu_transport_code(err, &info));
         return err;
     }
 

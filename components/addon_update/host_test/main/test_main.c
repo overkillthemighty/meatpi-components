@@ -61,6 +61,16 @@ void test_select_installed_flags(void);
 void test_select_no_downgrade(void);
 void test_select_unknown_version(void);
 void test_select_blocked_newer(void);
+void test_install_resolve_offered(void);    /* test_install.c */
+void test_install_resolve_needs_firmware(void);
+void test_install_resolve_named(void);
+void test_install_resolve_already_and_unknown(void);
+void test_install_confirm(void);
+void test_install_memory_bounds(void);
+void test_install_verify(void);
+void test_install_failure_words(void);
+void test_install_sentences(void);
+void test_install_arg_rules(void);
 
 void setUp(void)
 {
@@ -497,5 +507,15 @@ void app_main(void)
     RUN_TEST(test_select_no_downgrade);
     RUN_TEST(test_select_unknown_version);
     RUN_TEST(test_select_blocked_newer);
+    RUN_TEST(test_install_resolve_offered);
+    RUN_TEST(test_install_resolve_needs_firmware);
+    RUN_TEST(test_install_resolve_named);
+    RUN_TEST(test_install_resolve_already_and_unknown);
+    RUN_TEST(test_install_confirm);
+    RUN_TEST(test_install_memory_bounds);
+    RUN_TEST(test_install_verify);
+    RUN_TEST(test_install_failure_words);
+    RUN_TEST(test_install_sentences);
+    RUN_TEST(test_install_arg_rules);
     UNITY_END();
 }

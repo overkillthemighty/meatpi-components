@@ -23,11 +23,14 @@
 /**
  * @file addon_update_cli.c
  * @brief The `addonupd` console command (2026-12-30): bare or `status` = the
- *        summary, `check` = ask for a check of the list now. Registered from
- *        the settings on_apply behind `cli` (standard 6b).
+ *        summary, `check` = ask for a check of the list now, `install <id>
+ *        [version] [--allow perm,...] [--downgrade] [--restart]` = the same
+ *        request the route takes, `abort` = stop the install job. Registered
+ *        from the settings on_apply behind `cli` (standard 6b).
  */
 #include "addon_update_private.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "argtable3/argtable3.h"
@@ -38,6 +41,11 @@
 static struct
 {
     struct arg_str *action;
+    struct arg_str *id;
+    struct arg_str *version;
+    struct arg_str *allow;
+    struct arg_lit *downgrade;
+    struct arg_lit *restart;
     struct arg_end *end;
 } s_args;
 
@@ -76,9 +84,39 @@ static void print_item(const addon_update_item_t *it)
     cmdline_printf("\n");
 }
 
+static void print_job(const addon_update_status_t *st)
+{
+    if (!st->job_active && st->job_state == ADDON_UPDATE_JOB_IDLE)
+    {
+        return;
+    }
+
+    cmdline_printf("job %lu: %s %s %s", (unsigned long)st->job_id,
+                   adu_job_state_str(st->job_state), st->job_addon, st->job_version);
+
+    if (st->job_total > 0)
+    {
+        cmdline_printf(" %lu/%lu bytes (try %u)", (unsigned long)st->job_received,
+                       (unsigned long)st->job_total, (unsigned)st->job_attempt);
+    }
+
+    if (st->job_error[0] != '\0')
+    {
+        cmdline_printf("  %s%s%s", st->job_error, st->job_detail[0] ? ": " : "",
+                       st->job_detail);
+    }
+
+    if (st->job_restart_needed)
+    {
+        cmdline_printf("  (restart to start it)");
+    }
+
+    cmdline_printf("\n");
+}
+
 static void print_summary(void)
 {
-    static addon_update_status_t st EXT_RAM_BSS_ATTR; /* 7 KB: off the stack */
+    static addon_update_status_t st EXT_RAM_BSS_ATTR; /* 10 KB: off the stack */
 
     if (addon_update_status(&st) != ESP_OK)
     {
@@ -117,11 +155,88 @@ static void print_summary(void)
         print_item(&st.installed[i]);
     }
 
-    if (st.job_active)
+    print_job(&st);
+}
+
+static int cmd_install(void)
+{
+    addon_update_install_t r;
+    char why[ADDON_UPDATE_CODE_LEN] = "";
+    char allow[ADU_CONFIRM_LEN] = "";
+    uint32_t flags = (s_args.restart->count > 0 ? ADDON_UPDATE_FLAG_RESTART : 0U) |
+                     (s_args.downgrade->count > 0 ? ADDON_UPDATE_FLAG_DOWNGRADE : 0U);
+    adu_version_t v;
+
+    if (s_args.id->count == 0 || !adu_id_valid(s_args.id->sval[0]))
     {
-        cmdline_printf("job %lu: %s\n", (unsigned long)st.job_id,
-                       adu_job_state_str(st.job_state));
+        cmdline_printf("%s\nERROR\n", adu_arg_text(ADU_ARG_ID));
+        return 1;
     }
+
+    if (s_args.version->count > 0 && !adu_version_parse(s_args.version->sval[0], &v))
+    {
+        cmdline_printf("%s\nERROR\n", adu_arg_text(ADU_ARG_VERSION));
+        return 1;
+    }
+
+    if (s_args.allow->count > 0)
+    {
+        snprintf(allow, sizeof(allow), "%s", s_args.allow->sval[0]);
+    }
+
+    esp_err_t err = addon_update_install(
+        s_args.id->sval[0], (s_args.version->count > 0) ? s_args.version->sval[0] : NULL,
+        allow, flags, &r, why);
+
+    if (err == ESP_ERR_NOT_ALLOWED)
+    {
+        cmdline_printf("refused (%s): %s\n", why, adu_code_text(why));
+
+        if (strcmp(why, "needs_confirm_permissions") == 0)
+        {
+            cmdline_printf("it adds: %s  (repeat with --allow %s)\n", r.added, r.added);
+        }
+        else if (r.needs_fw[0] != '\0')
+        {
+            cmdline_printf("it needs firmware %s\n", r.needs_fw);
+        }
+
+        cmdline_printf("ERROR\n");
+        return 1;
+    }
+
+    if (err != ESP_OK)
+    {
+        cmdline_printf("install: %s\nERROR\n", esp_err_to_name(err));
+        return 1;
+    }
+
+    if (r.already)
+    {
+        cmdline_printf("%s %s is already installed\nOK\n", r.addon, r.version);
+        return 0;
+    }
+
+    cmdline_printf("job %lu: %s %s -> %s%s (follow it with `addonupd`)\nOK\n",
+                   (unsigned long)r.job_id, r.addon, r.from, r.version,
+                   r.same_job ? " (already running)" : "");
+    return 0;
+}
+
+static int cmd_abort(void)
+{
+    char why[ADDON_UPDATE_CODE_LEN] = "";
+    uint32_t id = 0;
+    esp_err_t err = addon_update_abort(&id, why);
+
+    if (err != ESP_OK)
+    {
+        cmdline_printf("abort refused (%s): %s\nERROR\n", why, adu_code_text(why));
+        return 1;
+    }
+
+    cmdline_printf("job %lu is being stopped\nOK\n", (unsigned long)id);
+    return 0;
 }
 
 static int cmd_addonupd(int argc, char **argv)
@@ -155,19 +270,37 @@ static int cmd_addonupd(int argc, char **argv)
         return err == ESP_OK ? 0 : 1;
     }
 
+    if (strcmp(action, "install") == 0)
+    {
+        return cmd_install();
+    }
+
+    if (strcmp(action, "abort") == 0)
+    {
+        return cmd_abort();
+    }
+
     cmdline_printf("addonupd: unknown action '%s'\n", action);
     return 1;
 }
 
 esp_err_t addon_update_register_cli(void)
 {
-    s_args.action = arg_str0(NULL, NULL, "<status|check>", "bare = status");
-    s_args.end = arg_end(2);
+    s_args.action = arg_str0(NULL, NULL, "<status|check|install|abort>", "bare = status");
+    s_args.id = arg_str0(NULL, NULL, "<id>", "install: the installed add-on");
+    s_args.version = arg_str0(NULL, NULL, "[version]",
+                              "install: a named version (default: the offered one)");
+    s_args.allow = arg_str0(NULL, "allow", "<perm,...>",
+                            "install: the permissions it adds, confirmed");
+    s_args.downgrade = arg_lit0(NULL, "downgrade", "install: an older named version");
+    s_args.restart = arg_lit0(NULL, "restart", "install: restart 1.5 s after it installed");
+    s_args.end = arg_end(8);
 
     static const esp_console_cmd_t CMD =
     {
         .command = "addonupd",
-        .help = "Add-on updates from the release list: status; check",
+        .help = "Add-on updates from the release list: status; check; "
+                "install <id> [version] [--allow perms] [--downgrade] [--restart]; abort",
         .hint = NULL,
         .func = cmd_addonupd,
         .argtable = &s_args,

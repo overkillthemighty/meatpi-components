@@ -85,7 +85,7 @@ static void copy_text(char *dst, size_t cap, const char *src)
     dst[len] = '\0';
 }
 
-static bool id_ok(const char *id)
+bool adu_id_valid(const char *id)
 {
     size_t n = strlen(id);
 
@@ -457,7 +457,7 @@ static void parse_addon(const cJSON *item, adu_list_t *out)
 {
     const char *id = cJSON_IsObject(item) ? get_str(item, "id") : NULL;
 
-    if (id == NULL || !id_ok(id) || adu_list_find(out, id) != NULL ||
+    if (id == NULL || !adu_id_valid(id) || adu_list_find(out, id) != NULL ||
         out->n_addons >= ADU_MAX_ADDONS)
     {
         out->skipped_addons++;      /* a bad or repeated id (the first wins) */

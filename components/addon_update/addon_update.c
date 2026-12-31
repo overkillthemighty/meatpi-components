@@ -267,7 +267,9 @@ static void adu_task(void *arg)
                 case ADU_CMD_CHECK:
                     adu_run_check(cmd.job_id);
                     break;
-                /* the next phase: case ADU_CMD_INSTALL: adu_run_install(&cmd); */
+                case ADU_CMD_INSTALL:
+                    adu_run_install(&cmd);
+                    break;
                 default:
                     break;
             }
@@ -448,6 +450,23 @@ esp_err_t addon_update_stop(void)
 {
     ADU->stopped = true;
     ADU->abort = true;
+
+    /* a job that is already writing the package is finished, never cut off
+       (2026-12-30): before `installing` it ends `aborted` by itself; once
+       installing the sleep waits for the writes (a package is a few hundred
+       ms of flash work), 20 s at the most */
+    for (int i = 0; i < ADU_STOP_WAIT_MS / 100; i++)
+    {
+        bool writing = ADU->job.active && ADU->job.state == ADDON_UPDATE_JOB_INSTALLING;
+
+        if (!writing)
+        {
+            break;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+
     return ESP_OK;
 }
 

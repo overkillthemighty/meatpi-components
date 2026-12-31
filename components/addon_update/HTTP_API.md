@@ -1,8 +1,8 @@
 # addon_update: HTTP API reference
 
 > Implemented 2026-12-30 (`addon_update_http.c`, own routes; phase 2: the
-> snapshot and the check; the install and abort routes arrive with the
-> install job). Conventions: `components/HTTP_API.md` section 1. The same
+> snapshot and the check; phase 3: the install and abort routes).
+> Conventions: `components/HTTP_API.md` section 1. The same
 > sign-in as the other write routes. Errors carry the house `error` text
 > plus a snake_case `code`: `{"error":"<human>","code":"<snake>"}`.
 
@@ -26,8 +26,11 @@ The snapshot. Never mutates, never fetches.
              "min_fw":"6.0.0-beta.1928","permissions":["serial","publish","store","values.read"],
              "resources":{"psram_kb":192,"sd_kb":1024,"cpu":"normal"}},
    "available":true,"installable":true,"reason":"","needs_fw":"",
-   "added_permissions":["values.read"],"last_result":null}],
- "job":null}
+   "added_permissions":["values.read"],
+   "last_result":{"from":"0.1.3","to":"0.1.4","state":"installed","error":"","detail":"","time":1767100000}}],
+ "job":{"id":3,"active":false,"addon":"meshtastic","version":"0.1.4","from":"0.1.3",
+        "state":"installed","received":65536,"total":65536,"pct":100,"attempt":1,
+        "error":"","detail":"","restart":false,"restart_needed":true}}
 ```
 
 - `channel` and `channel_from`: the channel the list is read for and where
@@ -73,11 +76,20 @@ The snapshot. Never mutates, never fetches.
   or `not_https`.
 - `updates_available`: installed add-ons with an offer. `installable` is
   `available` with a release behind it.
-- `job` is `null` while nothing runs. Phase 2 has only the check
-  (`state` `checking`, `addon` and `version` empty); the install job's states
-  (`downloading`, `verifying`, `installing`, `installed`, `failed`, `aborted`
-  and `received`, `total`, `pct`, `attempt`, `detail`, `restart_needed`) come
-  with it. `last_result` (per add-on, the last install) is `null` until then.
+- `job` is `null` before the first job of this boot. It is the latest job:
+  `active` is true while it runs, and a finished install stays there
+  (`installed`, `failed`, `aborted`) until the next job. `state` is
+  `checking` (a check's only state: `addon` and `version` empty),
+  `downloading`, `verifying`, `installing`, `installed`, `failed`, `aborted`
+  (a finished check is `null` again); `addon`, `version` (the release being
+  installed) and `from` (the version it replaces); `received`, `total` (the
+  listed size) and `pct` while downloading; `attempt` (1 to 3: transport
+  failures are asked again); `error` and `detail` on `failed` and `aborted`;
+  `restart` (the request asked for one) and `restart_needed` (installed: the
+  new files start after a restart).
+- `last_result` (per installed add-on) is how its last install this boot
+  ended (`from`, `to`, `state` installed, failed or aborted, `error`,
+  `detail`, `time`), `null` when there was none. It lives in RAM.
 
 ## POST /api/addon_update/check
 
@@ -92,5 +104,72 @@ Body: none, or `{}`. Asks for a check of the list now.
 
 The result is in the next `GET`: poll until `job` is `null`.
 
-Not registered yet (the install job): `POST /api/addon_update/install` and
-`/abort`.
+## POST /api/addon_update/install
+
+Body: `{"id":"meshtastic","version":"0.1.5","confirm_permissions":["values.read"],
+"restart":false,"allow_downgrade":false}`. Only `id` is required. Updates only
+(2026-12-30, Jeff's decision): the add-on must be installed; there is no
+install of a new id.
+
+- `version`: absent or `null` = the offered release (`installed[].latest`).
+  A named older version needs `allow_downgrade:true` (a rollback); a withdrawn
+  release is never installed.
+- `confirm_permissions`: the permissions the user confirmed. They must equal,
+  as a set (any order), the `added_permissions` of the release being installed
+  (what the release asks for that the installed version does not have);
+  nothing is needed when nothing is added.
+- `restart:true`: the device restarts 1.5 s after the update installed (planned
+  reason `addon_update`), so the new code starts. Without it the update waits
+  for a restart.
+- 202 `{"job_id":N,"state":"checking","addon":"meshtastic","version":"0.1.5","from":"0.1.4"}`.
+  The same id (and version, when named) while its job runs answers 202 with
+  THAT job (`state` is its state now). The version that is installed (or
+  waits for its restart): 200 `{"already":true,"addon":...,"version":...}`.
+- 400 `bad_request` with a sentence that names the field: `id` (1 to 15
+  characters of a-z, 0-9 and _), `version` (like 0.1.5, 0.1.5-beta.2 or
+  0.1.5-alfa.3), `confirm_permissions` (a list of at most 12 permission names
+  of 1 to 31 characters), `restart` and `allow_downgrade` (true or false), or
+  a body that is not a JSON object.
+- 404: `unknown_addon` (the add-on is not installed here, or the release list
+  does not have it), `unknown_version` (the list has no such version),
+  `not_visible` (not on the device's channel), `yanked` (withdrawn).
+- 409: `busy` (another add-on job runs), `busy_firmware` (a firmware job or
+  an OTA upload), `no_network`, `cellular_blocked` (downloads wait for WiFi;
+  no override), `no_source`, `not_https`, `no_list` (the repository has no
+  add-on list), `no_manifest` (the list was not read: ask for a check),
+  `up_to_date` (no newer release on the channel), `needs_firmware` (+
+  `needs_fw`, the firmware the release needs), `downgrade` (an older version
+  without `allow_downgrade`), `needs_confirm_permissions` (+ `added`: the
+  permissions to confirm, as an array), `no_memory` (not enough PSRAM for the
+  package: the largest free block must be its size + 256 KB),
+  `insufficient_ram` (not enough internal RAM for the secure connection).
+  Errors are `{"error":"<sentence>","code":"<code>"}`.
+
+The job then runs by itself: poll `GET /api/addon_update` until `job.active`
+is false. It reads the list again and judges the release again before it
+downloads (a withdrawal or a changed permission list since the request ends it
+`failed`), then downloads the package over WiFi into memory, checks its size
+and sha256 against the list, and hands it to the add-on installer, which also
+checks that the package is the release the list describes. `failed` carries
+`error`: any code of the refusals above, `fetch_failed`, `http_<status>`,
+`cert_expired`/`cert_future`/`cert_name`/`cert_untrusted`/`cert` (the
+certificate was refused), `size_mismatch` (the size is not the listed one, or
+the server's Content-Length is not), `sha256_mismatch`, `install_refused`
+(the installer said no: `detail` has its sentence) or `package_mismatch`
+(the package is not the release the list describes: another id, version or
+permissions), `sha256_unavailable`, `up_to_date` (it was installed in the
+meantime). The security log records the install as made by `addon_update`.
+
+## POST /api/addon_update/abort
+
+Body: none, or `{}`. Stops the install job before the package is written.
+
+- 200 `{"aborted":true,"job_id":N}`: the job ends `aborted` within a moment
+  (a download stops between two chunks; a list read that is already running
+  finishes first).
+- 409 `no_job` (no install job runs), `too_late` (the package is being
+  installed: it finishes).
+- 400 `bad_request` for a body that is not a JSON object.
+
+Going to sleep stops a job the same way before the package is written, and
+waits for one that is already being written.

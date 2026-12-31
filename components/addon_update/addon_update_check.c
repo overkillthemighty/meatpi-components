@@ -26,8 +26,8 @@
  *        source, ask for the list (the ETag when there is one), parse it into
  *        the state's view and settle the schedule. A 404 is `no_list` and the
  *        check counts as ok; a failed check keeps the last good list and asks
- *        again in 30 minutes. Phase 3 adds the install runner beside it
- *        (addon_update_job.c).
+ *        again in 30 minutes. adu_refresh_list() is the work without the job: the
+ *        install job (addon_update_job.c, phase 3) reads the list again with it.
  */
 #include "addon_update_private.h"
 
@@ -41,17 +41,15 @@
 
 static const char *TAG = ADU_TAG;
 
-/** The check's end, under the lock: the counters and the schedule. */
-static void finish(const adu_outcome_t *o)
+/** A list read's end, under the lock: the outcome and the schedule. */
+static void settle(const adu_outcome_t *o)
 {
     ADU->check.ok = o->ok;
     snprintf(ADU->check.error, sizeof(ADU->check.error), "%s", o->error);
     ADU->list_state = o->state;
-    ADU->job.state = ADDON_UPDATE_JOB_IDLE;
-    ADU->job.active = false;
 
-    /* any check satisfies the schedule: the next one after the interval, or
-       half an hour after a failure */
+    /* any read of the list satisfies the schedule: the next one after the
+       interval, or half an hour after a failure */
     ADU->next_check_us = esp_timer_get_time() +
                          (o->ok ? adu_jittered_interval_us()
                                 : (int64_t)ADU_RETRY_FAIL_S * 1000000);
@@ -83,22 +81,16 @@ static void take_list(const adu_fetch_result_t *r, const adu_source_t *src,
     ESP_LOGW(TAG, "the add-on list was refused: %s (%s)", adu_parse_code(rc), why);
 }
 
-void adu_run_check(uint32_t job_id)
+void adu_refresh_list(adu_outcome_t *o)
 {
     adu_fetch_result_t r;
     adu_source_t src;
-    adu_outcome_t o;
     char etag[64];
     char url[ADDON_UPDATE_URL_LEN];
     esp_err_t err;
 
     adu_source_now(&src);
-
     adu_lock();
-    memset(&ADU->job, 0, sizeof(ADU->job));
-    ADU->job.active = true;
-    ADU->job.id = job_id;
-    ADU->job.state = ADDON_UPDATE_JOB_CHECKING;
     snprintf(etag, sizeof(etag), "%s", ADU->etag);
     adu_unlock();
 
@@ -149,7 +141,7 @@ void adu_run_check(uint32_t job_id)
     {
         /* 304: the list we hold stands (a 304 against a list we lost is
            asked again whole) */
-        adu_outcome_from_fetch(ADU->list_valid ? "" : "etag_without_list", &o);
+        adu_outcome_from_fetch(ADU->list_valid ? "" : "etag_without_list", o);
         ADU->check.etag_hit = ADU->list_valid;
 
         if (!ADU->list_valid)
@@ -159,13 +151,13 @@ void adu_run_check(uint32_t job_id)
     }
     else if (err == ESP_OK)
     {
-        take_list(&r, &src, &o);
+        take_list(&r, &src, o);
     }
     else
     {
-        adu_outcome_from_fetch(r.code[0] ? r.code : "fetch_failed", &o);
+        adu_outcome_from_fetch(r.code[0] ? r.code : "fetch_failed", o);
 
-        if (o.state == ADU_LIST_NO_LIST)
+        if (o->state == ADU_LIST_NO_LIST)
         {
             /* the repository has no list (any more): nothing stale is shown */
             memset(&ADU->list, 0, sizeof(ADU->list));
@@ -176,7 +168,35 @@ void adu_run_check(uint32_t job_id)
     }
 
     heap_caps_free(r.body);
-    finish(&o);
+    settle(o);
+    adu_unlock();
+}
+
+void adu_run_check(uint32_t job_id)
+{
+    adu_outcome_t o;
+
+    adu_lock();
+
+    if (ADU->job.active && ADU->job.install)
+    {
+        /* an install was asked for while this check waited in the queue: the
+           job is not ours to overwrite, and it reads the list itself */
+        adu_unlock();
+        return;
+    }
+
+    memset(&ADU->job, 0, sizeof(ADU->job));
+    ADU->job.active = true;
+    ADU->job.id = job_id;
+    ADU->job.state = ADDON_UPDATE_JOB_CHECKING;
+    adu_unlock();
+
+    adu_refresh_list(&o);
+
+    adu_lock();
+    ADU->job.state = ADDON_UPDATE_JOB_IDLE;
+    ADU->job.active = false;
     adu_unlock();
     adu_notify();
 }
