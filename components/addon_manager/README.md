@@ -905,6 +905,13 @@ from the setting's type (bool: `toggle`, int: `number`, string: `text`).
 | `pattern` | string | a text that must match `regex`; `example` is shown in the error ("Write it like !a1b2c3d4.") |
 | `rows` | string, one per key | numbered keys edited as one table, below |
 
+`words` and `scripts` take `exclusive_with: ["<key>", ...]` (2026-12-30): other list
+settings an entry may not share with this one. Such an entry is not offered,
+is refused when typed (`"LOCK" is already under "Ask for a code first". Remove it
+there first.`), and one stored in both is marked and blocks Save until it is
+removed from one. The page checks it; the add-on should still check it itself
+(older firmware ignores the key).
+
 `rows`: `id`, `keys` (for example `["allow1","allow2","allow3","allow4"]`) and
 `columns`. Each key is one row. A row that is empty shows only as the
 "Add" button while a key is free. On load a key's text is split on white
