@@ -336,6 +336,26 @@ esp_err_t fw_update_set_event_cb(fw_update_event_cb_t cb);
 typedef const char *(*fw_update_uplink_fn)(bool *is_cellular);
 esp_err_t fw_update_set_uplink_provider(fw_update_uplink_fn fn);
 
+/** Where the firmware updater reads its release list (2026-12-30, for the
+ *  add-on update checker, which shares the address, certificate set and
+ *  channel unless its own settings say otherwise): the boot-applied values.
+ *  A plain http base_url is returned as stored (nothing is asked over it). */
+typedef struct
+{
+    char base_url[129];
+    char cert_set[25];
+    char channel[8];            /**< stable | beta | alfa                       */
+} fw_update_source_t;
+
+/** ESP_ERR_INVALID_STATE before the settings were applied (@p out is zeroed). */
+esp_err_t fw_update_get_source(fw_update_source_t *out);
+
+/** True while a firmware image is on its way (downloading, verifying,
+ *  pushing to the dongle) or its restart is due; a manifest check is not
+ *  (2026-12-30, for the add-on update checker: an add-on job waits). One
+ *  word read, any task. */
+bool fw_update_busy(void);
+
 /** Developer mode (the setting `developer_mode`, 2026-12-04): true when the
  *  owner allows an uploaded firmware that MeatPi did not sign. The value of
  *  this boot (settings are reboot-to-apply); false before the settings are

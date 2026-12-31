@@ -132,8 +132,26 @@ const char *addon_wca_text(addon_wca_err_t e, const char *a, const char *b,
 const char *addon_wca_main_check(addon_wca_t *w, const char *main);
 
 /** The manifest's `firmware` @p want against the @p running version:
- *  ADDON_WCA_OK, ADDON_WCA_E_FW_NEEDS or ADDON_WCA_E_FW_FORM. */
+ *  ADDON_WCA_OK, ADDON_WCA_E_FW_NEEDS or ADDON_WCA_E_FW_FORM. @p want is
+ *  empty, `>=X.Y.Z` (any build of X.Y.Z or later, a beta of X.Y.Z too), or
+ *  `>=X.Y.Z-alfa.N` / `>=X.Y.Z-beta.N` (2026-12-30: fw_update's order, a
+ *  pre-release below its release, alfa below beta, N by number).
+ *  addon_wca_check.c. */
 addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running);
+
+/** 2026-12-30 (addon_wca_check.c): the manifest read from a package against
+ *  what a release list names (@p o, may be NULL): NULL when it fits, else the
+ *  400 sentence in @p buf. */
+const char *addon_wca_want_check(const addon_manifest_t *man,
+                                 const addon_install_opts_t *o, char *buf,
+                                 size_t cap);
+
+/** 2026-12-30 (addon_wca_check.c): the version the add-on's folder holds now
+ *  (@p held, "" none) against what an update started from
+ *  (@p o->want_from, NULL: no check): NULL when it is the same, else the 409
+ *  sentence (ADDON_WCA_FMT_CHANGED) in @p buf. */
+const char *addon_wca_from_check(const addon_install_opts_t *o, const char *held,
+                                 char *buf, size_t cap);
 
 /* ---- what the install route says and does (pure, tested) --------------- */
 
@@ -159,8 +177,14 @@ addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running);
     "it is done"
 /* 2026-12-29: load() in a slot whose folder was replaced (io_error) */
 #define ADDON_WCA_LOAD_REPLACED "updated: restart the WiCAN to load new files"
+/* 2026-12-30: the release list names other permissions than the manifest */
+#define ADDON_WCA_ERR_PERMS \
+    "the package asks for other permissions than the release list says"
 #define ADDON_WCA_ERR_RESERVED "manifest.json: the id install is reserved"
 #define ADDON_WCA_ERR_MANIFEST "manifest.json: " /* + the manifest's sentence */
+/* the add-on is not the version the update was checked against (2026-12-30) */
+#define ADDON_WCA_FMT_CHANGED \
+    "the add-on changed while the update was fetched (it was %s, it is now %s)"
 #define ADDON_WCA_FMT_BIG "the package is larger than %u KB"
 /* 2026-12-29: a slot whose folder an upgrade replaced; + the new version */
 #define ADDON_WCA_FMT_REPLACED "updated to %s: restart the WiCAN to start it"

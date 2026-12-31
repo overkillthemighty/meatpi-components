@@ -38,7 +38,23 @@
 
 const char *const HW_IDENTITY_KEYS[HW_IDENTITY_N] =
 { "device_id", "fw_version", "hw_version", "fw_update_available",
-  "webhook_rev", "sleep_state", "short_wake" };
+  "webhook_rev", "sleep_state", "short_wake", "addon_update_available" };
+
+void hw_status_addon_keys(cJSON *status, ha_webhooks_addon_provider_t fn)
+{
+    bool available = false;
+    int count = 0;
+    char names[HA_WEBHOOKS_ADDON_NAMES_LEN] = "";
+
+    if (status == NULL || fn == NULL || !fn(&available, &count, names, sizeof(names)))
+    {
+        return;
+    }
+
+    cJSON_AddBoolToObject(status, "addon_update_available", available);
+    cJSON_AddNumberToObject(status, "addon_updates", (double)count);
+    cJSON_AddStringToObject(status, "addon_updates_list", names);
+}
 
 /* kept in every reduced push besides the identity keys: the sleep entry's
    words and the battery alerts (status_sleep_keys, ha_webhooks_status.c) */

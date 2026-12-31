@@ -2076,6 +2076,27 @@ numbered keys, a status line (`/api/events/status`), checks before Save (schema 
 length, patterns), Save of the whole section (a PUT, after a fresh GET) and then "Saved. Restart
 the WiCAN to apply." with a Restart button, and a warning when leaving with unsaved changes.
 The security log page has a word for the new `addon_state` event.
+2026-12-30, add-on updates (`addon_update`, `GET /api/addon_update`; a 404, a
+firmware without the component, shows nothing of it): `addons.js` asks for
+the snapshot and loads the chunk `addons_update.js` (embedded and served at
+`/ui/addons_update.js` like the others) that draws a header line ("Add-on
+updates: checked 2 h ago, 1 update available - Check now", "The release list
+has no add-ons", or the cause of a failed check), on each row "Update to
+X.Y.Z", Release notes (the browser fetches `notes_url` itself, rendered by
+the firmware card's `mdLite`), the reasons nothing is offered (needs firmware,
+a withdrawn version, an unknown build), the progress with Cancel while a job
+runs (the page asks again every 2 s) and, after `installed`, a banner with
+Restart now (`/api/restart`) and Later. The permission dialog lists each
+permission an update adds with one plain sentence (the text map covers every
+name addon_manager knows) and "Install and allow" sends the list as
+`confirm_permissions`; a 409 `needs_confirm_permissions` opens it again with
+the device's list (`api()` now puts the whole error answer on `e.data`); an
+update that adds nothing is a plain confirm. The Updates card of System >
+Firmware update has one row, "Add-ons: N updates available / up to date -
+Open Add-ons", hidden when the component is absent, the list has no add-ons
+or nothing is installed. `index.html` has the group name, labels, help and
+placeholders of `addons_update`. Probe: `tools/webui_preview/probe_addon_update.mjs`
+(wican-fw; its own fetch wrapper stands in for the two APIs).
 
 ## Firmware updates (2026-10-18, `internal/TASK_fw_update.md`)
 

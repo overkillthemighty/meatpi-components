@@ -22,10 +22,12 @@
 
 /**
  * @file addon_install.c
- * @brief POST /api/addons/install (2026-12-29): the body is a .wca package
- *        (a ustar archive, addon_wca_core.c reads it). The package is
- *        checked completely, written to /data/addons/.inst, and swapped in
- *        with one rename, so a bad or cut-off upload never leaves a
+ * @brief The install flow of a .wca package (2026-12-29; split from the HTTP
+ *        route 2026-12-30: addon_install_http.c reads the body of POST
+ *        /api/addons/install, addon_install_buffer.c takes a package in
+ *        memory). The package is a ustar archive, addon_wca_core.c reads it.
+ *        It is checked completely, written to /data/addons/.inst, and
+ *        swapped in with one rename, so a bad or cut-off upload never leaves a
  *        half-installed add-on. An upgrade keeps the files the device
  *        wrote (kv.json, the `disabled` flag, anything else that is not
  *        manifest.json, ui.json or a .be file). A running add-on of the
@@ -35,7 +37,7 @@
  *        interrupted swap is finished or undone before the folder scan.
  */
 #include "addon_manager_private.h"
-#include "addon_uninstall.h"
+#include "addon_install_private.h"
 #include "addon_disable.h"
 #include "addon_wca.h"
 
@@ -45,13 +47,11 @@
 
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
-#include "esp_http_server.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "filesystem.h"
-#include "http_server_manager.h"
 #include "security_log.h"
 #include "settings_manager.h"
 
@@ -66,8 +66,9 @@
 static const char *TAG = "addon_manager";
 static atomic_bool s_busy;
 
-typedef struct
+typedef struct addon_inst
 {
+    const addon_install_opts_t *opts;               /* 2026-12-30: may be NULL */
     addon_wca_t           w;
     addon_manifest_t      man;
     filesystem_wstream_t *ws;
@@ -105,6 +106,16 @@ static const char *take_manifest(inst_t *in)
     {
         snprintf(in->err, sizeof(in->err), ADDON_WCA_ERR_MANIFEST "%s", why);
         return in->err;
+    }
+
+    /* 2026-12-30: what a release list says about this package, before the
+       next file of it is written */
+    const char *mismatch = addon_wca_want_check(&in->man, in->opts, in->err,
+                                                sizeof(in->err));
+
+    if (mismatch != NULL)
+    {
+        return mismatch;                    /* status 400 (set by open)  */
     }
 
     if (strcmp(in->man.id, "install") == 0)
@@ -372,83 +383,7 @@ static bool have_settings(const char *id)
 
     return false;
 }
-
-/* ---- the request --------------------------------------------------------- */
-
-static const char *status_text(int status)
-{
-    return (status == 413) ? "413 Payload Too Large"
-           : (status == 411) ? "411 Length Required"
-           : (status == 409) ? "409 Conflict"
-           : (status == 500) ? "500 Internal Server Error" : "400 Bad Request";
-}
-
-/* read what is left of the body so the answer can reach the sender */
-static void drain(httpd_req_t *req, inst_t *in, size_t left)
-{
-    while (left > 0)
-    {
-        int r = httpd_req_recv(req, (char *)in->buf,
-                               (left < CHUNK) ? left : CHUNK);
-
-        if (r <= 0)
-        {
-            return;
-        }
-
-        left -= (size_t)r;
-    }
-}
-
-/* the body into .inst: NULL, or a refusal (status in in->status); a lost
-   connection sets *gone */
-static const char *receive(httpd_req_t *req, inst_t *in, bool *gone)
-{
-    size_t left = req->content_len;
-    const char *bad = NULL;
-
-    in->status = 400;
-
-    while (left > 0 && bad == NULL)
-    {
-        int r = httpd_req_recv(req, (char *)in->buf,
-                               (left < CHUNK) ? left : CHUNK);
-
-        if (r <= 0)
-        {
-            *gone = true;
-            return NULL;
-        }
-
-        left -= (size_t)r;
-        bad = addon_wca_feed(&in->w, in->buf, (size_t)r, &OPS, in);
-    }
-
-    if (bad == NULL)
-    {
-        bad = addon_wca_finish(&in->w);
-    }
-
-    if (bad == NULL)
-    {
-        bad = addon_wca_main_check(&in->w, in->main);
-    }
-
-    if (bad != NULL)
-    {
-        drain(req, in, left);
-    }
-
-    return bad;
-}
-
-static esp_err_t refuse(httpd_req_t *req, inst_t *in, int status,
-                        const char *sentence)
-{
-    clean(in);
-    ESP_LOGW(TAG, "install refused: %s", sentence);
-    return addon_send_error(req, status_text(status), sentence);
-}
+/* ---- the flow ------------------------------------------------------------ */
 
 /* the folder lock, for the install: tries for 5 s (a kv.json write holds
    it for milliseconds, an add-on's start for up to 2.5 s of its code) */
@@ -473,6 +408,7 @@ static const char *place(inst_t *in, bool *upgrade)
 {
     char dir[DIR_LEN];
     char path[PATH_LEN];
+    char disk[ADDON_VERSION_LEN] = "";      /* the version the folder holds */
 
     in->status = 500;
     snprintf(dir, sizeof(dir), ADDON_ROOT "/%s", in->id);
@@ -513,6 +449,7 @@ static const char *place(inst_t *in, bool *upgrade)
                                  sizeof(in->err)) == ESP_OK)
         {
             snprintf(in->from, sizeof(in->from), "%s", in->man.version);
+            snprintf(disk, sizeof(disk), "%s", in->man.version);
         }
 
         /* what runs wins over what the folder holds */
@@ -522,6 +459,18 @@ static const char *place(inst_t *in, bool *upgrade)
         {
             return ADDON_WCA_ERR_KEEP;
         }
+    }
+
+    /* 2026-12-30: an update that started from one version does not overwrite
+       another (a manual install or an uninstall came between); the folder
+       lock is held, so nothing changes after this look */
+    const char *changed = addon_wca_from_check(in->opts, *upgrade ? disk : "",
+                                               in->err, sizeof(in->err));
+
+    if (changed != NULL)
+    {
+        in->status = 409;
+        return changed;
     }
 
     swap_t r = swap(dir, in->id, *upgrade);
@@ -537,8 +486,72 @@ static const char *place(inst_t *in, bool *upgrade)
            : (r == SWAP_NONE) ? ADDON_WCA_ERR_SWAP : ADDON_WCA_ERR_PUTBACK;
 }
 
-/* the package is in .inst: put it in place and answer */
-static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
+/* ---- the steps the sources call (addon_install_private.h) ------------- */
+
+addon_inst_t *addon_inst_open(const addon_install_opts_t *o, int *status,
+                              const char **why)
+{
+    inst_t *in = heap_caps_calloc(1, sizeof(*in), MALLOC_CAP_SPIRAM);
+
+    if (in == NULL)
+    {
+        *status = 500;
+        *why = "oom";
+        return NULL;
+    }
+
+    in->opts = o;
+    addon_wca_init(&in->w, addon_ui_max());
+    clean(in);                                  /* what a failure left     */
+
+    if (filesystem_mkdirs(INST_DIR) != ESP_OK)
+    {
+        heap_caps_free(in);
+        *status = 500;
+        *why = ADDON_WCA_ERR_WRITE;
+        return NULL;
+    }
+
+    in->status = 400;
+    return in;
+}
+
+const char *addon_inst_feed(addon_inst_t *in, const uint8_t *data, size_t n)
+{
+    return addon_wca_feed(&in->w, data, n, &OPS, in);
+}
+
+const char *addon_inst_finish(addon_inst_t *in)
+{
+    const char *bad = addon_wca_finish(&in->w);
+
+    return (bad != NULL) ? bad : addon_wca_main_check(&in->w, in->main);
+}
+
+int addon_inst_status(const addon_inst_t *in)
+{
+    return in->status;
+}
+
+void addon_inst_close(addon_inst_t *in)
+{
+    if (in != NULL)
+    {
+        clean(in);                              /* nothing is left behind  */
+        heap_caps_free(in);
+    }
+}
+
+/* the refusal into @p r */
+esp_err_t addon_inst_refused(addon_install_result_t *r, int status,
+                         const char *sentence)
+{
+    r->status = status;
+    snprintf(r->error, sizeof(r->error), "%s", sentence);
+    return ESP_FAIL;
+}
+
+esp_err_t addon_inst_commit(addon_inst_t *in, addon_install_result_t *r)
 {
     bool kept = have_settings(in->id);
     bool upgrade = false;
@@ -547,7 +560,7 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
        never over the body's receive */
     if (!take_folder())
     {
-        return refuse(req, in, 409, ADDON_ERR_FILES_BUSY);
+        return addon_inst_refused(r, 409, ADDON_ERR_FILES_BUSY);
     }
 
     const char *bad = place(in, &upgrade);
@@ -556,31 +569,43 @@ static esp_err_t put_in_place(httpd_req_t *req, inst_t *in)
 
     if (bad != NULL)
     {
-        return refuse(req, in, in->status, bad);
+        return addon_inst_refused(r, in->status, bad);
     }
 
     char detail[SECURITY_LOG_DETAIL_LEN];
-    char body[256];
-    char who[40];
+    const char *who = (in->opts != NULL && in->opts->who != NULL)
+                      ? in->opts->who : "";
 
     (void)addon_wca_audit(detail, sizeof(detail), in->id, in->version,
                           upgrade);
-    http_server_manager_peer_text(req, who, sizeof(who)); /* 2026-12-29 */
-    security_log_event(SECURITY_LOG_ADDON_STATE, SECURITY_LOG_VIA_HTTP, who,
-                       detail);
+    /* 2026-12-30: a job of the device (the add-on updater) is not a request */
+    security_log_event(SECURITY_LOG_ADDON_STATE,
+                       (in->opts != NULL && in->opts->by_device)
+                           ? SECURITY_LOG_VIA_DEVICE : SECURITY_LOG_VIA_HTTP,
+                       who, detail);
     ESP_LOGI(TAG, "%s %s installed (%s%s): starts after a restart", in->id,
              in->version, upgrade ? "upgrade from " : "new",
              upgrade ? in->from : "");
 
-    if (addon_wca_answer(body, sizeof(body), in->id, in->version, in->name,
-                         in->from, upgrade, kept) == 0)
-    {
-        return addon_send_error(req, "500 Internal Server Error",
-                                "the add-on was installed: restart to start it");
-    }
+    r->status = 200;
+    r->error[0] = '\0';
+    snprintf(r->id, sizeof(r->id), "%s", in->id);
+    snprintf(r->version, sizeof(r->version), "%s", in->version);
+    snprintf(r->name, sizeof(r->name), "%s", in->name);
+    snprintf(r->from, sizeof(r->from), "%s", upgrade ? in->from : "");
+    r->upgrade = upgrade;
+    r->settings_kept = kept;
+    return ESP_OK;
+}
 
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+bool addon_install_claim(void)
+{
+    return !atomic_exchange(&s_busy, true);
+}
+
+void addon_install_release(void)
+{
+    atomic_store(&s_busy, false);
 }
 
 /* 2026-12-29: the slot of an add-on whose folder an upgrade replaced: it
@@ -603,93 +628,4 @@ void addon_slot_replaced(const char *id, const char *version)
 bool addon_install_busy(void)
 {
     return atomic_load(&s_busy);
-}
-
-static esp_err_t install(httpd_req_t *req)
-{
-    inst_t *in = heap_caps_calloc(1, sizeof(*in), MALLOC_CAP_SPIRAM);
-    bool gone = false;
-
-    if (in == NULL)
-    {
-        return addon_send_error(req, "500 Internal Server Error", "oom");
-    }
-
-    addon_wca_init(&in->w, addon_ui_max());
-    clean(in);                                  /* what a failure left     */
-
-    if (filesystem_mkdirs(INST_DIR) != ESP_OK)
-    {
-        heap_caps_free(in);
-        return addon_send_error(req, "500 Internal Server Error",
-                                ADDON_WCA_ERR_WRITE);
-    }
-
-    const char *bad = receive(req, in, &gone);
-    esp_err_t err;
-
-    if (gone)
-    {
-        ESP_LOGW(TAG, "install: the connection was lost");
-        clean(in);
-        err = ESP_FAIL;                         /* nobody to answer        */
-    }
-    else if (bad != NULL)
-    {
-        err = refuse(req, in, in->status, bad);
-    }
-    else
-    {
-        err = put_in_place(req, in);
-    }
-
-    clean(in);                                  /* nothing is left behind  */
-    heap_caps_free(in);
-    return err;
-}
-
-esp_err_t addon_install_handler(httpd_req_t *req)
-{
-    char big[ADDON_WCA_MSG_LEN];
-
-    /* 2026-12-29: the early refusals answer, then return ESP_FAIL. In
-       ESP-IDF v6.1.1 (esp_http_server httpd_uri.c, httpd_sess.c) a handler
-       that returns anything but ESP_OK ends httpd_sess_process() before
-       httpd_req_delete(), and the socket is closed; with ESP_OK,
-       httpd_req_delete() reads the rest of the body (remaining_len) into a
-       purge buffer first, which for a 4 GB Content-Length would hold the
-       server task for as long as the sender cares to send. The answer is
-       already in the TCP buffer; a client that is still sending may see the
-       reset first (the same as for the drain after a refusal in receive()) */
-    if (req->content_len == 0)
-    {
-        (void)addon_send_error(req, status_text(411), ADDON_WCA_ERR_LENGTH);
-        return ESP_FAIL;
-    }
-
-    if (req->content_len > ADDON_WCA_MAX)
-    {
-        snprintf(big, sizeof(big), ADDON_WCA_FMT_BIG,
-                 (unsigned)(ADDON_WCA_MAX / 1024));
-        (void)addon_send_error(req, status_text(413), big);
-        return ESP_FAIL;
-    }
-
-    /* an uninstall or a disable at work could be under this add-on's folder */
-    if (addon_manager_busy())
-    {
-        (void)addon_send_error(req, status_text(409), ADDON_ERR_BUSY);
-        return ESP_FAIL;
-    }
-
-    if (atomic_exchange(&s_busy, true))
-    {
-        (void)addon_send_error(req, status_text(409), ADDON_WCA_ERR_BUSY);
-        return ESP_FAIL;
-    }
-
-    esp_err_t err = install(req);
-
-    atomic_store(&s_busy, false);
-    return err;
 }

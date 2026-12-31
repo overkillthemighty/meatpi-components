@@ -132,6 +132,7 @@ function dongleDialog(d,go){
 async function card(){
   let st=await api("/api/fw_update");
   const rows=h("div",{class:"fwu-rows"});
+  const addonsRow=h("div",{class:"fwu-addons"});
   const prog=h("div",{class:"fwu-progress",style:"display:none;margin-top:12px"});
   const result=h("div",{class:"fwu-result"});
   const checked=h("span",{class:"help fwu-checked"});
@@ -211,6 +212,21 @@ async function card(){
       h("div",{class:"rowflex",style:"gap:8px;justify-content:flex-end"},...right));
   }
 
+  /* 2026-12-30: one row about the add-ons (addon_update): how many have an update, with a
+     way to the Add-ons page. No install buttons here. Nothing when the firmware has no
+     such component (404), when the release list has no add-ons, or the address is plain
+     http; the Add-ons page says why. */
+  async function fillAddons(){
+    const u=await tryGet("/api/addon_update");
+    const ok=u&&u.list&&["ok","never","error"].includes(u.list.state)&&(u.installed||[]).length>0;
+    const n=ok?u.updates_available||0:0;
+    const words=!ok?"":u.list.state==="never"?"not checked yet":u.list.state==="error"&&!u.updates_available?"the last check failed":
+      n>0?n+(n===1?" update":" updates")+" available":"up to date";
+    addonsRow.replaceChildren(ok?h("div",{class:"fwu-row",style:"display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 4px;border-top:1px solid var(--border)"},
+      h("div",{},h("b",{style:"font-size:13.5px"},"Add-ons")," ",h("span",{class:"help fwu-addons-text"},words)),
+      h("div",{class:"rowflex",style:"gap:8px;justify-content:flex-end"},h("a",{class:"btn sm",href:"#/addons"},"Open Add-ons"))):null);
+  }
+
   function render(){
     const self=st.targets.self,tg=self.target,job=st.job,last=st.last_result,d=st.targets.dongle||{};
     checked.textContent=st.last_check?(st.last_check.ok?"checked "+ago(st.last_check.age_s):"check failed "+ago(st.last_check.age_s)+" ("+fetchText(st.last_check.error)+")"):"not checked yet";
@@ -250,7 +266,7 @@ async function card(){
     }
   }
 
-  async function refresh(){try{st=await api("/api/fw_update");render();}catch(e){/* a restart in flight: keep the last view */}}
+  async function refresh(){try{st=await api("/api/fw_update");render();fillAddons();}catch(e){/* a restart in flight: keep the last view */}}
   function pollUntilIdle(){
     if(timer)clearInterval(timer);
     timer=setInterval(async()=>{
@@ -261,17 +277,18 @@ async function card(){
   }
 
   render();
+  fillAddons();
   if(st.job&&st.job.active)pollUntilIdle();
   const el=cardTools("Updates","download",[checked,checkBtn],
     h("div",{class:"help",style:"margin-bottom:6px"},"Releases come from the release list for this device and its dongle (MeatPi's unless you changed it under Show advanced): channel ",h("b",{},st.channel),
       ". Downloads go over WiFi only, never over the ESPNetLink's mobile connection. ",
       h("a",{href:DOCS_URL,target:"_blank"},"How updates work")),
     mobile()?banner("warn","alert",h("b",{},"Online through the mobile connection.")," Updates are listed, but downloads wait until the device is on a WiFi network."):null,
-    rows,prog,result,
+    rows,addonsRow,prog,result,
     h("div",{style:"margin-top:14px;padding-top:10px;border-top:1px solid var(--border)"},
       h("div",{class:"help",style:"margin-bottom:6px"},"Update settings (restart to apply)"),settingsRows));
   el.id="fwu-card";
   return el;
 }
-PAGES.__fwupdate={card,mdLite};
+PAGES.__fwupdate={card,mdLite,notesModal};
 })();

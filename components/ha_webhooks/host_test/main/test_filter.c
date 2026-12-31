@@ -28,6 +28,7 @@
  *        due and cut to the listed parameters, the markers in the body, a
  *        resync left pending, and the sleep entry's push never reduced.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -286,4 +287,93 @@ void test_filter_config_short_cut_is_reported(void)
     free(want);
     cJSON_Delete(ref);
     cJSON_Delete(cfg);
+}
+
+/* ---- the add-on update keys (2026-12-30) ---------------------------------- */
+
+static bool s_prov_ok;
+static bool s_prov_avail;
+static int s_prov_count;
+static const char *s_prov_names = "";
+static size_t s_prov_cap;
+
+static bool prov(bool *available, int *count, char *names, size_t cap)
+{
+    s_prov_cap = cap;
+
+    if (!s_prov_ok)
+    {
+        return false;
+    }
+
+    *available = s_prov_avail;
+    *count = s_prov_count;
+    snprintf(names, cap, "%s", s_prov_names);
+    return true;
+}
+
+void test_filter_addon_keys_from_the_provider(void)
+{
+    cJSON *st = cJSON_CreateObject();
+
+    s_prov_ok = true;
+    s_prov_avail = true;
+    s_prov_count = 2;
+    s_prov_names = "meshtastic 0.1.5, ridgid 0.1.1";
+    hw_status_addon_keys(st, prov);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItem(st, "addon_update_available")));
+    TEST_ASSERT_EQUAL_INT(2, cJSON_GetObjectItem(st, "addon_updates")->valueint);
+    TEST_ASSERT_EQUAL_STRING("meshtastic 0.1.5, ridgid 0.1.1",
+                             cJSON_GetObjectItem(st, "addon_updates_list")->valuestring);
+    TEST_ASSERT_EQUAL_UINT(HA_WEBHOOKS_ADDON_NAMES_LEN, s_prov_cap);
+    TEST_ASSERT_EQUAL_UINT(97, s_prov_cap); /* 96 characters and the NUL */
+    cJSON_Delete(st);
+
+    /* nothing to install: the keys are there, false / 0 / "" */
+    st = cJSON_CreateObject();
+    s_prov_avail = false;
+    s_prov_count = 0;
+    s_prov_names = "";
+    hw_status_addon_keys(st, prov);
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(st, "addon_update_available")));
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetObjectItem(st, "addon_updates")->valueint);
+    TEST_ASSERT_EQUAL_STRING("", cJSON_GetObjectItem(st, "addon_updates_list")->valuestring);
+    cJSON_Delete(st);
+}
+
+void test_filter_addon_keys_absent_without_a_word(void)
+{
+    cJSON *st = cJSON_CreateObject();
+
+    hw_status_addon_keys(st, NULL);     /* no provider wired */
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetArraySize(st));
+    s_prov_ok = false;                  /* a provider with nothing to say */
+    hw_status_addon_keys(st, prov);
+    TEST_ASSERT_EQUAL_INT(0, cJSON_GetArraySize(st));
+    hw_status_addon_keys(NULL, prov);   /* no object: no crash */
+    cJSON_Delete(st);
+}
+
+void test_filter_addon_available_is_always_sent(void)
+{
+    TEST_ASSERT_TRUE(hw_always_key("addon_update_available"));
+    TEST_ASSERT_FALSE(hw_always_key("addon_updates"));
+    TEST_ASSERT_FALSE(hw_always_key("addon_updates_list"));
+
+    /* a reduced push keeps the flag, and drops the count unless listed */
+    cJSON *root = parse("{\"status\":{\"device_id\":\"d\","
+                        "\"addon_update_available\":true,\"addon_updates\":1,"
+                        "\"addon_updates_list\":\"a 1.0.0\"},\"autopid_data\":{}}");
+
+    hw_reduced_finish(root, "", NULL, NULL, 120);
+    TEST_ASSERT_TRUE(has(root, "status", "addon_update_available"));
+    TEST_ASSERT_FALSE(has(root, "status", "addon_updates"));
+    TEST_ASSERT_FALSE(has(root, "status", "addon_updates_list"));
+    cJSON_Delete(root);
+
+    root = parse("{\"status\":{\"device_id\":\"d\",\"addon_updates\":1},"
+                 "\"autopid_data\":{}}");
+    hw_reduced_finish(root, "addon_updates", NULL, NULL, 120);
+    TEST_ASSERT_TRUE(has(root, "status", "addon_updates"));
+    cJSON_Delete(root);
 }

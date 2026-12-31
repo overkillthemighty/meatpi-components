@@ -89,6 +89,10 @@ typedef enum
        alert, a rule that runs while it sleeps) and goes back to sleep once
        that is out (2026-12-10). Appended, as above: the value is 14. */
     RESTART_TRACKER_PLANNED_REASON_ALERT_WAKE,
+    /* addon_update's restart after an add-on update that was asked to
+       restart (`restart:true`, 2026-12-30). Appended, as above: the value
+       is 15. */
+    RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE,
 } restart_tracker_planned_reason_t;
 
 typedef enum

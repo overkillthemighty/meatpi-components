@@ -16,6 +16,12 @@
    restart_needed:false}). Errors come back as {"error":"..."}.
    2026-12-28: a Settings button on each row opens the add-on's settings page
    (addons_settings.js, loaded on demand: GET /api/addons/<id>/ui).
+   2026-12-30: add-on updates (addon_update: GET /api/addon_update, a 404 when the
+   firmware has no such component: then nothing of this shows). The chunk
+   addons_update.js draws them: the header line with Check now, an Update button,
+   release notes and reasons on each row, the progress of a job, the restart
+   banner, and the permission dialog. This page asks for the snapshot, repaints
+   every 2 s while a job runs and hands the pieces over.
    Text goes in through h() as text nodes, so ids are never parsed as HTML. */
 (()=>{
 const size=n=>n>=1024?(n/1024).toFixed(1)+" KB":n+" bytes";
@@ -73,8 +79,10 @@ PAGES.__addons=async(view,sub)=>{
   const p=page(view,null,"Add-ons","Installed add-ons, and settings left behind by removed ones",
     [instBtn,pick]);
   const msg=h("div",{});
+  const top=h("div",{});
   const box=h("div",{});
-  p.append(msg,box);
+  p.append(top,msg,box);
+  let upd=null,U=null,tm=null;    /* the update snapshot (null: no such component) and its chunk */
   const fail=e=>toast(e.message||"The request failed","err");
   const doInstall=async(f)=>{
     instBtn.disabled=true;instBtn.textContent="Installing\u2026";
@@ -134,8 +142,10 @@ PAGES.__addons=async(view,sub)=>{
       ") will be deleted for good.","Delete saved settings?");
     if(ok)await act("/api/addons/"+enc(l.id)+"/settings","Settings of "+l.id+" deleted");
   };
+  const updItem=a=>upd&&(upd.installed||[]).find(x=>x.id===a.id);
   const buttons=a=>{
     if(a.state==="removed")return "";
+    const ui=updItem(a);
     /* a stop until the next boot (restart) is not a lasting disable: Disable
        makes it one; a refused add-on has nothing to disable */
     const off=a.state==="disabled"&&a.disabled_by!=="restart";
@@ -143,6 +153,7 @@ PAGES.__addons=async(view,sub)=>{
        can be cleared (the list says so: disabled_flag) */
     const bad=a.state==="invalid";
     return h("div",{style:"display:flex;gap:6px;justify-content:flex-end"},
+      ui?U.updateButton(ui,upd,cx):"",
       bad&&!a.disabled_flag?"":h("button",{class:"btn sm",
         title:off||bad?"Let it start again after a restart":
           "Stop it and keep it off, also after a restart. Its files and settings stay.",
@@ -158,7 +169,16 @@ PAGES.__addons=async(view,sub)=>{
       h("button",{class:"btn sm danger",title:"Remove it from this device",
         onclick:()=>ask(a)},"Uninstall"));
   };
+  const cx={paint:()=>paint(),fail};
   async function paint(){
+    clearTimeout(tm);
+    upd=await tryGet("/api/addon_update");
+    if(upd&&!PAGES.__addonupd)await loadScript("/ui/addons_update.js");
+    U=PAGES.__addonupd||null;
+    if(!U)upd=null;
+    top.replaceChildren(...(upd?[U.header(upd,cx),U.restartBanner(upd,cx)]:[]).filter(Boolean));
+    /* a job runs: ask again in 2 s, for as long as this page is on screen */
+    if(upd&&upd.job&&upd.job.active)tm=setTimeout(()=>{if(document.body.contains(box))paint();},2000);
     let d;
     try{d=await api("/api/addons");}
     catch(e){box.replaceChildren(banner("crit","alert",
@@ -170,7 +190,8 @@ PAGES.__addons=async(view,sub)=>{
       "Bluetooth: scanning"+(scanners>1?" (shared with "+(scanners-1)+")":""):"";
     const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),
       h("td",{title:a.detail||""},stateText(a),
-        bleText(a)?h("div",{class:"help"},bleText(a)):""),h("td",{},buttons(a))));
+        bleText(a)?h("div",{class:"help"},bleText(a)):"",
+        ...(updItem(a)?U.note(updItem(a),upd,cx):[])),h("td",{},buttons(a))));
     /* 2026-12-28: the findings of the combination check (block, warn, info) */
     const lvl={block:["crit","alert"],warn:["warn","alert"],info:["info","info"]};
     const checks=(d.ble_check||[]).map(c=>banner((lvl[c.level]||lvl.info)[0],

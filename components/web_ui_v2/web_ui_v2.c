@@ -76,6 +76,9 @@ extern const uint8_t addset_gz_start[] asm("_binary_addons_settings_js_gz_start"
 extern const uint8_t addset_gz_end[]   asm("_binary_addons_settings_js_gz_end");
 extern const uint8_t addfld_gz_start[] asm("_binary_addons_fields_js_gz_start");
 extern const uint8_t addfld_gz_end[]   asm("_binary_addons_fields_js_gz_end");
+/* add-on updates on the Add-ons page (web/addons_update.js, 2026-12-30) */
+extern const uint8_t addupd_gz_start[] asm("_binary_addons_update_js_gz_start");
+extern const uint8_t addupd_gz_end[]   asm("_binary_addons_update_js_gz_end");
 
 static const http_asset_t ASSETS[] =
 {
@@ -123,6 +126,9 @@ static const http_asset_t ASSETS[] =
       .content_encoding = "gzip" },
     { .uri = "/ui/addons_fields.js", .content_type = "application/javascript",
       .data_start = addfld_gz_start, .data_end = addfld_gz_end,
+      .content_encoding = "gzip" },
+    { .uri = "/ui/addons_update.js", .content_type = "application/javascript",
+      .data_start = addupd_gz_start, .data_end = addupd_gz_end,
       .content_encoding = "gzip" },
     /* Optional UI extras the page installs on demand (2026-09-06): the
      * dashboard's chart library (uPlot, ~50 KB) is uploaded through

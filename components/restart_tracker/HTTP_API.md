@@ -155,6 +155,9 @@ delivered as their `*_to_str` names, never raw numbers.
   and `alert_wake` (2026-12-10: a short wake to send a battery alert or what
   a rule that runs while the unit sleeps had to send; the unit goes back to
   sleep once that is out).
+- `planned_reason` `addon_update` (2026-12-30): the restart `addon_update` makes
+  1.5 s after an add-on update installed when it was asked to
+  (`POST /api/addon_update/install` with `restart:true`).
 - `planned_reason` values include `park_retry` (2026-10-05): a parked device
   started again, by `source` `park` (its timer) or `button`.
 - `planned_reason` values include `ota_rollback` (2026-10-18): the boot path

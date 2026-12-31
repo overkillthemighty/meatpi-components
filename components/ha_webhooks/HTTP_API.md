@@ -374,6 +374,17 @@ then carries `status` (+ `config`) only - a status-only push is valid
   says "this firmware reads the reply to a push". It is left out while the
   webhook is pinned on the device (`manual_override`): nothing is taken from
   a reply then, as nothing is taken from a registration.
+- **`status.addon_update_available`, `status.addon_updates`,
+  `status.addon_updates_list`** (2026-12-30, add-on update checker; the twin of
+  `fw_update_available`): whether an INSTALLED add-on has an update that can be
+  installed (`addon_update_available`, a bool, in every push, diff mode
+  included, like `fw_update_available`), how many (`addon_updates`, an int)
+  and which (`addon_updates_list`, a string of at most 96 characters, for
+  example `meshtastic 0.1.5, ridgid 0.1.1`, cut with `, +N`). Add-ons that are
+  not installed never count. With the setting `addons_update.enabled` off the
+  keys are `false`, `0` and `""`. Absent on a firmware without the add-on
+  updater. A reduced push keeps `addon_update_available` and drops the other
+  two unless `reduced_keys` lists them.
 
 **HA responses the poster honors** (contract v2): `204` delivered ·
 `503` transient (integration reloading) → retry next cycle · **`403`
@@ -552,7 +563,7 @@ default route (alone, or over a connected station with `prefer_usb_route`). `red
 push carries, separated by commas, matching `autopid_data` names and status
 keys; `gps` adds the `gps` section; `""` = only the status keys every push
 carries (`device_id`, `fw_version`, `hw_version`, `fw_update_available`,
-`webhook_rev`, `sleep_state`, `short_wake`, `sleep_cause`, `sleep_in_s`,
+`addon_update_available`, `webhook_rev`, `sleep_state`, `short_wake`, `sleep_cause`, `sleep_in_s`,
 `keep_awake_s`, `wake_after_s`, `battery_low*`, `battery_protect*`). `reduced_interval_s`
 (15..3600, default 120) replaces `interval_s` meanwhile; a value outside the
 range is refused by the settings route with a 400 that names the field and

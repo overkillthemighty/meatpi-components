@@ -57,7 +57,9 @@ request, `POST /api/sleep/now` with `wake_after_s`, 2026-12-01; value 13,
 appended like the others: records store the number) /
 alert_wake (sleep_manager's short wake: the unit woke to send a battery
 alert or what a rule that runs while it sleeps had to send, and goes back to
-sleep once that is out, 2026-12-10; value 14).
+sleep once that is out, 2026-12-10; value 14) /
+addon_update (addon_update restarts the device after an add-on update that
+was asked to, `restart:true`, so the new code starts, 2026-12-30; value 15).
 
 **The pre-restart hooks (2026-10-18; a table since 2026-10-27).**
 `restart_tracker_add_pre_restart_hook()` registers a function that

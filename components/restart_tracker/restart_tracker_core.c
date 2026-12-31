@@ -250,6 +250,7 @@ const char *restart_tracker_planned_reason_to_str(restart_tracker_planned_reason
         case RESTART_TRACKER_PLANNED_REASON_OTA_ROLLBACK:      return "ota_rollback";
         case RESTART_TRACKER_PLANNED_REASON_TIMER_WAKE:        return "timer_wake";
         case RESTART_TRACKER_PLANNED_REASON_ALERT_WAKE:        return "alert_wake";
+        case RESTART_TRACKER_PLANNED_REASON_ADDON_UPDATE:      return "addon_update";
         default:                                               return "invalid";
     }
 }
