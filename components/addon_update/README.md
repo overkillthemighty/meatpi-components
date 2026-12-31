@@ -7,7 +7,7 @@ of its INSTALLED add-ons have a newer release, and what permissions that
 release would add. It follows `fw_update` (the same list-with-an-ETag
 pattern, the same schedule and the same https rule) but stands on its own:
 a pack of the base build that joins the boot through ext_manager, and does
-not depend on fw_update. Design: `docs/addon_update_spec.md`; Jeff's
+not depend on fw_update. Design: `docs/addon_update_spec.md`; the
 decision of 2026-12-30 is **updates only**: no catalog of add-ons the device
 does not have (no `catalog` setting, no `catalog_items`, no install of a new
 id). Nothing installs by itself, ever.
@@ -106,7 +106,7 @@ Without the providers it runs and reports: no source means `list.state`
 
 ## The install (2026-12-30)
 
-Only an INSTALLED add-on can be updated (Jeff, 2026-12-30: no catalog). An id
+Only an INSTALLED add-on can be updated (2026-12-30: no catalog). An id
 that is not installed is `unknown_addon` (404), the same code an installed
 add-on the list does not carry gets. `POST /api/addon_update/install`
 (`addon_update/HTTP_API.md`) and `addonupd install` are the same request.

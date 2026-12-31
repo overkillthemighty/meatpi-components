@@ -196,7 +196,7 @@ void test_urls(void)
     bool http = true;
 
     TEST_ASSERT_TRUE(adu_url_is_https("https://raw.githubusercontent.com/x/y.json"));
-    TEST_ASSERT_FALSE(adu_url_is_https("http://10.42.1.1:8446/m.json"));
+    TEST_ASSERT_FALSE(adu_url_is_https("http://example.invalid:8446/m.json"));
     TEST_ASSERT_FALSE(adu_url_is_https("HTTPS://h/f"));
     TEST_ASSERT_FALSE(adu_url_is_https("https://"));
     TEST_ASSERT_FALSE(adu_url_is_https("https:///f"));

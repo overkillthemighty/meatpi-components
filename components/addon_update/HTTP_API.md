@@ -109,7 +109,7 @@ The result is in the next `GET`: poll until `job` is `null`.
 
 Body: `{"id":"meshtastic","version":"0.1.5","confirm_permissions":["values.read"],
 "restart":false,"allow_downgrade":false}`. Only `id` is required. Updates only
-(2026-12-30, Jeff's decision): the add-on must be installed; there is no
+(the decision of 2026-12-30): the add-on must be installed; there is no
 install of a new id.
 
 - `version`: absent or `null` = the offered release (`installed[].latest`).

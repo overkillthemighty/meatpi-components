@@ -377,3 +377,11 @@ void test_filter_addon_available_is_always_sent(void)
     TEST_ASSERT_TRUE(has(root, "status", "addon_updates"));
     cJSON_Delete(root);
 }
+
+/* the add-on update keys (2026-12-30), run from test_main.c */
+void run_addon_key_tests(void)
+{
+    RUN_TEST(test_filter_addon_keys_from_the_provider);
+    RUN_TEST(test_filter_addon_keys_absent_without_a_word);
+    RUN_TEST(test_filter_addon_available_is_always_sent);
+}

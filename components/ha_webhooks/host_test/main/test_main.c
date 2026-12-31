@@ -4,8 +4,7 @@
  *        revision and its fingerprint, the registration object with and
  *        without a revision, the trust rule for a push's reply and the
  *        decision on a reply body (2026-11-14, settings in the push reply).
- *        When the next push goes out: test_pace.c.
- *        Expected: 15 Tests 0 Failures 0 Ignored.
+ *        When the next push goes out: test_pace.c. The count: README.
  */
 #include <stdio.h>
 #include <string.h>
@@ -38,13 +37,10 @@ void test_filter_keeps_identity_and_battery(void);
 void test_filter_drops_an_empty_autopid_data(void);
 void test_filter_gps_gating(void);
 void test_filter_config_only_when_due(void);
-void test_filter_addon_keys_from_the_provider(void);
-void test_filter_addon_keys_absent_without_a_word(void);
-void test_filter_addon_available_is_always_sent(void);
 void test_filter_config_short_cut_is_reported(void);
 void test_filter_markers_in_the_body(void);
 void test_filter_resync_stays_pending_and_flush_is_whole(void);
-void run_mask_tests(void); /* test_mask.c */
+void run_mask_tests(void), run_addon_key_tests(void); /* test_mask.c, test_filter.c */
 
 void setUp(void) {}
 
@@ -698,9 +694,7 @@ void app_main(void)
     RUN_TEST(test_filter_config_short_cut_is_reported);
     RUN_TEST(test_filter_markers_in_the_body);
     RUN_TEST(test_filter_resync_stays_pending_and_flush_is_whole);
-    RUN_TEST(test_filter_addon_keys_from_the_provider);
-    RUN_TEST(test_filter_addon_keys_absent_without_a_word);
-    RUN_TEST(test_filter_addon_available_is_always_sent);
     run_mask_tests();
+    run_addon_key_tests();
     UNITY_END();
 }
