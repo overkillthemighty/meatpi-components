@@ -43,6 +43,8 @@
 #include "esp_timer.h"
 
 #include "berry.h"
+#include "be_vector.h"
+#include "be_vm.h"                      /* the call depth: log() nesting */
 #include "event_manager.h"
 
 #define ADDON_DELAY_MAX_MS  (24 * 3600 * 1000) /* a day */
@@ -73,16 +75,19 @@ static addon_slot_t *cur(bvm *vm)
    call nested once writes its line through a small local buffer (cut at
    NESTED_LINE); one nested deeper is dropped and counted, said on the next
    outer line. Bounded: one static line and one small local buffer. The depth
-   is set back at the start of every VM call (addon_bind_log_reset), so an
-   error thrown out of a tostring() and caught by the add-on cannot leave it
-   raised. */
+   is set back at the start of every VM call (addon_bind_log_reset). Within
+   a call, an error thrown out of a tostring() and caught by the add-on skips
+   the decrement: a log() no deeper in the Berry call stack than the outer
+   one cannot be nested in it, so it sets the depth back too (2026-12-31). */
 #define ADDON_LOG_NESTED_LINE   80
 static uint8_t s_log_depth EXT_RAM_BSS_ATTR;
 static uint16_t s_log_dropped EXT_RAM_BSS_ATTR;
+static size_t s_log_outer EXT_RAM_BSS_ATTR;    /* the outer log()'s call depth */
 
 void addon_bind_log_reset(void)
 {
     s_log_depth = 0;
+    s_log_dropped = 0;
 }
 
 static size_t log_fill(bvm *vm, char *buf, size_t cap)
@@ -108,6 +113,13 @@ static size_t log_fill(bvm *vm, char *buf, size_t cap)
 static int b_log(bvm *vm)
 {
     addon_slot_t *s = cur(vm);
+    size_t calls = (size_t)be_stack_count(&vm->callstack);
+
+    if (s_log_depth > 0 && calls <= s_log_outer)
+    {
+        s_log_depth = 0;                /* the outer one was thrown out of */
+        s_log_dropped = 0;
+    }
 
     if (s_log_depth >= 2)
     {
@@ -119,6 +131,11 @@ static int b_log(bvm *vm)
     bool nested = s_log_depth > 0;
     char *line = nested ? small : s_line;
     size_t cap = nested ? sizeof(small) : sizeof(s_line);
+
+    if (!nested)
+    {
+        s_log_outer = calls;
+    }
 
     s_log_depth++;
     size_t n = log_fill(vm, line, cap);

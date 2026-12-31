@@ -47,15 +47,18 @@ static volatile bool s_want;
 static StaticSemaphore_t s_done_obj;    /* internal: FreeRTOS */
 static SemaphoreHandle_t s_done;
 static TaskHandle_t s_run_task;
+static const volatile bool *s_halted;  /* addon_run writes it */
 
 bool addon_kv_sync_wanted(void)
 {
     return s_want;
 }
 
-void addon_kv_sync_done(void)
+void addon_kv_sync_done(bool wanted)
 {
-    if (s_want)
+    /* only a pass that saw the flag at its start wrote every store: a flag
+       raised in the middle waits for the next pass (2026-12-31) */
+    if (wanted && s_want)
     {
         s_want = false;
         (void)xSemaphoreGive(s_done);
@@ -69,9 +72,10 @@ static void on_pre_restart(restart_tracker_planned_reason_t reason,
     (void)source;
     (void)flags;
 
-    /* addon_run asking for a restart writes its own stores at the next tick
-       anyway; it cannot wait for itself */
-    if (s_done == NULL || xTaskGetCurrentTaskHandle() == s_run_task)
+    /* addon_run cannot wait for itself (no restart is asked from it
+       today); halted: stopped for sleep, the stores were written then */
+    if (s_done == NULL || xTaskGetCurrentTaskHandle() == s_run_task ||
+        (s_halted != NULL && *s_halted))
     {
         return;
     }
@@ -88,9 +92,10 @@ static void on_pre_restart(restart_tracker_planned_reason_t reason,
     s_want = false;
 }
 
-void addon_kv_sync_start(TaskHandle_t run_task)
+void addon_kv_sync_start(TaskHandle_t run_task, const volatile bool *halted)
 {
     s_run_task = run_task;
+    s_halted = halted;
 
     if (s_done == NULL)
     {

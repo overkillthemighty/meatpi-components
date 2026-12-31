@@ -360,7 +360,7 @@ void addon_start_unless_replaced(addon_slot_t *s)
 static void run_due(int64_t now)
 {
     addon_timer_t t;
-
+    bool sync = addon_kv_sync_wanted(); /* read once: addon_kv_sync.c */
     for (int k = 0; k < ADDON_TIMERS_PER_PASS && !stop_waiting() &&
                     addon_timers_pop_due(&s_timers, now, &t); k++)
     {
@@ -379,7 +379,7 @@ static void run_due(int64_t now)
     {
         addon_slot_t *s = &s_slots[i];
 
-        addon_kv_flush(s, addon_kv_sync_wanted()); /* 60 s apart; now before a restart */
+        addon_kv_flush(s, sync);        /* 60 s apart; now before a restart */
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
             s->restart_ms <= now && !stop_waiting())
@@ -387,7 +387,7 @@ static void run_due(int64_t now)
             addon_start_unless_replaced(s);
         }
     }
-    addon_kv_sync_done();               /* a restart waits for the writes above */
+    addon_kv_sync_done(sync);           /* a restart waits for the writes above */
 }
 
 static TickType_t next_wait(void)
@@ -657,7 +657,7 @@ esp_err_t addon_manager_start(void)
     }
 
     addon_ble_start_listening();        /* when an add-on holds a ble permission */
-    addon_kv_sync_start(s_task);        /* the stores before a planned restart */
+    addon_kv_sync_start(s_task, &s_halted); /* stores before a planned restart */
     ESP_LOGI(TAG, "%u add-on(s) found in " ADDON_ROOT, (unsigned)s_n_slots);
     return ESP_OK;
 }

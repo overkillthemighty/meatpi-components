@@ -276,15 +276,18 @@ void test_nmea_bytes_any_chunking(void)
 
     /* a lost fix at the end of a chunk */
     snprintf(stream, sizeof(stream), "%s\r\n", NMEA_RMC_V);
-    TEST_ASSERT_EQUAL_INT(-1, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream, strlen(stream), &g));
+    TEST_ASSERT_EQUAL_INT(-1, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream,
+                                                    strlen(stream), &g));
 
     /* an over-long line is dropped whole, the next sentence is fine */
     memset(stream, 'X', 150);
     stream[0] = '$';
     memcpy(stream + 150, "\r\n", 3);
-    TEST_ASSERT_EQUAL_INT(0, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream, strlen(stream), &g));
+    TEST_ASSERT_EQUAL_INT(0, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream,
+                                                    strlen(stream), &g));
     snprintf(stream, sizeof(stream), "%s\r\n", NMEA_RMC_GN);
-    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream, strlen(stream), &g));
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_bytes(&st, (const uint8_t *)stream,
+                                                    strlen(stream), &g));
     TEST_ASSERT_EQUAL_UINT32(5, st.sentences);
 }
 

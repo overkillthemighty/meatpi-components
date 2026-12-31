@@ -155,8 +155,8 @@ static bool is_cfg_name(const char *name, void *ctx)
         return false;
     }
 
-    ESP_LOGW(TAG, "script value %s dropped: it is now a configured parameter",
-             name);
+    ESP_LOGW(TAG, "value %s (from a script or add-on) dropped: it is now a "
+             "configured parameter", name);
     return true;
 }
 

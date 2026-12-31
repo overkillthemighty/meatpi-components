@@ -54,6 +54,10 @@
 #define FOLDERS_MAX  32         /* add-on folders looked at                */
 #define LEFTOVER_MAX 24
 
+#define ADDON_SD_FMT_LEFT "the add-on was uninstalled, but its folder on the SD " \
+                          "card could not be removed: remove /sd/addons/%s " \
+                          "from the card"
+
 static const char *TAG = "addon_manager";
 
 typedef struct
@@ -337,6 +341,18 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     }
 
     err = filesystem_delete_tree(path, &files);
+
+    /* 2026-12-30: with the settings its data on the card goes too (keep:
+       "keep my data", the folder stays). Under the folder lock: a reinstall
+       of the same id cannot start writing there first (2026-12-31) */
+    esp_err_t sd_err = ESP_ERR_NOT_FOUND;
+    uint32_t sd_files = 0;
+
+    if ((err == ESP_OK || err == ESP_ERR_NOT_FOUND) &&
+        mode == ADDON_SETTINGS_DELETE)
+    {
+        sd_err = addon_sd_drop_folder(id, &sd_files);
+    }
     addon_folder_unlock();
 
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
@@ -362,35 +378,24 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
         }
     }
 
-    /* 2026-12-30: with the settings its data on the card goes too (keep:
-       "keep my data", the folder stays). No card mounted: it stays, said
-       in the log and in the answer */
-    bool sd_left = false;
+    /* no card mounted: the folder stays, said in the log and the answer */
+    bool sd_left = (sd_err == ESP_ERR_INVALID_STATE);
 
-    if (mode == ADDON_SETTINGS_DELETE)
+    if (sd_left)
     {
-        uint32_t sd_files = 0;
+        ESP_LOGW(TAG, "%s: the card is not mounted, /sd/addons/%s stays", id, id);
+    }
+    else if (sd_err != ESP_OK && sd_err != ESP_ERR_NOT_FOUND)
+    {
+        char msg[ADDON_ID_LEN + sizeof(ADDON_SD_FMT_LEFT)];
 
-        err = addon_sd_drop_folder(id, &sd_files);
-        sd_left = (err == ESP_ERR_INVALID_STATE);
-
-        if (sd_left)
-        {
-            ESP_LOGW(TAG, "%s: the card is not mounted, /sd/addons/%s stays",
-                     id, id);
-        }
-        else if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
-        {
-            addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, req);
-            return addon_send_error(req, "500 Internal Server Error",
-                              "the add-on was uninstalled, but its folder on "
-                              "the SD card could not be removed: remove "
-                              "/sd/addons/<id> from the card");
-        }
-        else
-        {
-            files += sd_files;
-        }
+        addon_off_audit(id, ADDON_AUDIT_PARTLY_REMOVED, req);
+        snprintf(msg, sizeof(msg), ADDON_SD_FMT_LEFT, id);
+        return addon_send_error(req, "500 Internal Server Error", msg);
+    }
+    else
+    {
+        files += sd_files;
     }
 
     addon_off_audit(id, ADDON_AUDIT_UNINSTALLED, req);     /* 2026-12-24 */

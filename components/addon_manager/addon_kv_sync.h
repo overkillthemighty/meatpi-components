@@ -31,11 +31,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-/** True while a restart waits for the stores: addon_run writes them now. */
+/** True while a restart waits for the stores: addon_run reads it once at the
+    start of a pass and writes every store in that pass. */
 bool addon_kv_sync_wanted(void);
 
-/** addon_run has written them (after a tick that saw it wanted). */
-void addon_kv_sync_done(void);
+/** addon_run has written them: wanted is what the pass read at its start. */
+void addon_kv_sync_done(bool wanted);
 
-/** Register the pre-restart hook (from the boot task, once). */
-void addon_kv_sync_start(TaskHandle_t run_task);
+/** Register the pre-restart hook (from the boot task, once). halted: true
+    once the add-ons are stopped for sleep (their stores are written then). */
+void addon_kv_sync_start(TaskHandle_t run_task, const volatile bool *halted);

@@ -535,8 +535,20 @@ static esp_err_t set_value_from(const char *name, const char *unit,
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* the check and the put under one hold (2026-12-31): a reload between
+       them would leave the value under a name configured since. Order: this
+       lock, then the cache's, as everywhere */
+    ap_ext_notify_t n;
+    int rc = 0;
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int cfg_slot = ap_cache_find(&s_cfg, name);
+
+    if (cfg_slot < 0)
+    {
+        rc = ap_ext_put(name, unit, value, AP_EXT_OWNER_SCRIPT,
+                        ap_ext_ttl_us(ttl_s), from, &n);
+    }
     xSemaphoreGive(s_lock);
 
     if (cfg_slot >= 0)
@@ -545,10 +557,6 @@ static esp_err_t set_value_from(const char *name, const char *unit,
                  name);
         return ESP_ERR_INVALID_STATE;
     }
-
-    ap_ext_notify_t n;
-    int rc = ap_ext_put(name, unit, value, AP_EXT_OWNER_SCRIPT,
-                        ap_ext_ttl_us(ttl_s), from, &n);
 
     if (rc == AP_EXT_ERR_OWNED)
     {
