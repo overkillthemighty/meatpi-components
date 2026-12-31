@@ -37,6 +37,7 @@
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
+#include "addon_ble_pick.h"
 #include "addon_wca.h"
 
 #include <stdio.h>
@@ -416,6 +417,12 @@ esp_err_t addon_delete_handler(httpd_req_t *req)
     const char *query;
     addon_route_t route = addon_route_parse(req->uri, id, sizeof(id), &query);
     addon_settings_mode_t mode = ADDON_SETTINGS_NONE;
+
+    /* 2026-12-31: the device picker's search ends */
+    if (route == ADDON_ROUTE_FIND)
+    {
+        return addon_pick_delete(req, id);
+    }
 
     /* the disable and enable routes are POST: not a DELETE (2026-12-24) */
     if (route != ADDON_ROUTE_UNINSTALL && route != ADDON_ROUTE_SETTINGS)

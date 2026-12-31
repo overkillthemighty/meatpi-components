@@ -19,6 +19,8 @@ void test_boolean_type_enforced(void);
 void test_file_ref_present_accepted(void);
 void test_file_ref_missing_rejected(void);
 void test_unknown_key_allowed(void);
+void test_ble_device_format_accepts_an_address(void);
+void test_ble_device_format_refusals_and_sentence(void);
 void test_collect_defaults(void);
 
 /* bounded arrays (2026-07-03, for socket_manager/bridge_manager) */
@@ -113,6 +115,8 @@ void app_main(void)
     RUN_TEST(test_file_ref_present_accepted);
     RUN_TEST(test_file_ref_missing_rejected);
     RUN_TEST(test_unknown_key_allowed);
+    RUN_TEST(test_ble_device_format_accepts_an_address);
+    RUN_TEST(test_ble_device_format_refusals_and_sentence);
     RUN_TEST(test_collect_defaults);
 
     RUN_TEST(test_array_of_objects_accepted);

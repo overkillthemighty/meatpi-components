@@ -2,6 +2,7 @@
  * @file test_schema.c
  * @brief Host (linux target) unit tests for the settings schema validator.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "unity.h"
@@ -101,6 +102,70 @@ void test_file_ref_missing_rejected(void)
 void test_unknown_key_allowed(void)
 {
     TEST_ASSERT_EQUAL(ESP_OK, validate("{\"mode\":\"sta\",\"extra\":123}"));
+}
+
+/* 2026-12-31: format:"ble_device", the value of an add-on's picked device */
+static const char *DEV_SCHEMA =
+"{\"type\":\"object\",\"properties\":{"
+"\"fridge\":{\"type\":\"string\",\"maxLength\":24,\"format\":\"ble_device\"}}}";
+
+static esp_err_t dev_validate(const char *value, char *err, size_t n)
+{
+    char json[96];
+
+    snprintf(json, sizeof(json), "{\"fridge\":%s}", value);
+
+    cJSON *d = cJSON_Parse(json);
+    esp_err_t r = sm_schema_validate(DEV_SCHEMA, d, stub_file_exists, err, n);
+
+    cJSON_Delete(d);
+    return r;
+}
+
+void test_ble_device_format_accepts_an_address(void)
+{
+    static const char *const GOOD[] =
+    {
+        "\"\"", "\"aa:bb:cc:00:00:01\"", "\"AA:BB:CC:DD:EE:FF\"",
+        "\"aa:bb:cc:00:00:01 public\"", "\"aa:bb:cc:00:00:01 random\"",
+        "\"Aa:bB:cC:0d:0E:0f RANDOM\"",
+    };
+    char err[128];
+
+    for (size_t i = 0; i < sizeof(GOOD) / sizeof(GOOD[0]); i++)
+    {
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, dev_validate(GOOD[i], err, sizeof(err)), GOOD[i]);
+    }
+}
+
+void test_ble_device_format_refusals_and_sentence(void)
+{
+    static const char *const BAD[] =
+    {
+        "\" \"", "\"aa:bb:cc:00:00\"", "\"aa:bb:cc:00:00:0\"", "\"aa:bb:cc:00:00:01 \"",
+        "\"aa:bb:cc:00:00:01 static\"", "\"aa:bb:cc:00:00:01_random\"",
+        "\"aa:bb:cc:00:00:01random\"", "\"aa-bb-cc-00-00-01\"", "\"aa:bb:cc:00:00:0g\"",
+        "\"aabbcc000001\"", "\"aa:bb:cc:00:00:01 rando\"", "\"zz:bb:cc:00:00:01\"",
+    };
+    char err[128];
+
+    for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++)
+    {
+        err[0] = '\0';
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_ERR_INVALID_ARG,
+                                  dev_validate(BAD[i], err, sizeof(err)), BAD[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("fridge: must be a Bluetooth address like "
+                                         "aa:bb:cc:dd:ee:ff, optionally followed by random",
+                                         err, BAD[i]);
+    }
+
+    /* the type and the length are checked first, as for every string */
+    err[0] = '\0';
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, dev_validate("5", err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("fridge: expected string", err);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      dev_validate("\"aa:bb:cc:00:00:01 random and more\"", err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("fridge: longer than maxLength 24", err);
 }
 
 void test_collect_defaults(void)

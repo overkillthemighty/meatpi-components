@@ -218,6 +218,8 @@ uint32_t addon_ble_state_wait_ms(int64_t last_ms, int64_t now_ms);
  * rate; the controller runs the union of their parameters. */
 
 #define ADDON_BLE_SUBS_MAX        4     /* add-ons that share the scan     */
+#define ADDON_BLE_REQ_MAX         (ADDON_BLE_SUBS_MAX + 1) /* + the device picker's
+                                           request (2026-12-31)            */
 #define ADDON_BLE_SEEN            64    /* addresses of the software filter */
 #define ADDON_BLE_DEF_INTERVAL_MS 100   /* as ble_manager's defaults       */
 #define ADDON_BLE_DEF_WINDOW_MS   30
@@ -434,4 +436,7 @@ extern const char ADDON_BLE_MAP[];
 /* the permission words (addon_perm.c) */
 bool addon_perm_ble_state_ok(const addon_perms_t *p);   /* state or scan   */
 bool addon_perm_ble_scan_ok(const addon_perms_t *p);
-bool addon_perm_ble_connect_ok(const addon_perms_t *p);  /* 2026-12-30 */
+bool addon_perm_ble_connect_ok(const addon_perms_t *p);  /* 2026-12-30; connect or
+                                                             connect:picked (2026-12-31) */
+/** `ble.connect:picked` without plain `ble.connect` (2026-12-31). */
+bool addon_perm_ble_picked_only(const addon_perms_t *p);

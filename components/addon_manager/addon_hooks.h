@@ -58,6 +58,7 @@
 #define ADDON_SET_STR_DEFAULT     63    /* a string setting's max_len    */
 #define ADDON_SET_STR_MAX         600   /* the longest max_len           */
 #define ADDON_SET_DEFS_LEN        1024  /* an add-on's string defaults   */
+#define ADDON_SET_DEV_LEN         24    /* a ble_device value: "aa:bb:cc:dd:ee:ff random" */
 /* A save PUTs the whole settings object, and api_http reads a PUT body of
    API_PUT_BODY_MAX (8192, api_http.c:49, private to that file) at most:
    the settings' JSON at worst keeps 1 KB of it spare. */
@@ -96,7 +97,15 @@ typedef enum
     ADDON_SET_INT = 0,
     ADDON_SET_BOOL,
     ADDON_SET_STRING,
+    ADDON_SET_BLE_DEVICE,                 /* 2026-12-31: a string of 24 at most,
+                                             "" or an address (the picker)   */
 } addon_set_type_t;
+
+/** A setting whose value is a text: a string, or a ble_device (2026-12-31). */
+static inline bool addon_set_is_text(uint8_t type)
+{
+    return type == ADDON_SET_STRING || type == ADDON_SET_BLE_DEVICE;
+}
 
 typedef struct
 {
@@ -109,7 +118,7 @@ typedef struct
     int32_t  max;
     int32_t  def_int;
     bool     def_bool;
-    uint16_t max_len;                     /* STRING: 1 to 600, 63        */
+    uint16_t max_len;                     /* STRING: 1 to 600, 63; BLE_DEVICE: 24 */
     uint16_t def_off;                     /* STRING: its default in defs */
 } addon_setting_decl_t;
 
@@ -129,6 +138,9 @@ typedef struct
     uint8_t              n_actions;
     uint8_t              n_values;
     uint8_t              n_settings;
+    /* 2026-12-31: the filters of the ble_device settings (n_pick of them) */
+    addon_pick_decl_t    pick[ADDON_PICK_PER_ADDON];
+    uint8_t              n_pick;
 } addon_hooks_t;
 
 /* ---- the hooks' pure core (addon_hooks.c) ------------------------------ */

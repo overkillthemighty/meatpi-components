@@ -327,7 +327,9 @@ static int m_connect(bvm *vm)
     memset(&r, 0, sizeof(r));
     r.timeout_ms = ADDON_CONN_TIMEOUT_DEF_MS;
 
-    if (!addon_conn_addr_parse(be_tostring(vm, 1), r.addr))
+    int said = -1;                      /* the address's own suffix (2026-12-31) */
+
+    if (!addon_conn_addr_parse(be_tostring(vm, 1), r.addr, &said))
     {
         addon_conn_msg_addr(msg, sizeof(msg));
         raise_value(vm, msg);
@@ -347,12 +349,24 @@ static int m_connect(bvm *vm)
             raise_value(vm, msg);
         }
 
+        if (said >= 0 && said != r.addr_type)
+        {
+            addon_conn_msg_atype_conflict(msg, sizeof(msg), (uint8_t)said);
+            raise_value(vm, msg);
+        }
+
         have_type = true;
     }
 
     if (has)
     {
         be_pop(vm, 3);
+    }
+
+    if (said >= 0)
+    {
+        r.addr_type = (uint8_t)said;    /* the suffix is the address type */
+        have_type = true;
     }
 
     if (has && opt_get(vm, 2, "timeout_ms"))

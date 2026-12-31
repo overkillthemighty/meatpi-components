@@ -309,13 +309,13 @@ void test_hooks_manifest_setting_refusals(void)
     refused("\"settings\":[{\"key\":\"A\",\"type\":\"int\"}]",
             "a setting key must be 1 to 15 of a-z, 0-9 and _");
     refused("\"settings\":[{\"key\":\"a\"}]",
-            "setting a needs a type (int, bool or string)");
+            "setting a needs a type (int, bool, string or ble_device)");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"float\"}]",
-            "setting a: its type must be int, bool or string");
+            "setting a: its type must be int, bool, string or ble_device");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"integer_number\"}]",
-            "setting a: its type must be int, bool or string");
+            "setting a: its type must be int, bool, string or ble_device");
     refused("\"settings\":[{\"key\":\"a\",\"type\":7}]",
-            "a setting's type must be int, bool or string");
+            "a setting's type must be int, bool, string or ble_device");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"real\"}]",
             "setting a: real is not supported yet (int, bool, string)");
     refused("\"settings\":[{\"key\":\"a\",\"type\":\"int\",\"default\":1.5}]",

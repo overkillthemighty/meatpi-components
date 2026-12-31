@@ -52,6 +52,7 @@ static const perm_word_t WORDS[] =
     { "ble.state",   ADDON_PERM_BLE_STATE },
     { "ble.scan",    ADDON_PERM_BLE_SCAN },
     { "ble.connect", ADDON_PERM_BLE_CONNECT },
+    { "ble.connect:picked", ADDON_PERM_BLE_PICKED },
     { "publish",     ADDON_PERM_PUBLISH },
     { "usb.info",    ADDON_PERM_USB_INFO },
 };
@@ -171,7 +172,7 @@ bool addon_perm_ble_state_ok(const addon_perms_t *p)
 {
     return p != NULL &&
            (p->bits & (ADDON_PERM_BLE_STATE | ADDON_PERM_BLE_SCAN |
-                       ADDON_PERM_BLE_CONNECT)) != 0;
+                       ADDON_PERM_BLE_CONNECT | ADDON_PERM_BLE_PICKED)) != 0;
 }
 
 bool addon_perm_ble_scan_ok(const addon_perms_t *p)
@@ -181,7 +182,14 @@ bool addon_perm_ble_scan_ok(const addon_perms_t *p)
 
 bool addon_perm_ble_connect_ok(const addon_perms_t *p)
 {
-    return p != NULL && (p->bits & ADDON_PERM_BLE_CONNECT) != 0;
+    return p != NULL &&
+           (p->bits & (ADDON_PERM_BLE_CONNECT | ADDON_PERM_BLE_PICKED)) != 0;
+}
+
+bool addon_perm_ble_picked_only(const addon_perms_t *p)
+{
+    return p != NULL && (p->bits & ADDON_PERM_BLE_PICKED) != 0 &&
+           (p->bits & ADDON_PERM_BLE_CONNECT) == 0;
 }
 
 bool addon_perm_name(const addon_perms_t *p, unsigned i, char *out,

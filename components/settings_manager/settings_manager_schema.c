@@ -36,6 +36,8 @@
  *               sm_schema_collect_defaults; not a validation constraint)
  *   required    array of keys that must be present
  *   format      "file" -> value names a file on the FS (existence is checked)
+ *               "ble_device" -> "" or a Bluetooth address aa:bb:cc:dd:ee:ff,
+ *               optionally followed by " public" or " random" (2026-12-31)
  *   items       (arrays) schema applied to every element: a scalar schema,
  *               or type:"object" with its own properties/required (one level
  *               of nesting; arrays inside array items are not supported)
@@ -43,12 +45,44 @@
  *               transports and the on-disk envelope stay small
  *   minItems    (arrays) optional lower bound
  */
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "settings_manager_private.h"
+
+/* format:"ble_device" (2026-12-31): "" or 17 characters aa:bb:cc:dd:ee:ff (any
+   case), then optionally a space and public or random (any case). */
+static bool ble_device_ok(const char *v)
+{
+    size_t len = strlen(v);
+
+    if (len == 0)
+    {
+        return true;
+    }
+
+    if (len != 17 && len != 24)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < 17; i++)
+    {
+        bool colon = (i % 3) == 2;
+
+        if (colon ? (v[i] != ':') : (!isxdigit((unsigned char)v[i])))
+        {
+            return false;
+        }
+    }
+
+    return len == 17 || (v[17] == ' ' && (strcasecmp(v + 18, "public") == 0 ||
+                                          strcasecmp(v + 18, "random") == 0));
+}
 
 /* Write a formatted reason into the (optional) error buffer and fail. */
 static esp_err_t fail(char *err, size_t err_len, const char *fmt, ...)
@@ -144,6 +178,14 @@ static esp_err_t check_property(const char *key, const cJSON *prop_schema,
         }
 
         const cJSON *fmt = cJSON_GetObjectItemCaseSensitive(prop_schema, "format");
+
+        /* 2026-12-31: a Bluetooth device picked by an add-on's setting */
+        if (cJSON_IsString(fmt) && strcmp(fmt->valuestring, "ble_device") == 0 &&
+            !ble_device_ok(value->valuestring))
+        {
+            return fail(err, err_len, "%s: must be a Bluetooth address like "
+                        "aa:bb:cc:dd:ee:ff, optionally followed by random", key);
+        }
 
         if (cJSON_IsString(fmt) && strcmp(fmt->valuestring, "file") == 0)
         {

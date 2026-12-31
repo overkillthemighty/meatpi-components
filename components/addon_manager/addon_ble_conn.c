@@ -43,6 +43,7 @@
  * ble_manager's barrier makes sure no callback runs after it returns.
  */
 #include "addon_ble_conn_private.h"
+#include "addon_ble_pick.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -247,10 +248,19 @@ const char *addon_ble_conn_start(addon_slot_t *s, const addon_conn_req_t *r)
     int64_t last = strcmp(s_last_id[i], s->man.id) == 0 ? s_last_ms[i] : -1;
 
     if (!addon_conn_gate(addon_perm_ble_connect_ok(&s->man.perms), cn_phase[i] != PH_IDLE,
-                         last, now, lease ? addon_manifest_ble_every_s(&s->man) : 0, s_why,
+                         addon_pick_active(), last, now,
+                         lease ? addon_manifest_ble_every_s(&s->man) : 0, s_why,
                          sizeof(s_why)))
     {
         return s_why;
+    }
+
+    /* 2026-12-31: ble.connect:picked reaches only the devices picked in the
+       add-on's own ble_device settings, as applied */
+    if (addon_perm_ble_picked_only(&s->man.perms) &&
+        !addon_pick_slot_allows(s, r->addr))
+    {
+        return ADDON_CONN_ERR_PICKED_ONLY;
     }
 
     conn_t *c = ensure(s);

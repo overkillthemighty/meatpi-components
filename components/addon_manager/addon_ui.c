@@ -28,6 +28,7 @@
  *        add-on folder (running, stopped, crashed or disabled). The
  *        refusals are pure, addon_ui_verdict() in addon_settings_check.c.
  */
+#include "addon_ble_pick.h"
 #include "addon_disable.h"
 #include "addon_manager_private.h"
 #include "addon_uninstall.h"
@@ -92,6 +93,11 @@ esp_err_t addon_ui_handler(httpd_req_t *req)
     char id[32];
     const char *query;
     addon_route_t route = addon_route_parse(req->uri, id, sizeof(id), &query);
+
+    if (route == ADDON_ROUTE_FIND)
+    {
+        return addon_pick_get(req, id);         /* 2026-12-31, the device picker */
+    }
 
     if (route != ADDON_ROUTE_UI)
     {

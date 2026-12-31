@@ -87,6 +87,14 @@ static void field(settings_field_t *f, const addon_hooks_t *h,
             f->type = SETTINGS_FIELD_BOOL;
             f->def_bool = d->def_bool;
             break;
+        case ADDON_SET_BLE_DEVICE:
+            /* 2026-12-31: a text of 24 whose "format" the page picks its
+               device picker by, and the schema check judges */
+            f->type = SETTINGS_FIELD_STRING;
+            f->max = d->max_len;
+            f->def_str = addon_setting_default_str(h, d);
+            f->fmt = "ble_device";
+            break;
         default:
             f->type = SETTINGS_FIELD_STRING;
             f->max = d->max_len;
@@ -100,7 +108,7 @@ static char *first_text(const addon_slot_t *s)
 {
     for (uint8_t k = 0; k < s->man.hooks.n_settings; k++)
     {
-        if (s->man.hooks.setting[k].type == ADDON_SET_STRING)
+        if (addon_set_is_text(s->man.hooks.setting[k].type))
         {
             return s->set[k].s;
         }
@@ -167,7 +175,7 @@ esp_err_t addon_settings_register(addon_slot_t *s)
 
         s->set[k].s = NULL;
 
-        if (d->type == ADDON_SET_STRING)
+        if (addon_set_is_text(d->type))
         {
             s->set[k].s = block;
             block += (size_t)d->max_len + 1;
@@ -228,7 +236,7 @@ esp_err_t addon_settings_apply(uint8_t slot, const cJSON *settings)
         {
             v.b = cJSON_IsTrue(it);
         }
-        else if (d->type == ADDON_SET_STRING && v.s != NULL &&
+        else if (addon_set_is_text(d->type) && v.s != NULL &&
                  cJSON_IsString(it) && it->valuestring != NULL)
         {
             snprintf(v.s, (size_t)d->max_len + 1, "%s", it->valuestring);

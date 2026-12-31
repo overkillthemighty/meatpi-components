@@ -29,6 +29,7 @@
  *        stored section against the manifest at load. Host-tested.
  */
 #include "addon_manager_private.h"
+#include "addon_ble_pick.h"
 #include "addon_uninstall.h"
 
 #include <math.h>
@@ -90,6 +91,7 @@ addon_route_t addon_route_parse(const char *uri, char *id, size_t cap,
         { "/enable", ADDON_ROUTE_ENABLE },
         { "/ui", ADDON_ROUTE_UI },              /* 2026-12-28 */
         { "/restart", ADDON_ROUTE_RESTART },    /* 2026-12-29 */
+        { "/find", ADDON_ROUTE_FIND },          /* 2026-12-31 */
     };
 
     for (size_t i = 0; i < sizeof(TAILS) / sizeof(TAILS[0]); i++)
@@ -264,13 +266,24 @@ static bool misfit(const addon_hooks_t *h, const addon_setting_decl_t *d,
     else
     {
         if (cJSON_IsString(it) && it->valuestring != NULL &&
-            strlen(it->valuestring) <= d->max_len)
+            strlen(it->valuestring) <= d->max_len &&
+            (d->type != ADDON_SET_BLE_DEVICE ||
+             addon_pick_value_ok(it->valuestring)))
         {
             return false;
         }
 
-        snprintf(why, cap, "is not a text of %u bytes at most: the default is "
-                 "used", (unsigned)d->max_len);
+        if (d->type == ADDON_SET_BLE_DEVICE)
+        {
+            snprintf(why, cap, "is not empty or a Bluetooth address like "
+                     "aa:bb:cc:dd:ee:ff: the default is used");
+        }
+        else
+        {
+            snprintf(why, cap, "is not a text of %u bytes at most: the default "
+                     "is used", (unsigned)d->max_len);
+        }
+
         *fix = cJSON_CreateString(addon_setting_default_str(h, d));
     }
 

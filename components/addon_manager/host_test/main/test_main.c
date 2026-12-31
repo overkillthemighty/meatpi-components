@@ -30,6 +30,28 @@
  */
 #include "unity.h"
 
+/* test_ble_pick.c, test_ble_pick_manifest.c: the device picker (2026-12-31) */
+void test_pick_value_format(void);
+void test_pick_conn_addr_suffix_and_conflict(void);
+void test_pick_allowed(void);
+void test_pick_table_add_update_and_names(void);
+void test_pick_table_full_and_order(void);
+void test_pick_match(void);
+void test_pick_scan_params_have_priority(void);
+void test_pick_time_rules(void);
+void test_pick_json_answers(void);
+void test_pick_route_find(void);
+void test_pick_sentences(void);
+void test_pick_manifest_device_accepted(void);
+void test_pick_manifest_filter_forms(void);
+void test_pick_manifest_device_defaults(void);
+void test_pick_manifest_device_refusals(void);
+void test_pick_manifest_device_limit(void);
+void test_pick_settings_repair_device(void);
+void test_pick_permission_word(void);
+void test_pick_permission_update_diff(void);
+void test_pick_permission_manifest_check(void);
+
 void test_manifest_full(void);
 void test_manifest_defaults(void);
 void test_manifest_unknown_keys_skipped(void);
@@ -602,5 +624,25 @@ void app_main(void)
     RUN_TEST(test_ecdh_fresh_keypairs_agree);
     RUN_TEST(test_ecdh_ecoflow_round_trip);
     RUN_TEST(test_ecdh_timing_report);
+    RUN_TEST(test_pick_value_format);
+    RUN_TEST(test_pick_conn_addr_suffix_and_conflict);
+    RUN_TEST(test_pick_allowed);
+    RUN_TEST(test_pick_table_add_update_and_names);
+    RUN_TEST(test_pick_table_full_and_order);
+    RUN_TEST(test_pick_match);
+    RUN_TEST(test_pick_scan_params_have_priority);
+    RUN_TEST(test_pick_time_rules);
+    RUN_TEST(test_pick_json_answers);
+    RUN_TEST(test_pick_route_find);
+    RUN_TEST(test_pick_sentences);
+    RUN_TEST(test_pick_manifest_device_accepted);
+    RUN_TEST(test_pick_manifest_filter_forms);
+    RUN_TEST(test_pick_manifest_device_defaults);
+    RUN_TEST(test_pick_manifest_device_refusals);
+    RUN_TEST(test_pick_manifest_device_limit);
+    RUN_TEST(test_pick_settings_repair_device);
+    RUN_TEST(test_pick_permission_word);
+    RUN_TEST(test_pick_permission_update_diff);
+    RUN_TEST(test_pick_permission_manifest_check);
     UNITY_END();
 }

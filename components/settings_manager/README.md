@@ -147,7 +147,14 @@ for everyone else:
 - **Schema keywords** validated: `type` (`string`/`integer`/`number`/`boolean`/
   `object`/`array`), `minimum`, `maximum`, `minLength`, `maxLength`, `enum`,
   `required`, and the WiCAN extension `format:"file"` (the referenced filename
-  must exist on the FS, else the change is rejected before apply/persist).
+  must exist on the FS, else the change is rejected before apply/persist) and,
+  since 2026-12-31, `format:"ble_device"` (a string that is `""` or a Bluetooth
+  address `aa:bb:cc:dd:ee:ff` in either case, optionally followed by ` public`
+  or ` random`; else `<key>: must be a Bluetooth address like aa:bb:cc:dd:ee:ff,
+  optionally followed by random`; the length bound is checked first). The format
+  is emitted by a field's `fmt` (`settings_field_t.fmt`) and is what the web
+  page picks its device picker by (`addon_manager`, "The device picker"); the
+  add-on settings of type `ble_device` use it. An unknown format is not checked.
   Arrays are **bounded**: `maxItems` (1..16) is mandatory, `minItems` optional,
   and `items` describes every element, a scalar schema or ONE level of
   `type:"object"` with its own `properties`/`required` (validation errors carry
@@ -246,7 +253,7 @@ Measure (per Coding Standard §3):
   Since 2026-12-03 also the depth bound and the compare (`test_json.c`: the
   compare against `cJSON_Compare()` on 22 pairs of documents, a 60-level pair
   that the library's compare would not finish, a `set`, a `restore` and a
-  stored file that nest too deep). Since 2026-12-18 `test_stored.c` (7: the stored sections listed by prefix and removed, a bad name refused, a registered section reset, what the boot pass does without `on_stored` (a bad value resets the whole object, an unknown key is kept), and with it (one value repaired, the rest kept, the repair persisted once, clean data not rewritten, nothing stored: not called)). 75 tests; `.\test.ps1 host settings_manager`.
+  stored file that nest too deep). Since 2026-12-18 `test_stored.c` (7: the stored sections listed by prefix and removed, a bad name refused, a registered section reset, what the boot pass does without `on_stored` (a bad value resets the whole object, an unknown key is kept), and with it (one value repaired, the rest kept, the repair persisted once, clean data not rewritten, nothing stored: not called)). 2026-12-31 `test_schema.c` (2 more: `format:"ble_device"` accepts `""`, an address in either case and the ` public` / ` random` suffix in any case; refuses a stray space, a wrong or run-together suffix, dashes, a bad digit, a short address, with the exact sentence, and the type and the length are judged first). 77 tests; `.\test.ps1 host settings_manager`.
   ```
   cd host_test
   idf.py --preview set-target linux

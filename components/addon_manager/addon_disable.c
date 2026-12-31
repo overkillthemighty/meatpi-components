@@ -40,6 +40,7 @@
  * live: the add-ons' registrations are made once, at boot.
  */
 #include "addon_disable.h"
+#include "addon_ble_pick.h"
 #include "addon_wca.h"
 #include "addon_restart.h"
 
@@ -436,6 +437,12 @@ esp_err_t addon_toggle_handler(httpd_req_t *req)
     if (route == ADDON_ROUTE_INSTALL)
     {
         return addon_install_handler(req);
+    }
+
+    /* 2026-12-31: the device picker's search starts */
+    if (route == ADDON_ROUTE_FIND)
+    {
+        return addon_pick_post(req, id);
     }
 
     if (route != ADDON_ROUTE_DISABLE && route != ADDON_ROUTE_ENABLE &&

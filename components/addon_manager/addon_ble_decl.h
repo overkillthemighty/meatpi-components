@@ -51,3 +51,20 @@ typedef struct
     uint16_t lease_s;           /* 0: not given                            */
     uint32_t every_s;           /* 0: not given; up to 86400 (2026-12-30)  */
 } addon_ble_decl_t;
+
+/* 2026-12-31 (device picker): a `ble_device` setting and the filter its Find
+   device button lists by. Kept per add-on in a small array of the hooks (not
+   in every setting declaration): the setting's index, the name prefix, and up
+   to four service UUIDs as on the air (the layout of addon_uuid_t). */
+#define ADDON_PICK_PER_ADDON    4       /* ble_device settings of one add-on  */
+#define ADDON_PICK_PREFIX_MAX   15      /* the filter's name prefix            */
+#define ADDON_PICK_UUIDS_MAX    4
+
+typedef struct
+{
+    uint8_t setting;                    /* index in the add-on's settings      */
+    uint8_t prefix_len;                 /* 0: any name                         */
+    uint8_t n_uuids;                    /* 0: any service                      */
+    char    prefix[ADDON_PICK_PREFIX_MAX + 1];
+    uint8_t uuid[ADDON_PICK_UUIDS_MAX][16];
+} addon_pick_decl_t;

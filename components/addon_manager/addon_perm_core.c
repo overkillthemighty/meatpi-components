@@ -117,7 +117,13 @@ static bool covered(const addon_perms_t *old, uint16_t bit)
     if (bit == ADDON_PERM_BLE_STATE)
     {
         return (old->bits & (ADDON_PERM_BLE_STATE | ADDON_PERM_BLE_SCAN |
-                             ADDON_PERM_BLE_CONNECT)) != 0;
+                             ADDON_PERM_BLE_CONNECT | ADDON_PERM_BLE_PICKED)) != 0;
+    }
+
+    /* 2026-12-31: a plain ble.connect covers ble.connect:picked, not the reverse */
+    if (bit == ADDON_PERM_BLE_PICKED)
+    {
+        return (old->bits & (ADDON_PERM_BLE_PICKED | ADDON_PERM_BLE_CONNECT)) != 0;
     }
 
     return (old->bits & bit) != 0;
@@ -153,7 +159,8 @@ static void diff(const addon_perms_t *old, const addon_perms_t *neu,
 
         /* ble.state is part of the new ble.scan / ble.connect: not named */
         if (bit == ADDON_PERM_BLE_STATE &&
-            (neu->bits & (ADDON_PERM_BLE_SCAN | ADDON_PERM_BLE_CONNECT)) != 0)
+            (neu->bits & (ADDON_PERM_BLE_SCAN | ADDON_PERM_BLE_CONNECT |
+                          ADDON_PERM_BLE_PICKED)) != 0)
         {
             continue;
         }

@@ -66,7 +66,7 @@ happens to the saved settings, is below ("Settings on install and uninstall").
 | `events` | `[]` | up to 8 names; below |
 | `actions` | `[]` | up to 4 `{name, label}`; below |
 | `values` | `[]` | up to 16 `{name, unit}`; below |
-| `settings` | `[]` | up to 24 `{key, type, default, min, max, max_len, label}`; below |
+| `settings` | `[]` | up to 24 `{key, type, default, min, max, max_len, label, filter}`; below |
 
 Other keys are skipped, so a newer manifest loads. A refused manifest
 leaves the add-on `invalid` with one sentence saying why (GET
@@ -90,6 +90,7 @@ calls `nil`). There is no prompt at run time.
 | `ble.state` | the `ble` module: `ble.state()` and `ble.on_state(fn)`, the Bluetooth link state (2026-12-28, "Bluetooth" below) |
 | `ble.scan` | the `ble` module with `ble.scan()` and `ble.scan_stop()`: one passive scan; includes `ble.state` |
 | `ble.connect` | the `ble` module with `ble.connect()`, `ble.read()`, `ble.write()`, `ble.subscribe()`, `ble.unsubscribe()`, `ble.services()` (2026-12-31), `ble.disconnect()`, `ble.connected()` and `ble.on_disconnect()`: one Bluetooth LE link to a device, no pairing; includes `ble.state` (2026-12-30, "Connecting" below) |
+| `ble.connect:picked` | the same calls as `ble.connect`, but only to the devices picked in the add-on's own `ble_device` settings (2026-12-31, "The device picker" below). The manifest must have such a setting. A plain `ble.connect` covers it in an update, not the reverse |
 | `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (0 to 64 names together, default 18, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
 | `usb.info` | the `usb` module with `usb.devices()`: what is attached to the USB port (IDs, classes, names, interfaces, endpoints, the WiCAN driver of each); read only, opens nothing (2026-12-31, "Discovery" below) |
 | `events.read` | reserved: accepted, no binding yet |
@@ -123,7 +124,7 @@ add-on's folder.
 | `events` | the source `<id>` with these names: a rule matches `on: "demo.tick"` | each 1 to 15 of `a-z 0-9 _`. `emit()` of a name not declared is still published (the event log shows it) but no rule can match it: one W line a run says so |
 | `actions` | the action `<id>.<name>` (`demo.ping`; event_manager's names are `<owner>.<verb>`) | `name` 1 to 15 of `a-z 0-9 _`, `label` 31 characters at most. Not undoable, not for a rule that runs asleep |
 | `values` | one prefix reader `<id>.` for all of them: `${demo.count}` | `name` 1 to 15 of `a-z 0-9 _`, `unit` 7 characters at most. Missing (not found) until `set_value()` |
-| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool` or `string` (`max_len` 1 to 600, 63 when left out); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. All of them together must fit one save (the settings page sends the whole object, and a `PUT` body is 8 KB at most): their JSON at worst, a text's every byte escaped as two and an int as long as `-2147483648`, is 7,168 bytes at most (api_http's `API_PUT_BODY_MAX` of 8,192 less 1 KB to spare), else the manifest is refused (`settings: a save can take N bytes, more than 7168`); five strings of 600 fit, six do not. The budget assumes escapes of 2 bytes: a text of other control characters (6 bytes each, `\u0001`) or a client that escapes non-ASCII as `\uXXXX` can still pass it, so the add-on settings page must count a field in UTF-8 bytes and refuse control characters, and settings_manager's own validation of the `PUT` is the final guard. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
+| `settings` | the settings descriptor `addon_<id>`: `GET`/`PUT /api/settings/addon_demo`, its `/schema`, the settings page | `type` `int` (whole numbers, `min`/`max` optional, not both 0: settings_field_t reads that as no bounds), `bool`, `string` (`max_len` 1 to 600, 63 when left out) or `ble_device` (2026-12-31, a Bluetooth address picked on the settings page: a text of 24 at most with an optional `filter`; "The device picker" below); `default` checked against them (0, false or "" when left out, an int's moved into its `min`/`max`). A string's text takes `max_len` + 1 bytes of PSRAM, allocated at init for that add-on only; its defaults share 1,022 characters in the manifest's slot. All of them together must fit one save (the settings page sends the whole object, and a `PUT` body is 8 KB at most): their JSON at worst, a text's every byte escaped as two and an int as long as `-2147483648`, is 7,168 bytes at most (api_http's `API_PUT_BODY_MAX` of 8,192 less 1 KB to spare), else the manifest is refused (`settings: a save can take N bytes, more than 7168`); five strings of 600 fit, six do not. The budget assumes escapes of 2 bytes: a text of other control characters (6 bytes each, `\u0001`) or a client that escapes non-ASCII as `\uXXXX` can still pass it, so the add-on settings page must count a field in UTF-8 bytes and refuse control characters, and settings_manager's own validation of the `PUT` is the final guard. `real` and a `list` of texts are refused: settings_field_t has neither yet. The `label` is kept but not shown: settings_field_t has no label, so the page shows the key |
 
 Each list's items must have different names. **An add-on registers whole
 or not at all**: before it registers anything the engine checks
@@ -732,7 +733,7 @@ encryption ends the link, and `on_disconnect` says `pairing_refused`.
 
 | Call | What |
 |---|---|
-| `ble.connect(addr[, opts], fn)` → true or nil | `addr` is `"aa:bb:cc:dd:ee:ff"`; `opts` `addr_type` (`"public"` or `"random"`; the type of the last scan report of that address, else public) and `timeout_ms` (1000..10000, 5000). `fn(ok, info)` runs later: `ok` true with `info.mtu`, or false with `info.reason` (`timeout`, `connect_failed (HCI 0x3e)`, `cancelled`, `no_room`, ...). nil with a W line when refused at once |
+| `ble.connect(addr[, opts], fn)` → true or nil | `addr` is `"aa:bb:cc:dd:ee:ff"`, optionally followed by ` public` or ` random` (2026-12-31: a `ble_device` setting's value goes in as it is); `opts` `addr_type` (`"public"` or `"random"`; the type of the last scan report of that address, else public; given with a suffix that says the other, it raises `ble.connect: the address says random but addr_type says public`, or the reverse) and `timeout_ms` (1000..10000, 5000). `fn(ok, info)` runs later: `ok` true with `info.mtu`, or false with `info.reason` (`timeout`, `connect_failed (HCI 0x3e)`, `cancelled`, `no_room`, ...). nil with a W line when refused at once |
 | `ble.read(svc, chr, fn)` → true or nil | `fn(data, nil)` (a `bytes`) or `fn(nil, err)`; `err` is ble_manager's word (`not_found`, `timeout`, `read_not_permitted`, `insufficient_authentication`, ...) |
 | `ble.write(svc, chr, data[, opts][, fn])` → true or nil | `data` bytes or string; `opts` `{response: true}`; `fn(ok, err)` |
 | `ble.subscribe(svc, chr, fn[, opts])` → true or nil | `fn(data, gap)` for each notification or indication; 8 characteristics at most. `opts` `{stream: true}` (2026-12-31) keeps every notification in order instead of letting the newest replace the one waiting; `gap` is true when a notification of this characteristic was replaced or dropped since the last one delivered ("Streams" below). A handler declared with one parameter still works. Subscribing again changes the mode |
@@ -1009,6 +1010,7 @@ to PSRAM).
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
+| `POST`, `GET`, `DELETE /api/addons/<id>/find` | the Bluetooth device picker: start a search for one `ble_device` setting, read the devices found, end it (2026-12-31; "The device picker" below); `addon_ble_pick_http.c`, dispatched by the three wildcard routes of `addon_http_register()` |
 | `POST /api/addons/<id>/restart` | restart one add-on, its settings read again (2026-12-29; below); `addon_restart.c`, dispatched by the wildcard POST route of `addon_http_register()` |
 | `addon_manager_restart(slot)` | the engine's end of it: same handshake and waits as the uninstall and the disable; `ESP_ERR_INVALID_STATE` without the task or while another change is under way |
 | `POST /api/addons/install` | install or upgrade from a `.wca` package (2026-12-29; below); `addon_install_http.c` (the flow: `addon_install.c`), dispatched by the wildcard POST route of `addon_http_register()` |
@@ -1143,6 +1145,7 @@ from the setting's type (bool: `toggle`, int: `number`, string: `text`).
 | `scripts` | string | chips picked from `GET /api/scripts`. `prefix: "mesh_"` lists only scripts that start with it and stores the name without the prefix and `.be` (`mesh_LOCK.be` is `LOCK`). A stored word with no script is kept and marked "no script on the unit"; a name can also be typed |
 | `value` | string | one car value picked from `GET /api/autopid` (with its unit), or typed |
 | `pattern` | string | a text that must match `regex`; `example` is shown in the error ("Write it like !a1b2c3d4.") |
+| `ble_device` | string with `format: "ble_device"` | a text box with the address and a **Find device** button that lists the devices around (2026-12-31; "The device picker" below). Chosen by itself for a `ble_device` setting, so `ui.json` needs no entry; `kind: "ble_device"` names it on a plain string |
 | `rows` | string, one per key | numbered keys edited as one table, below |
 
 `words` and `scripts` take `exclusive_with: ["<key>", ...]` (2026-12-30): other list
@@ -1169,6 +1172,103 @@ length in UTF-8 bytes against `max_len`, no control characters, each
 `pattern`. The device checks again and its refusal is shown at its field
 when it names the key. Texts for people: say what to do, in one short
 sentence.
+
+### The device picker (2026-12-31)
+
+An add-on that talks to one Bluetooth device does not need the person to type
+its address, and does not need `ble.scan`: a setting of type `ble_device`
+shows a **Find device** button on the add-on's settings page, and the
+firmware itself looks for the devices. The add-on only reads the setting.
+
+```json
+{"key": "fridge", "type": "ble_device", "label": "Fridge",
+ "filter": {"name": "WT-", "uuid": ["1234"]}}
+```
+
+- **The value** is a text of 24 characters at most: `""` (nothing picked yet),
+  `"aa:bb:cc:dd:ee:ff"` (a public address) or `"aa:bb:cc:dd:ee:ff random"` (a
+  random one; ` public` is accepted too). Hex in either case on input, the
+  picker writes lower case. `default` is optional and must be a value. `max_len`
+  is refused (`setting <key>: a ble_device setting takes no max_len`), so are
+  `min` and `max` (`min and max are for numbers`). `settings()` returns the text
+  as for a `string`, and `ble.connect(settings()["fridge"], fn)` takes it as it
+  is (`ble.connect` above). A stored value that is not valid goes back to the
+  default at start, like any setting out of range.
+- **The filter** (optional, only on `ble_device`): `name` is a name prefix of 1 to
+  15 characters, matched without regard to case against the advertised name (the
+  complete or the short one); `uuid` is a text or a list of 1 to 4 service UUIDs
+  (16 bit like `"fff0"` or 128 bit), matched against the advertised service
+  lists and service data. Both given: both must match. Neither: every device is
+  listed (a generic tool). Unknown members are skipped. At most 4 `ble_device`
+  settings per add-on.
+- **The schema** of `addon_<id>` carries `"format":"ble_device"` on it (so the page
+  picks its widget from the schema), and `settings_manager` checks a `PUT`:
+  `<key>: must be a Bluetooth address like aa:bb:cc:dd:ee:ff, optionally
+  followed by random` (its README, "format").
+- **The permission `ble.connect:picked`** lets the add-on connect only to the devices
+  in its own `ble_device` settings, as applied: any other address is refused with
+  `ble.connect refused: this add-on may connect only to the devices picked in its
+  settings`. An empty value matches nothing. The manifest must have a `ble_device`
+  setting (`the permission ble.connect:picked needs a setting of type
+  ble_device`). Everything else is as for `ble.connect`: the manifest's `ble`
+  block, `every_s`, the lease. In an update a plain `ble.connect` covers
+  `ble.connect:picked`; the reverse is a new permission.
+
+**The search** is the firmware's, not the add-on's. One search at a time for the
+whole WiCAN. It works for any installed add-on that has a `ble_device` setting,
+running or not, whatever its permissions: the person is choosing, and the
+add-on sees nothing of the results (they go to the web page only). It joins the
+add-ons' shared scan (one controller scan, the owner `addons`) as one more
+request, not as a subscription: it counts nothing toward the 4 add-ons that may
+scan and has no queue. **It has the priority** (it is rare, at setup, and a person
+is waiting): its request is a continuous passive scan (interval = window = 20 ms,
+the shortest `ble_manager` accepts, the controller's duplicate filter off so RSSI
+and names keep updating), so the merge (`addon_ble_sp_merge` takes the busiest
+request) runs the controller all the time while it lasts; the add-ons that scan
+get the same reports and lose nothing. `on_adv()` offers each report to the picker
+first. A new `ble.connect` of an add-on is refused while it runs (a central connect
+pauses the scan): `ble.connect refused: not now, the settings page is looking for devices
+(at most 30 s)`. Links already open stay open. When it ends the controller follows
+the add-ons' own merge again.
+
+It starts and stops on `addon_run` (where the scan's parameters live), never on
+the HTTP task: the route records the request under `ble_mux`, wakes the task and
+waits up to 3 s for the answer. The host task's side is one match and one put
+into a table of 20 under the same spin lock (bounded, never waits). **It ends**
+after 30 s, on `DELETE`, when a new `POST` replaces it, when no `GET` came for 10 s
+(the page was closed), when another path ends the shared scan (the error
+`Bluetooth ended the scan`) and when Bluetooth goes off. The results of a search
+that ended by itself stay for the next `GET`; `DELETE` and a new `POST` clear them.
+
+**The table** keeps up to 20 devices `{addr, addr_type, rssi, name}`: the strongest
+RSSI seen, the name once seen (29 characters, printable ASCII; anything else
+shows as `?`). When it is full a new device replaces the weakest if it is
+stronger. Listed strongest first.
+
+**Passive scan only** (`ble_manager` v1): a device that sends its name only in a
+scan response shows without a name, and does not match a name filter.
+
+| Route | What |
+|---|---|
+| `POST /api/addons/<id>/find` | body `{"key": "<setting key>"}`: `202 {"scanning": true, "key": "fridge", "left_s": 30}` |
+| `GET /api/addons/<id>/find` | `200 {"scanning": bool, "key": "fridge", "left_s": 12, "error": "...", "devices": [{"addr": "aa:bb:cc:dd:ee:ff", "random": true, "name": "WT-0001", "rssi": -61}]}`; `error` only when the search failed or was ended by Bluetooth; `name` is `""` when none was heard; `random` is true for a random address type. No search, or another add-on's: `{"scanning": false, "devices": []}`. Each GET counts as the page still watching |
+| `DELETE /api/addons/<id>/find` | ends it: `200 {"scanning": false}` (another add-on's search is left alone) |
+
+Same sign-in as the other add-on routes. Refusals, as `{"error":"..."}` like the
+other routes: `400 id must be 1 to 15 of a-z, 0-9 and _`; `404 no add-on with
+this id` (an `invalid` or `removed` add-on too); `400 the request needs a key: the
+key of a ble_device setting` (no body, not JSON, no `key`); `400 <key> is not a
+ble_device setting of <id>`; `409 Bluetooth is off: turn it on under Settings,
+Bluetooth` (Bluetooth off or not in sync yet); `409 finding devices needs the
+Bluetooth memory profile Full (Settings, Bluetooth)` (the lean profile has no scan
+cache); `409` with the arbiter's own sentence (for example another firmware owner
+holds the scan); `409 the scan did not start in time: try again`. The memory
+profile `custom` is let through and the arbiter answers if it has no scan cache.
+
+Not in this change: the add-ons that will use it (alpicool, ecoflow, probe move to
+`ble_device` in their next versions), an active scan, and the rows that keep their
+own scan. The cost is not measured yet: the filters add 332 bytes to each slot's
+manifest (PSRAM), the picker's state about 1.4 KB of internal `.bss`.
 
 ### Disable and enable (2026-12-24)
 
@@ -1659,7 +1759,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (279 tests, under AddressSanitizer and
+`host_test/` (299 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1961,5 +2061,7 @@ Discovery (2026-12-31, 21 tests: `test_ble_disc.c` 10 and `test_usb.c` 11; 229 t
 Stream mode (2026-12-31, `test_ble_conn_stream.c`, 9 tests; 270 to 279): stream notifications of one characteristic queue in order with none replaced and no gap, a plain subscription beside it still replaces (and its delivered value reports the gap), a full queue drops the oldest notification and the next one of that characteristic only reports the gap, once (another characteristic none; non-notification events never carry it), the subscription table's stream flag (off by default, a new subscribe sets it either way, gone with the entry), a stream switched to plain with notifications waiting (the newest in the oldest's place, the others removed and counted, in order), the gap marks forgotten at the end of a link and for one unsubscribed characteristic, a full mark table giving up a mark of an unsubscribed characteristic before a live one, and the option sentences (`ble.subscribe: unknown option streem: the only one is stream`, an empty key, a case difference, a key cut at 24 characters, `ble.subscribe: stream must be true or false`). The Berry parsing runs in the PC harness (`tests/device/bleconn/test/stream.be`, 78 of 78 tests).
 
 The `crypto` module (2026-12-31, 20 tests: `test_crypto.c` 11 and `test_crypto_ecdh.c` 9; 250 to 270), against known answers: MD5 (RFC 1321: seven strings, the empty one included), SHA-256 (FIPS 180: empty, `abc`, the 448-bit and the 896-bit messages), HMAC-SHA-256 (RFC 4231 cases 1, 2 and 6, an empty key and empty data), HKDF-SHA-256 (RFC 5869 cases 1 and 3, an empty salt as none, `len` 1 and 255 and the refusals 0 and 256), AES-128 and AES-256 in CBC (NIST SP 800-38A F.2.1, F.2.2, F.2.5, F.2.6, with and without PKCS7), ECB (F.1.1, F.1.5) and CTR (F.5.1 with its carry, F.5.5, a cut length, a nonce left unchanged), PKCS7 for 0, 3, 16, 31 bytes (against python-cryptography) and every length from 0 to 48 with a 32-byte key, the decrypt that finds bad padding (pad byte 0, 17, 255, a wrong inner byte, one byte short: each `BAD_PAD`, the plain text wiped from the output), a length that is not whole blocks or is empty (the same nil), a block of 16 bytes of 0x10 (an empty text), the sizes (no pad and 15 bytes, a key of 24 or 0 bytes, an output too small, nothing without pad); the argument rules with their exact sentences (4096 bytes, key, iv, nonce, block, the multiple of 16 without pad, `random` and `hkdf` ranges, the curve names, the private key sizes) and the four nil texts; ECDH on secp160r1 (two fixed key pairs and a pair with a private key of `n - 1`, python-ecdsa 0.19.2: the public key of each private key, the shared secret both ways, raw and `0x04` forms), secp256r1 (python-ecdsa) and x25519 (RFC 7748 6.1), the key and secret sizes, the curve names (exact, case sensitive), the peer keys refused (a byte of X or Y changed, (0, 0), X = Y = all ones, one short, two long, a `0x05` prefix, x25519 u = 0 and u = 1, 33 bytes, 31 bytes, the top bit of u ignored) with the secret left untouched, the private keys refused (0, `n`, above `n`, all ones; `n - 1` accepted; x25519 clamps anything), fresh key pairs on all three curves (the public key is the private key's, each pair new, the secret the same both ways), the EcoFlow round trip (secp160r1, `key = secret[0..15]`, `iv = md5(secret)`, AES-128-CBC) and a timing report (printed, not asserted). The glue runs on the device and in the PC harness (75 of 75 tests, 70 before and 2 of another add-on; `tests/device/cryptotest`: the vectors through Berry, the nil on bad padding and `crypto.error()`, every refusal with its sentence, the 4096-byte limit of each function, the EcoFlow round trip, the key pairs of the other curves).
+
+The device picker (2026-12-31, 20 tests: `test_ble_pick.c` 11 and `test_ble_pick_manifest.c` 9; 279 to 299): the value of a `ble_device` setting (the empty text, an address in either case, the ` public` and ` random` suffixes in any case, and a dozen bad ones: a stray space, a wrong suffix, two spaces, no space, dashes, a bad digit, a short address), the address with its suffix and the type it reports (none, public, random; a refused one changes nothing) and the two conflict sentences, the picked-only match (a list of values, an empty value never matching, not even the all-zero address), the results table (add, the strongest RSSI kept, a name kept once seen and replaced by a new one, an address of another type as another device, names cut at 29 and shown as printable ASCII, a full table of 20: dropped when not stronger, replacing the weakest when stronger, an update still going through; strongest first, a tie in order of arrival), the filter (every device, the name prefix in either case on a complete and a short name, longer than the name, no name; UUIDs as any one of them; both given), the scan request (20 ms of 20 ms, duplicate filter off; it wins the merge against a default and a lazy request, the controller plan when it leaves, when the last one leaves and when it is alone; the cap is 4 add-ons + 1), the time rules (30 s, 10 s without a GET at the edge, rounded-up seconds left), the JSON (nothing, a table of two read back with the real JSON parser, an error escaped and left out when empty, the worst case of 20 quote-heavy names and a long error that still fits 4,096, a buffer too small giving no answer at all, the 202), the route `/find` (with a query, a longer path refused) and every sentence word for word. The manifest: the type with its filter (a text or a list of UUIDs, a long UUID, any member order, a filter before the key, unknown members skipped, an empty filter, the largest filter), the defaults (empty, an address, with a suffix, in the pool), each refusal with its sentence (`max_len`, `min`, a default that is no address or not a text, a filter that is no object, a name of 0 or 16 characters or not a text, a UUID that is none, an empty list, five of them, a filter on an `int`, `bool` or `string`, the new type sentences), the cap of 4 and `addon_pick_find()`, the repair of a stored value (the empty text and good values kept, five kinds of bad ones back to the manifest's default); the permission (the bit, `addon_perm_ble_connect_ok` and `addon_perm_ble_picked_only`, the name, a typo refused, the update diff in both directions, from nothing and from `ble.state`, `ble.state` not named next to it) and the manifest check (the sentence without a `ble_device` setting, with a string setting, with one; the `ble` block's `connect` words). The existing tests of the type sentences, the gate and the address parse follow the new signatures. The scan's joining, the state, the host task's offer and the route are glue and run on the device.
 
 The host suite links mbedTLS from ESP-IDF's linux target (`REQUIRES mbedtls`); like `ota_manager`'s it names the three symbols the tf-psa-crypto library calls back into (`-u mbedtls_ms_time -u esp_mbedtls_mem_calloc -u esp_mbedtls_mem_free`). The footprint of the module (flash, internal RAM) is not measured yet.

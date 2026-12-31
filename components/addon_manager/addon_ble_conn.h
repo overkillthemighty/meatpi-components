@@ -78,9 +78,10 @@ int64_t addon_conn_lease_end_ms(int64_t up_ms, uint16_t lease_s);
 
 /** Why a connect is refused before ble_manager is asked, or NULL: the
  *  sentence goes to @p why (the W line's "<why>"). In this order: the
- *  permission, a connection held already (@p busy), every_s. */
-bool addon_conn_gate(bool perm, bool busy, int64_t last_ms, int64_t now_ms,
-                     uint32_t every_s, char *why, size_t n);
+ *  permission, a connection held already (@p busy), the device picker running
+ *  (@p picking, 2026-12-31), every_s. */
+bool addon_conn_gate(bool perm, bool busy, bool picking, int64_t last_ms,
+                     int64_t now_ms, uint32_t every_s, char *why, size_t n);
 
 /* ---- how a link ended, and why a connect failed (pure) ---------------------------- */
 
@@ -266,8 +267,13 @@ bool addon_chints_get(const addon_chints_t *h, const uint8_t addr[6], uint8_t *t
 /* ---- the options of ble.connect and the texts (pure) ------------------------------------ */
 
 /** "aa:bb:cc:dd:ee:ff" (17 characters, any case) into @p addr, as printed
- *  (addr[0] is the first octet). */
-bool addon_conn_addr_parse(const char *text, uint8_t addr[6]);
+ *  (addr[0] is the first octet), with an optional " public" or " random"
+ *  after it (2026-12-31, the value of a ble_device setting). @p atype (may be
+ *  NULL) gets 0 public, 1 random, or -1 when the text says none. */
+bool addon_conn_addr_parse(const char *text, uint8_t addr[6], int *atype);
+/** "ble.connect: the address says <a> but addr_type says <b>" for an address
+ *  that says @p addr_says (0 public, 1 random) against the other. */
+void addon_conn_msg_atype_conflict(char *out, size_t n, uint8_t addr_says);
 /** "public" (0) or "random" (1). */
 bool addon_conn_atype_parse(const char *text, uint8_t *type);
 /** timeout_ms within 1000..10000, else the sentence in @p err. */

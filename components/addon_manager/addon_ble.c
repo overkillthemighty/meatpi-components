@@ -49,9 +49,15 @@
  * out by addon_run), and the controller scan's barrier is
  * ble_manager_scan_stop(). Handlers that raise are counted and logged; the
  * add-on goes on.
+ *
+ * 2026-12-31: the device picker (addon_ble_pick.c) joins the same controller
+ * scan as one more request (s_pick), not as a subscription: it has the
+ * priority (a continuous scan while it runs), on_adv() offers it each report
+ * first, and its join and leave run on addon_run beside ctl_start/ctl_stop.
  */
 #include "addon_ble.h"
 #include "addon_ble_conn.h"
+#include "addon_ble_pick.h"
 #include "addon_ble_private.h"
 
 #include <stdarg.h>
@@ -83,6 +89,8 @@ scan_t *ble_sub[ADDON_MAX];
 portMUX_TYPE ble_mux = portMUX_INITIALIZER_UNLOCKED;
 static unsigned s_nsubs;                    /* subscriptions now           */
 static bool s_ctl;                          /* our controller scan runs    */
+static bool s_pick;                         /* the device picker's request is in
+                                               the merge (2026-12-31, addon_run) */
 static addon_ble_sp_t s_cur;                /* its parameters              */
 static uint32_t s_ctl_gen;                  /* +1 whenever we start the controller scan */
 static bool s_ctl_dup;                      /* its duplicate filter, for the
@@ -164,8 +172,18 @@ static void on_adv(const ble_manager_adv_t *a, void *ctx)
     scan_t *snap[ADDON_BLE_SUBS_MAX];
     unsigned n = 0;
     addon_ad_t ad;
+    bool parsed = false;
 
     (void)ctx;
+
+    /* 2026-12-31: the device picker is offered each report first (a person is
+       waiting, it is rare): small bounded work under ble_mux in the picker */
+    if (addon_pick_active())
+    {
+        addon_ad_parse(a->data, a->len, &ad);
+        parsed = true;
+        addon_pick_offer(a->addr, a->addr_type, a->rssi, a->data, &ad);
+    }
 
     /* the subscriptions as they are now, each held (busy) until we are done
        with it: addon_run frees a table only when its count is 0 */
@@ -187,7 +205,10 @@ static void on_adv(const ble_manager_adv_t *a, void *ctx)
         return;
     }
 
-    addon_ad_parse(a->data, a->len, &ad);        /* once, for all of them */
+    if (!parsed)
+    {
+        addon_ad_parse(a->data, a->len, &ad);    /* once, for all of them */
+    }
 
     bool ctl_dup = __atomic_load_n(&s_ctl_dup, __ATOMIC_ACQUIRE);
     uint32_t epoch = __atomic_load_n(&s_ctl_gen, __ATOMIC_ACQUIRE) +
@@ -309,8 +330,9 @@ static void ctl_stop(void)
     s_ctl = false;
 }
 
-/* the resolved requests of the subscriptions, and @p extra (may be NULL) */
-static size_t gather(addon_ble_sp_t *out, const scan_t *extra)
+/* the resolved requests of the subscriptions, the device picker's when it
+   joined (2026-12-31), and @p extra (may be NULL): ADDON_BLE_REQ_MAX at most */
+static size_t gather(addon_ble_sp_t *out, const addon_ble_sp_t *extra)
 {
     size_t n = 0;
 
@@ -322,9 +344,14 @@ static size_t gather(addon_ble_sp_t *out, const scan_t *extra)
         }
     }
 
+    if (s_pick)
+    {
+        addon_pick_scan_params(&out[n++]);
+    }
+
     if (extra != NULL)
     {
-        out[n++] = extra->sp;
+        out[n++] = *extra;
     }
 
     return n;
@@ -390,6 +417,12 @@ static void end_all(const char *why)
         ctl_stop();
     }
 
+    if (s_pick)
+    {
+        s_pick = false;
+        addon_pick_scan_ended(ADDON_PICK_ERR_ENDED);
+    }
+
     ESP_LOGI(TAG, "the shared Bluetooth scan has ended: %s", why);
     on_state_hint();
 }
@@ -399,7 +432,7 @@ void addon_ble_reconcile(void)
 {
     char cur[BLE_MANAGER_SCAN_OWNER_LEN];
 
-    if (s_nsubs != 0 &&
+    if ((s_nsubs != 0 || s_pick) &&
         !addon_ble_scan_alive(ble_manager_scanning(cur, sizeof(cur)), cur, OWNER))
     {
         end_all("Bluetooth ended it");
@@ -409,7 +442,7 @@ void addon_ble_reconcile(void)
 /* the controller follows the subscriptions after a leave (addon_run) */
 static void follow(void)
 {
-    addon_ble_sp_t subs[ADDON_BLE_SUBS_MAX], want;
+    addon_ble_sp_t subs[ADDON_BLE_REQ_MAX], want;
     size_t n = gather(subs, NULL);
     addon_ble_ctl_t act = addon_ble_ctl_plan(s_ctl, &s_cur, subs, n, &want);
 
@@ -462,8 +495,8 @@ const char *addon_ble_start(addon_slot_t *s, const addon_ble_scan_cfg_t *c)
     sc->max_rate = c->max_rate;
     sc->slot = i;
 
-    addon_ble_sp_t subs[ADDON_BLE_SUBS_MAX], want;
-    size_t n = gather(subs, sc);
+    addon_ble_sp_t subs[ADDON_BLE_REQ_MAX], want;
+    size_t n = gather(subs, &sc->sp);
     addon_ble_ctl_t act = addon_ble_ctl_plan(s_ctl, &s_cur, subs, n, &want);
     addon_ble_sp_t old = s_cur;
     bool was = s_ctl;
@@ -534,6 +567,64 @@ void addon_ble_stopped(addon_slot_t *s)
         (void)addon_ble_stop(s);        /* nothing called: its VM goes */
         ESP_LOGI(TAG, "%s: its Bluetooth scan is ended", s->man.id);
     }
+}
+
+/* ---- the device picker's side of the scan (2026-12-31, addon_run) --------------- */
+
+const char *addon_ble_pick_join(void)
+{
+    addon_ble_sp_t subs[ADDON_BLE_REQ_MAX], want, req;
+
+    addon_ble_reconcile();
+    addon_pick_scan_params(&req);
+
+    size_t n = gather(subs, &req);
+    addon_ble_ctl_t act = addon_ble_ctl_plan(s_ctl, &s_cur, subs, n, &want);
+    addon_ble_sp_t old = s_cur;
+    bool was = s_ctl;
+
+    if (act == ADDON_BLE_CTL_RESTART)
+    {
+        ctl_stop();                     /* the barrier, then the new ones */
+    }
+
+    s_pick = true;                      /* its reports find the picker */
+
+    if (act == ADDON_BLE_CTL_START || act == ADDON_BLE_CTL_RESTART)
+    {
+        esp_err_t err = ctl_start(&want);
+
+        if (err != ESP_OK)
+        {
+            snprintf(s_why, sizeof(s_why), "%s", ble_manager_scan_error());
+            s_pick = false;
+
+            bool back = was && ctl_start(&old) == ESP_OK;
+
+            if (addon_ble_join_failed(was, back) == ADDON_BLE_FAIL_END_ALL)
+            {
+                end_all("it could not be put back");
+            }
+
+            return s_why;
+        }
+    }
+
+    return NULL;
+}
+
+void addon_ble_pick_leave(void)
+{
+    if (s_pick)
+    {
+        s_pick = false;
+        follow();                       /* the add-ons' own merge again */
+    }
+}
+
+bool addon_ble_pick_joined(void)
+{
+    return s_pick;
 }
 
 bool addon_ble_scanning(uint8_t slot)

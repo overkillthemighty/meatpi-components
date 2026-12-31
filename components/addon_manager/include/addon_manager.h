@@ -127,6 +127,9 @@ typedef enum
 #define ADDON_PERM_USB_INFO     (1u << 11) /* `usb.info`: the `usb` module, usb.devices():
                                               what is attached to the USB port, read only
                                               (2026-12-31)                  */
+#define ADDON_PERM_BLE_PICKED   (1u << 12) /* `ble.connect:picked`: connect only to the
+                                              devices picked in its own ble_device
+                                              settings (2026-12-31)         */
 #define ADDON_SERIAL_IDS_MAX    4         /* `serial:VID:PID` names        */
 
 typedef struct

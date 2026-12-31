@@ -23,20 +23,31 @@
 /**
  * @file addon_manifest_settings.c
  * @brief PURE: one item of the manifest's `settings` (int, bool, string
- *        with its max_len; the string defaults into the slot's pool),
+ *        with its max_len; the string defaults into the slot's pool; a
+ *        ble_device, 2026-12-31, with its filter),
  *        read by the manifest's scanner: nothing is allocated.
  *        Host-tested.
  */
 #include "addon_manager_private.h"
+#include "addon_ble_pick.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+/* what was wrong with a filter, judged once the item's key is known */
+typedef enum
+{
+    FB_NONE = 0,
+    FB_SHAPE,                   /* not an object                          */
+    FB_NAME,                    /* not 1 to 15 characters                 */
+    FB_UUID,                    /* not 1 to 4 UUIDs                       */
+} filter_bad_t;
+
 typedef struct
 {
     addon_setting_decl_t *d;
-    char   type[8];
+    char   type[12];            /* "ble_device" + NUL                     */
     bool   type_fit;
     char   def_kind;            /* 0 none, 'n' number, 'b' bool, 's' text */
     double def_num;
@@ -49,6 +60,9 @@ typedef struct
     bool   bad_max_len;
     double max_len;
     char   str[ADDON_SET_STR_MAX + 1];  /* a text default, until judged */
+    bool   has_filter;
+    uint8_t f_bad;              /* filter_bad_t                           */
+    addon_pick_decl_t pick;     /* the filter, until judged               */
 } setting_scan_t;
 
 static esp_err_t setting_default(addon_js_t *j, setting_scan_t *t)
@@ -108,6 +122,140 @@ static esp_err_t setting_bound(addon_js_t *j, setting_scan_t *t, bool is_min)
     return ESP_OK;
 }
 
+/* one UUID text of a filter into the next place */
+static esp_err_t filter_uuid(addon_js_t *j, setting_scan_t *t)
+{
+    char text[ADDON_UUID_TEXT_MAX + 1];
+    addon_uuid_t u;
+    bool fit;
+
+    if (!addon_js_string(j, text, sizeof(text), &fit))
+    {
+        return addon_js_malformed(j);
+    }
+
+    if (!fit || !addon_uuid_parse(text, &u) || t->pick.n_uuids >= ADDON_PICK_UUIDS_MAX)
+    {
+        t->f_bad = FB_UUID;
+        return ESP_OK;
+    }
+
+    memcpy(t->pick.uuid[t->pick.n_uuids++], u.b, 16);
+    return ESP_OK;
+}
+
+/* an item of the list: a UUID text, or anything else (skipped, a bad filter) */
+static esp_err_t filter_uuid_item(addon_js_t *j, setting_scan_t *t)
+{
+    addon_js_ws(j);
+
+    if (j->p < j->end && *j->p == '"')
+    {
+        return filter_uuid(j, t);
+    }
+
+    t->f_bad = FB_UUID;
+    return addon_js_skip(j, ADDON_JS_ITEM_DEPTH + 2) ? ESP_OK : addon_js_malformed(j);
+}
+
+/* "uuid": a text, or a list of 1 to 4 */
+static esp_err_t filter_uuids(addon_js_t *j, setting_scan_t *t)
+{
+    addon_js_ws(j);
+    t->pick.n_uuids = 0;
+
+    if (j->p < j->end && *j->p == '"')
+    {
+        return filter_uuid(j, t);
+    }
+
+    if (!addon_js_eat(j, '['))
+    {
+        t->f_bad = FB_UUID;
+        return addon_js_skip(j, ADDON_JS_ITEM_DEPTH + 1) ? ESP_OK : addon_js_malformed(j);
+    }
+
+    if (!addon_js_eat(j, ']'))
+    {
+        do
+        {
+            esp_err_t e = filter_uuid_item(j, t);
+
+            if (e != ESP_OK)
+            {
+                return e;
+            }
+        } while (addon_js_eat(j, ','));
+
+        if (!addon_js_eat(j, ']'))
+        {
+            return addon_js_malformed(j);
+        }
+    }
+
+    if (t->pick.n_uuids == 0)
+    {
+        t->f_bad = FB_UUID;             /* an empty list */
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t filter_member(addon_js_t *j, const char *key, void *ctx)
+{
+    setting_scan_t *t = ctx;
+
+    if (strcmp(key, "name") == 0)
+    {
+        bool fit;
+
+        addon_js_ws(j);
+
+        if (j->p >= j->end || *j->p != '"')
+        {
+            t->f_bad = FB_NAME;
+            return addon_js_skip(j, ADDON_JS_ITEM_DEPTH + 1) ? ESP_OK : addon_js_malformed(j);
+        }
+
+        if (!addon_js_string(j, t->pick.prefix, sizeof(t->pick.prefix), &fit))
+        {
+            return addon_js_malformed(j);
+        }
+
+        t->pick.prefix_len = (uint8_t)strlen(t->pick.prefix);
+
+        if (!fit || t->pick.prefix_len == 0)
+        {
+            t->f_bad = FB_NAME;
+        }
+
+        return ESP_OK;
+    }
+
+    if (strcmp(key, "uuid") == 0)
+    {
+        return filter_uuids(j, t);
+    }
+
+    return addon_js_skip(j, ADDON_JS_ITEM_DEPTH + 1) ? ESP_OK : addon_js_malformed(j);
+}
+
+static esp_err_t setting_filter(addon_js_t *j, setting_scan_t *t)
+{
+    addon_js_ws(j);
+    t->has_filter = true;
+    t->f_bad = FB_NONE;
+    memset(&t->pick, 0, sizeof(t->pick));
+
+    if (j->p >= j->end || *j->p != '{')
+    {
+        t->f_bad = FB_SHAPE;
+        return addon_js_skip(j, ADDON_JS_ITEM_DEPTH) ? ESP_OK : addon_js_malformed(j);
+    }
+
+    return addon_js_object(j, "", filter_member, t);
+}
+
 static esp_err_t setting_member(addon_js_t *j, const char *key, void *ctx)
 {
     setting_scan_t *t = ctx;
@@ -122,7 +270,12 @@ static esp_err_t setting_member(addon_js_t *j, const char *key, void *ctx)
     {
         return addon_js_string(j, t->type, sizeof(t->type), &t->type_fit)
                ? ESP_OK : addon_js_refuse(j, "a setting's type must be int, "
-                                          "bool or string");
+                                          "bool, string or ble_device");
+    }
+
+    if (strcmp(key, "filter") == 0)
+    {
+        return setting_filter(j, t);
     }
 
     if (strcmp(key, "label") == 0)
@@ -164,6 +317,32 @@ static bool whole(double v)
     return v == floor(v) && v >= (double)INT32_MIN && v <= (double)INT32_MAX;
 }
 
+/** @p str (len > 0) into the slot's pool of defaults; d->def_off points at it. */
+static esp_err_t setting_store_default(addon_js_t *j, addon_hooks_t *h,
+                                       addon_setting_decl_t *d, const char *str)
+{
+    size_t len = strlen(str);
+
+    d->def_off = 0;                     /* defs[0] is "" */
+
+    if (len > 0)
+    {
+        size_t at = (h->defs_used == 0) ? 1 : h->defs_used;
+
+        if (at + len + 1 > ADDON_SET_DEFS_LEN)
+        {
+            return addon_js_refusef(j, "settings: the defaults take more than %d "
+                                    "characters", ADDON_SET_DEFS_LEN - 2);
+        }
+
+        memcpy(&h->defs[at], str, len + 1);
+        d->def_off = (uint16_t)at;
+        h->defs_used = (uint16_t)(at + len + 1);
+    }
+
+    return ESP_OK;
+}
+
 /** A string setting: its max_len, and its default into the pool. */
 static esp_err_t setting_judge_string(addon_js_t *j, addon_hooks_t *h,
                                       setting_scan_t *t)
@@ -198,24 +377,69 @@ static esp_err_t setting_judge_string(addon_js_t *j, addon_hooks_t *h,
                                 "max_len", d->key);
     }
 
-    d->def_off = 0;                     /* defs[0] is "" */
+    return setting_store_default(j, h, d, (t->def_kind == 's') ? t->str : "");
+}
 
-    if (len > 0)
+/** A ble_device setting (2026-12-31): a text of 24 at most, "" or an address; its
+ *  filter into the add-on's list of them. */
+static esp_err_t setting_judge_device(addon_js_t *j, addon_hooks_t *h,
+                                      setting_scan_t *t)
+{
+    addon_setting_decl_t *d = t->d;
+
+    d->type = ADDON_SET_BLE_DEVICE;
+    d->max_len = ADDON_SET_DEV_LEN;
+
+    if (t->has_max_len)
     {
-        size_t at = (h->defs_used == 0) ? 1 : h->defs_used;
-
-        if (at + len + 1 > ADDON_SET_DEFS_LEN)
-        {
-            return addon_js_refusef(j, "settings: the defaults take more than %d "
-                                    "characters", ADDON_SET_DEFS_LEN - 2);
-        }
-
-        memcpy(&h->defs[at], t->str, len + 1);
-        d->def_off = (uint16_t)at;
-        h->defs_used = (uint16_t)(at + len + 1);
+        return addon_js_refusef(j, "setting %s: a ble_device setting takes no "
+                                "max_len", d->key);
     }
 
-    return ESP_OK;
+    if (t->def_kind != 0 && t->def_kind != 's')
+    {
+        return addon_js_refusef(j, "setting %s: its default must be a text", d->key);
+    }
+
+    if (t->def_kind == 's' && (!t->def_fit || !addon_pick_value_ok(t->str)))
+    {
+        /* the whole sentence must fit the slot's detail (95 characters) */
+        return addon_js_refusef(j, "setting %s: its default must be an address "
+                                "like aa:bb:cc:dd:ee:ff, or empty", d->key);
+    }
+
+    if (t->f_bad == FB_SHAPE)
+    {
+        return addon_js_refusef(j, "setting %s: its filter must be an object with "
+                                "name and uuid", d->key);
+    }
+
+    if (t->f_bad == FB_NAME)
+    {
+        return addon_js_refusef(j, "setting %s: its filter name must be 1 to 15 "
+                                "characters", d->key);
+    }
+
+    if (t->f_bad == FB_UUID)
+    {
+        return addon_js_refusef(j, "setting %s: its filter uuid must be a UUID or a "
+                                "list of 1 to 4 UUIDs", d->key);
+    }
+
+    if (h->n_pick >= ADDON_PICK_PER_ADDON)
+    {
+        return addon_js_refuse(j, "settings: at most 4 of type ble_device");
+    }
+
+    esp_err_t e = setting_store_default(j, h, d, (t->def_kind == 's') ? t->str : "");
+
+    if (e == ESP_OK)
+    {
+        t->pick.setting = (uint8_t)(d - h->setting);
+        h->pick[h->n_pick++] = t->pick;
+    }
+
+    return e;
 }
 
 /** The type and the default, judged once the whole item is read. */
@@ -230,6 +454,16 @@ static esp_err_t setting_judge(addon_js_t *j, addon_hooks_t *h,
         /* the firmware's settings have no real type (settings_field_t) */
         return addon_js_refusef(j, "setting %s: real is not supported yet (int, "
                                 "bool, string)", d->key);
+    }
+
+    bool is_dev = strcmp(t->type, "ble_device") == 0;
+
+    if (t->has_filter && !is_dev && (strcmp(t->type, "int") == 0 ||
+                                     strcmp(t->type, "bool") == 0 ||
+                                     strcmp(t->type, "string") == 0))
+    {
+        return addon_js_refusef(j, "setting %s: only a ble_device setting takes a "
+                                "filter", d->key);
     }
 
     if (strcmp(t->type, "int") == 0)
@@ -288,13 +522,13 @@ static esp_err_t setting_judge(addon_js_t *j, addon_hooks_t *h,
 
     bool is_bool = strcmp(t->type, "bool") == 0;
 
-    if (!is_bool && strcmp(t->type, "string") != 0)
+    if (!is_bool && !is_dev && strcmp(t->type, "string") != 0)
     {
         return (t->type[0] == '\0' && t->type_fit)
-               ? addon_js_refusef(j, "setting %s needs a type (int, bool or string)",
-                                  d->key)
-               : addon_js_refusef(j, "setting %s: its type must be int, bool or "
-                                  "string", d->key);
+               ? addon_js_refusef(j, "setting %s needs a type (int, bool, string or "
+                                  "ble_device)", d->key)
+               : addon_js_refusef(j, "setting %s: its type must be int, bool, string "
+                                  "or ble_device", d->key);
     }
 
     if (bounds)
@@ -321,7 +555,7 @@ static esp_err_t setting_judge(addon_js_t *j, addon_hooks_t *h,
         return ESP_OK;
     }
 
-    return setting_judge_string(j, h, t);
+    return is_dev ? setting_judge_device(j, h, t) : setting_judge_string(j, h, t);
 }
 
 esp_err_t addon_manifest_setting_item(addon_js_t *j, addon_hooks_t *h,

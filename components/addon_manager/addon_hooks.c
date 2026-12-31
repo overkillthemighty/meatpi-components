@@ -402,7 +402,7 @@ uint8_t addon_hs_stop(addon_hstate_t *hs, uint8_t n_status, uint8_t *hint)
 const char *addon_setting_default_str(const addon_hooks_t *h,
                                       const addon_setting_decl_t *d)
 {
-    if (d->type != ADDON_SET_STRING || d->def_off >= ADDON_SET_DEFS_LEN)
+    if (!addon_set_is_text(d->type) || d->def_off >= ADDON_SET_DEFS_LEN)
     {
         return "";
     }
@@ -416,7 +416,7 @@ void addon_setval_default(const addon_hooks_t *h,
     out->i = d->def_int;
     out->b = d->def_bool;
 
-    if (out->s != NULL && d->type == ADDON_SET_STRING)
+    if (out->s != NULL && addon_set_is_text(d->type))
     {
         snprintf(out->s, (size_t)d->max_len + 1, "%s",
                  addon_setting_default_str(h, d));
@@ -429,7 +429,7 @@ size_t addon_settings_text_size(const addon_hooks_t *h)
 
     for (uint8_t k = 0; k < h->n_settings; k++)
     {
-        if (h->setting[k].type == ADDON_SET_STRING)
+        if (addon_set_is_text(h->setting[k].type))
         {
             n += (size_t)h->setting[k].max_len + 1;
         }
@@ -451,6 +451,7 @@ size_t addon_settings_json_worst(const addon_hooks_t *h)
         switch (d->type)
         {
         case ADDON_SET_STRING:
+        case ADDON_SET_BLE_DEVICE:
             n += 2 + 2 * (size_t)d->max_len;
             break;
         case ADDON_SET_BOOL:

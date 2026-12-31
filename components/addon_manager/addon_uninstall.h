@@ -47,6 +47,8 @@ typedef enum
     ADDON_ROUTE_UI,             /* /api/addons/<id>/ui (2026-12-28, GET)     */
     ADDON_ROUTE_INSTALL,        /* /api/addons/install (2026-12-29, POST)   */
     ADDON_ROUTE_RESTART,        /* /api/addons/<id>/restart (2026-12-29, POST) */
+    ADDON_ROUTE_FIND,           /* /api/addons/<id>/find (2026-12-31, the device picker:
+                                   POST, GET, DELETE)                     */
 } addon_route_t;
 
 typedef enum

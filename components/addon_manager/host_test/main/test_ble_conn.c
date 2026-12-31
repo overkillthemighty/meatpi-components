@@ -77,15 +77,18 @@ void test_conn_gate(void)
 {
     char why[96];
 
-    TEST_ASSERT_TRUE(addon_conn_gate(true, false, -1, 0, 60, why, sizeof(why)));
-    TEST_ASSERT_TRUE(addon_conn_gate(true, false, 0, 60000, 60, why, sizeof(why)));
+    TEST_ASSERT_TRUE(addon_conn_gate(true, false, false, -1, 0, 60, why, sizeof(why)));
+    TEST_ASSERT_TRUE(addon_conn_gate(true, false, false, 0, 60000, 60, why, sizeof(why)));
 
-    /* the permission first, then a connection held, then every_s */
-    TEST_ASSERT_FALSE(addon_conn_gate(false, true, 0, 1000, 60, why, sizeof(why)));
+    /* the permission first, then a connection held, then the picker, then every_s */
+    TEST_ASSERT_FALSE(addon_conn_gate(false, true, true, 0, 1000, 60, why, sizeof(why)));
     TEST_ASSERT_EQUAL_STRING("ble.connect needs the permission ble.connect", why);
-    TEST_ASSERT_FALSE(addon_conn_gate(true, true, 0, 1000, 60, why, sizeof(why)));
+    TEST_ASSERT_FALSE(addon_conn_gate(true, true, true, 0, 1000, 60, why, sizeof(why)));
     TEST_ASSERT_EQUAL_STRING("this add-on has a connection already", why);
-    TEST_ASSERT_FALSE(addon_conn_gate(true, false, 0, 18000, 60, why, sizeof(why)));
+    TEST_ASSERT_FALSE(addon_conn_gate(true, false, true, 0, 18000, 60, why, sizeof(why)));
+    TEST_ASSERT_EQUAL_STRING("not now, the settings page is looking for "
+                             "devices (at most 30 s)", why);
+    TEST_ASSERT_FALSE(addon_conn_gate(true, false, false, 0, 18000, 60, why, sizeof(why)));
     TEST_ASSERT_EQUAL_STRING("the next connect is allowed in 42 s (every_s)", why);
 
     char line[192];
@@ -438,10 +441,10 @@ void test_conn_options(void)
     uint8_t a[6] = { 0 };
     uint8_t ty = 9;
 
-    TEST_ASSERT_TRUE(addon_conn_addr_parse("aa:bb:cc:dd:ee:ff", a));
+    TEST_ASSERT_TRUE(addon_conn_addr_parse("aa:bb:cc:dd:ee:ff", a, NULL));
     TEST_ASSERT_EQUAL_HEX8(0xAA, a[0]);
     TEST_ASSERT_EQUAL_HEX8(0xFF, a[5]);
-    TEST_ASSERT_TRUE(addon_conn_addr_parse("01:23:45:67:89:AB", a));
+    TEST_ASSERT_TRUE(addon_conn_addr_parse("01:23:45:67:89:AB", a, NULL));
     TEST_ASSERT_EQUAL_HEX8(0xAB, a[5]);
 
     static const char *const BAD[] =
@@ -455,10 +458,10 @@ void test_conn_options(void)
 
     for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++)
     {
-        TEST_ASSERT_FALSE_MESSAGE(addon_conn_addr_parse(BAD[i], a), BAD[i]);
+        TEST_ASSERT_FALSE_MESSAGE(addon_conn_addr_parse(BAD[i], a, NULL), BAD[i]);
     }
 
-    TEST_ASSERT_FALSE(addon_conn_addr_parse(NULL, a));
+    TEST_ASSERT_FALSE(addon_conn_addr_parse(NULL, a, NULL));
     TEST_ASSERT_EQUAL_HEX8(0x42, a[0]);               /* a refused one changes nothing */
 
     TEST_ASSERT_TRUE(addon_conn_atype_parse("public", &ty));

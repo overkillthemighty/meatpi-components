@@ -392,6 +392,14 @@ esp_err_t addon_manifest_hook_key(addon_js_t *j, const char *key,
 
 esp_err_t addon_manifest_hooks_check(addon_js_t *j, const addon_manifest_t *m)
 {
+    /* 2026-12-31: connecting to the devices picked in the settings needs a
+       setting to pick them in */
+    if ((m->perms.bits & ADDON_PERM_BLE_PICKED) != 0 && m->hooks.n_pick == 0)
+    {
+        return addon_js_refuse(j, "the permission ble.connect:picked needs a setting "
+                               "of type ble_device");
+    }
+
     for (uint8_t i = 0; i < m->hooks.n_status; i++)
     {
         if (!addon_status_id_ok(m->id, m->hooks.status[i].id))

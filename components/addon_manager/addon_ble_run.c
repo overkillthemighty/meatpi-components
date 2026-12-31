@@ -34,6 +34,7 @@
 
 #include "addon_ble.h"
 #include "addon_ble_conn.h"
+#include "addon_ble_pick.h"
 #include "addon_ble_private.h"
 
 #define DELIVERIES      8           /* reports a pass of addon_run, each    */
@@ -219,6 +220,7 @@ void addon_ble_run(bool (*stop_waits)(void))
         addon_ble_reconcile();
     }
 
+    addon_pick_service();               /* 2026-12-31: the device picker */
     run_reports(stop_waits);
     run_states(stop_waits);
     addon_ble_conn_run(stop_waits);     /* 2026-12-30: the links' events and leases */
@@ -255,6 +257,12 @@ bool addon_ble_due(int64_t *due_ms)
         any = true;
     }
 
+    if (addon_pick_due(&ct) && (!any || ct < *due_ms))
+    {
+        *due_ms = ct;                   /* the picker's time is over (2026-12-31) */
+        any = true;
+    }
+
     for (size_t i = 0; i < addon_slot_count(); i++)
     {
         uint32_t w = addon_ble_state_wait_ms(ble_state_ms[i], now);
@@ -277,6 +285,6 @@ bool addon_ble_waiting(void)
 
     /* work that is due now: a look at the scan, a report the rate lets
        through, an on_state past its 100 ms. Work for later is addon_ble_due() */
-    return __atomic_load_n(&ble_recon, __ATOMIC_ACQUIRE) ||
+    return __atomic_load_n(&ble_recon, __ATOMIC_ACQUIRE) || addon_pick_waiting() ||
            (addon_ble_due(&due) && due <= addon_now_ms());
 }

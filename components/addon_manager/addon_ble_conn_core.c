@@ -61,8 +61,8 @@ int64_t addon_conn_lease_end_ms(int64_t up_ms, uint16_t lease_s)
     return up_ms + (int64_t)lease_s * 1000;
 }
 
-bool addon_conn_gate(bool perm, bool busy, int64_t last_ms, int64_t now_ms,
-                     uint32_t every_s, char *why, size_t n)
+bool addon_conn_gate(bool perm, bool busy, bool picking, int64_t last_ms,
+                     int64_t now_ms, uint32_t every_s, char *why, size_t n)
 {
     if (!perm)
     {
@@ -73,6 +73,14 @@ bool addon_conn_gate(bool perm, bool busy, int64_t last_ms, int64_t now_ms,
     if (busy)
     {
         snprintf(why, n, "this add-on has a connection already");
+        return false;
+    }
+
+    if (picking)
+    {
+        /* 2026-12-31: a central connect pauses the scan the settings page waits on */
+        snprintf(why, n, "not now, the settings page is looking for "
+                 "devices (at most 30 s)");
         return false;
     }
 
@@ -371,11 +379,40 @@ static int hexv(char c)
          : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
 }
 
-bool addon_conn_addr_parse(const char *text, uint8_t addr[6])
+/* the suffix of an address (2026-12-31): " public" or " random", any case */
+static bool suffix_parse(const char *s, int *type)
+{
+    static const char PUB[] = "public";
+    static const char RND[] = "random";
+    const char *word = (s[0] == 'p' || s[0] == 'P') ? PUB : RND;
+
+    for (int i = 0; i < 6; i++)
+    {
+        char c = s[i];
+
+        if (c >= 'A' && c <= 'Z')
+        {
+            c = (char)(c - 'A' + 'a');
+        }
+
+        if (c != word[i])
+        {
+            return false;
+        }
+    }
+
+    *type = (word == PUB) ? 0 : 1;
+    return s[6] == '\0';
+}
+
+bool addon_conn_addr_parse(const char *text, uint8_t addr[6], int *atype)
 {
     uint8_t tmp[6];
+    int type = -1;
+    size_t len = (text != NULL) ? strlen(text) : 0;
 
-    if (text == NULL || strlen(text) != 17)
+    if (len != 17 && !(len == 24 && text[17] == ' ' &&
+                       suffix_parse(text + 18, &type)))
     {
         return false;
     }
@@ -394,7 +431,20 @@ bool addon_conn_addr_parse(const char *text, uint8_t addr[6])
     }
 
     memcpy(addr, tmp, 6);
+
+    if (atype != NULL)
+    {
+        *atype = type;
+    }
+
     return true;
+}
+
+void addon_conn_msg_atype_conflict(char *out, size_t n, uint8_t addr_says)
+{
+    snprintf(out, n, "ble.connect: the address says %s but addr_type says %s",
+             addr_says == 1 ? "random" : "public",
+             addr_says == 1 ? "public" : "random");
 }
 
 bool addon_conn_atype_parse(const char *text, uint8_t *type)
