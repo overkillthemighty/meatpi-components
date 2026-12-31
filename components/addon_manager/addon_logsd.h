@@ -119,3 +119,9 @@ void addon_sd_account_remove(addon_sd_acct_t *a, uint32_t old_size);
 
 /** Bytes left of the quota (0 when over it). */
 uint32_t addon_sd_free(const addon_sd_acct_t *a, uint32_t quota_kb);
+
+/** The folder of add-on @p id on the card, "/sd/addons/<id>", into @p out.
+ *  false: @p id is not an add-on id (nothing is written) or @p cap is too
+ *  small. Only a valid id gives a path, so a delete can never reach
+ *  "/sd/addons" itself (2026-12-30; addon_sd_core.c). */
+bool addon_sd_folder_path(const char *id, char *out, size_t cap);

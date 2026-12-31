@@ -63,6 +63,10 @@ static usb_acm_gap_t s_gap;
 static volatile bool s_claimed;                 /* also read without it */
 static uint32_t s_writing;                      /* owner writes in flight */
 
+/* under s_lock (2026-12-30): the VID:PID the claim asked for, 0:0 = any */
+static uint16_t s_want_vid;
+static uint16_t s_want_pid;
+
 static volatile uint16_t s_vid;
 static volatile uint16_t s_pid;
 static volatile uint32_t s_attaches;
@@ -108,6 +112,22 @@ static bool owner_ok(const char *owner)
 static bool holds(const char *owner)
 {
     return s_claimed && owner != NULL && strcmp(s_owner, owner) == 0;
+}
+
+/* under s_lock (2026-12-30): the ids of the device last bound are the ones
+   the claim asked for (0:0: any). The ids are those of a device that is
+   there, or of one that has just gone (a detach), as in claim() */
+static bool ids_match(void)
+{
+    return usb_acm_ids_ok(true, s_vid, s_pid, s_want_vid, s_want_pid);
+}
+
+/* under s_lock: the device bound now is one the owner may talk to. A claim
+   for a VID:PID is not carried over to another device plugged in later */
+static bool bound_ok(void)
+{
+    return usb_acm_ids_ok(usb_acm_cli_connected(), s_vid, s_pid, s_want_vid,
+                          s_want_pid);
 }
 
 esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
@@ -156,6 +176,9 @@ esp_err_t usb_acm_cli_claim(const char *owner, const usb_acm_owner_t *ops,
     snprintf(s_owner, sizeof(s_owner), "%s", owner);
     s_ops = *ops;
     s_ctx = ctx;
+    s_want_vid = vid;                   /* 2026-12-30: kept, a swapped device is
+                                           checked against it */
+    s_want_pid = pid;
     usb_acm_gap_start(&s_gap, idle_ms, now_ms());
     s_claimed = true;
     xSemaphoreGive(s_lock);
@@ -220,19 +243,29 @@ bool usb_acm_cli_claimed_by(char *out, size_t len)
     return claimed;
 }
 
-static bool held_by(const char *owner)
+/* ESP_OK; ESP_ERR_INVALID_STATE: not the owner; ESP_ERR_NOT_FOUND: the
+   device bound is not the VID:PID it claimed (2026-12-30) */
+static esp_err_t held_by(const char *owner)
 {
-    bool ok;
+    esp_err_t err;
 
     if (s_lock == NULL)
     {
-        return false;
+        return ESP_ERR_INVALID_STATE;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    ok = holds(owner);
+    if (!holds(owner))
+    {
+        err = ESP_ERR_INVALID_STATE;
+    }
+    else
+    {
+        err = bound_ok() ? ESP_OK : ESP_ERR_NOT_FOUND;
+    }
+
     xSemaphoreGive(s_lock);
-    return ok;
+    return err;
 }
 
 esp_err_t usb_acm_cli_line(const char *owner, uint32_t baud, uint8_t bits,
@@ -248,9 +281,11 @@ esp_err_t usb_acm_cli_line(const char *owner, uint32_t baud, uint8_t bits,
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!held_by(owner))
+    esp_err_t held = held_by(owner);
+
+    if (held != ESP_OK)
     {
-        return ESP_ERR_INVALID_STATE;
+        return held;
     }
 
     lc.dwDTERate = baud;
@@ -287,10 +322,11 @@ esp_err_t usb_acm_cli_write(const char *owner, const uint8_t *data,
     /* counted in flight: a release waits for it (writes_drain) */
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    if (!holds(owner))
+    if (!holds(owner) || !bound_ok())
     {
+        err = holds(owner) ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_STATE;
         xSemaphoreGive(s_lock);
-        return ESP_ERR_INVALID_STATE;
+        return err;
     }
 
     s_writing++;
@@ -337,6 +373,15 @@ bool usb_acm_claim_rx(const uint8_t *data, int r, int64_t t_ms)
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
     if (!s_claimed)
+    {
+        xSemaphoreGive(s_lock);
+        return false;
+    }
+
+    /* 2026-12-30: another device than the one claimed (swapped in after the
+       claim): its bytes are not the owner's, the caller feeds them as if
+       there were no claim */
+    if (!bound_ok())
     {
         xSemaphoreGive(s_lock);
         return false;
@@ -390,7 +435,8 @@ void usb_acm_claim_attached(void)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    if (s_claimed)
+    /* 2026-12-30: a device that is not the VID:PID claimed is not announced */
+    if (s_claimed && ids_match())
     {
         usb_acm_gap_start(&s_gap, s_gap.idle_ms, now_ms());
 
@@ -412,7 +458,9 @@ void usb_acm_claim_detached(void)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
 
-    if (s_claimed && s_ops.detached != NULL)
+    /* the ids are still the device's that went; one never announced is not
+       announced gone (2026-12-30) */
+    if (s_claimed && s_ops.detached != NULL && ids_match())
     {
         s_ops.detached(s_ctx);
     }

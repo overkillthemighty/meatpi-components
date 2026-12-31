@@ -116,6 +116,12 @@ void addon_flag_parse(const char *text, size_t len, addon_flag_t *out);
  *  ADDON_REASON_NONE. */
 addon_reason_t addon_reason_from_name(const char *name);
 
+/** Does a stop for @p why count as a crash (2026-12-30)? false for
+ *  ADDON_REASON_NO_PSRAM: the start was refused for want of free PSRAM
+ *  before the add-on's code ran; it is tried again after 10 s but never
+ *  adds to auto_disable_crashes (addon_core.c). */
+bool addon_reason_is_crash(addon_reason_t why);
+
 /** "user" or "crashes" ("" for ADDON_OFF_NONE). */
 const char *addon_off_by_name(addon_off_by_t by);
 

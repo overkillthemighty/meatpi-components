@@ -351,3 +351,29 @@ void test_logger_sd_permission_names(void)
     TEST_ASSERT_EQUAL(ADDON_PERM_UNKNOWN, addon_perm_add(&p, "SD"));
     TEST_ASSERT_EQUAL(ADDON_PERM_UNKNOWN, addon_perm_add(&p, ""));
 }
+
+/* 2026-12-30: the folder an uninstall with settings=delete removes */
+void test_sd_folder_path(void)
+{
+    char out[40];
+    char tiny[12];
+
+    TEST_ASSERT_TRUE(addon_sd_folder_path("meshtastic", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("/sd/addons/meshtastic", out);
+
+    /* never "/sd/addons" itself, never a path out of it */
+    out[0] = 'x';
+    out[1] = '\0';
+    TEST_ASSERT_FALSE(addon_sd_folder_path("", out, sizeof(out)));
+    TEST_ASSERT_FALSE(addon_sd_folder_path(NULL, out, sizeof(out)));
+    TEST_ASSERT_FALSE(addon_sd_folder_path("..", out, sizeof(out)));
+    TEST_ASSERT_FALSE(addon_sd_folder_path("a/b", out, sizeof(out)));
+    TEST_ASSERT_FALSE(addon_sd_folder_path("../x", out, sizeof(out)));
+    TEST_ASSERT_FALSE(addon_sd_folder_path("A_b", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("x", out);                 /* untouched */
+
+    /* a buffer too small gives no path */
+    TEST_ASSERT_FALSE(addon_sd_folder_path("meshtastic", tiny, sizeof(tiny)));
+    TEST_ASSERT_TRUE(addon_sd_folder_path("ab", out, 14));
+    TEST_ASSERT_FALSE(addon_sd_folder_path("ab", out, 13));
+}

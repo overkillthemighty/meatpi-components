@@ -450,6 +450,21 @@ bridge_manager; production replaces it with a configured bridge.
   between (`test_claim_command_at_park_start_is_a_waiter_never_refused`,
   60 starts and ends with no pause).
 
+**How long a claim waits (2026-12-30, `obd_chip_wait.h`, pure).** The claim
+loop works in milliseconds. `obd_chip_claim()`, `obd_chip_txn_begin()` and
+`obd_chip_claim_monitor_yielding()` took their `TickType_t` as
+`timeout * portTICK_PERIOD_MS` in 32 bits, which wraps for a huge timeout:
+`portMAX_DELAY` timed out at once (no caller passes it today). Now
+`portMAX_DELAY` means wait for ever (`OBD_WAIT_FOREVER_MS`, `UINT32_MAX`),
+any other value is converted in 64 bits and cut one short of it. The
+deadline is no longer an absolute tick (`xTaskGetTickCount() >= deadline`,
+wrong when the counter wraps, 49.7 days at 1 ms): the elapsed ticks are
+compared (`obd_wait_over(start, now, span)`, unsigned, so a wrap in between
+does not matter; the span is at most half the counter's range). The claim
+loop's other answers are unchanged (`ESP_ERR_TIMEOUT`, or
+`ESP_ERR_INVALID_STATE` for an EXCLUSIVE holder, the park's monitor or
+restore).
+
 ## An app and the poller: how the chip changes hands (2026-11-25, GitHub issue #1078)
 
 An app on a bridge writes raw bytes; the firmware's requesters ask through
@@ -961,7 +976,7 @@ voltage at the connector) wakes the chip and no control unit of the car.
   the reset, the monitor's hold, the app that goes away, the silent app,
   the cap: `APP CHIP PASS`), the row and the page in the app repo's
   TESTING.md.
-- **Host (`host_test/`, 92 tests; six on a monitor that gives way,
+- **Host (`host_test/`, 96 tests; 2026-12-30 +4 in `test_claim_wait.c`: the tick-to-millisecond conversion, portMAX_DELAY as for ever, the wrap-safe elapsed compare and a claim of portMAX_DELAY that waits for a late holder; six on a monitor that gives way,
   `test_claim_park.c`, 2026-12-15: the park's monitor yields to a COMMAND
   that is counted, kept out until the restore is done and then let in, no
   second park claim while it holds, the chip free for the park after the

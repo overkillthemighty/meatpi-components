@@ -201,3 +201,10 @@ void addon_read_manifest(addon_slot_t *s);
 /** Recovery mode holds every loaded add-on (addon_list.c).
  *  @return true when it does. */
 bool addon_held_in_recovery(void);
+
+/** Remove /sd/addons/<id>/ with its files (2026-12-30; addon_sd.c): the
+ *  `sd` data of an uninstall with settings=delete. @p files gets the
+ *  files removed. ESP_OK, ESP_ERR_NOT_FOUND (it had none),
+ *  ESP_ERR_INVALID_STATE (the card is not mounted: the folder stays),
+ *  ESP_ERR_INVALID_ARG (not an id), ESP_FAIL. */
+esp_err_t addon_sd_drop_folder(const char *id, uint32_t *files);

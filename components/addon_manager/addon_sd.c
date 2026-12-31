@@ -467,3 +467,26 @@ const char *addon_sd_free_bytes(addon_slot_t *s, uint32_t *out)
     *out = (why == NULL) ? addon_sd_free(&s->sd, s->man.sd_kb) : 0;
     return done(s, t0, why);
 }
+
+/* 2026-12-30: an uninstall with settings=delete removes the folder too (a
+   later add-on of the same id with the `sd` permission would read it and
+   start with its quota used); the add-on is stopped, no call is in
+   flight. */
+esp_err_t addon_sd_drop_folder(const char *id, uint32_t *files)
+{
+    char dir[40];
+
+    *files = 0;
+
+    if (!addon_sd_folder_path(id, dir, sizeof(dir)))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (!external_storage_is_mounted())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return filesystem_delete_tree(dir, files);
+}

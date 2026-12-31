@@ -44,6 +44,7 @@ idf_component_register(
          "addon_list.c"
          "addon_events.c"
          "addon_uninstall.c"
+         "addon_kv_sync.c"
          "addon_disable.c"
          "addon_disable_core.c"
          "addon_restart.c"

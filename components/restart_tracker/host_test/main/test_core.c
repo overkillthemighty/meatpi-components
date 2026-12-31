@@ -306,10 +306,26 @@ static void hook_g(restart_tracker_planned_reason_t reason,
     (void)flags;
 }
 
+static void hook_h(restart_tracker_planned_reason_t reason,
+                   restart_tracker_source_t source, uint32_t flags)
+{
+    (void)reason;
+    (void)source;
+    (void)flags;
+}
+
+static void hook_i(restart_tracker_planned_reason_t reason,
+                   restart_tracker_source_t source, uint32_t flags)
+{
+    (void)reason;
+    (void)source;
+    (void)flags;
+}
+
 void test_hooks_full_table_refuses_one_more(void)
 {
     static const restart_tracker_pre_restart_fn ALL[] =
-        { hook_a, hook_b, hook_c, hook_d, hook_e, hook_f, hook_g };
+        { hook_a, hook_b, hook_c, hook_d, hook_e, hook_f, hook_g, hook_h, hook_i };
     rt_hooks_t h;
 
     /* one function more than the table holds */

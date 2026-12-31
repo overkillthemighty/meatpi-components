@@ -24,7 +24,8 @@
  * @file test_value.c
  * @brief setvalue() ttl rule (2026-12-16): 0 and the range, the clamp above
  *        86400, and the refusal of a negative with its exact sentence; the
- *        "autopid." prefix and the age arithmetic of value_age_s().
+ *        "autopid." prefix and the age arithmetic of value_age_s(); the rate
+ *        of setvalue() (2026-12-30).
  */
 #include <stdint.h>
 
@@ -100,4 +101,52 @@ void test_value_age_never_sampled(void)
     TEST_ASSERT_FALSE(se_value_age_s(0, 5000000, &a));
     TEST_ASSERT_FALSE(se_value_age_s(-1, 5000000, &a));
     TEST_ASSERT_EQUAL_DOUBLE(42, a); /* untouched on a refusal */
+}
+
+void test_value_setvalue_rate_limit(void)
+{
+    se_setvalue_rate_t st = { 0 };
+    bool warn = true;
+    char line[96];
+
+    /* 64 pass in a window; the 65th is refused and warns, the rest do not */
+    for (int i = 0; i < SE_SETVALUE_RATE_MAX; i++)
+    {
+        TEST_ASSERT_TRUE(se_setvalue_rate_ok(&st, 5000 + (uint32_t)i, &warn));
+        TEST_ASSERT_FALSE(warn);
+    }
+
+    TEST_ASSERT_FALSE(se_setvalue_rate_ok(&st, 5999, &warn));
+    TEST_ASSERT_TRUE(warn);
+    TEST_ASSERT_FALSE(se_setvalue_rate_ok(&st, 5999, &warn));
+    TEST_ASSERT_FALSE(warn);
+
+    /* the window is 1000 ms from its first call: a new one passes, and may
+       warn again */
+    TEST_ASSERT_TRUE(se_setvalue_rate_ok(&st, 6000, &warn));
+    TEST_ASSERT_EQUAL(1, st.n);
+
+    se_setvalue_limit_warning("SOC_BEST", line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("setvalue(SOC_BEST): too many calls (64 a "
+                             "second)", line);
+    se_setvalue_limit_warning("SOC_BEST", line, 12);
+    TEST_ASSERT_EQUAL_STRING("setvalue(SO", line);
+    se_setvalue_limit_warning("x", NULL, 0);            /* no crash */
+}
+
+void test_value_setvalue_rate_millis_wrap(void)
+{
+    se_setvalue_rate_t st = { 0 };
+    bool warn = false;
+    uint32_t t = 0xFFFFFF00u;       /* the counter wraps within the window */
+
+    for (int i = 0; i < SE_SETVALUE_RATE_MAX; i++)
+    {
+        TEST_ASSERT_TRUE(se_setvalue_rate_ok(&st, t + (uint32_t)i, &warn));
+    }
+
+    TEST_ASSERT_FALSE(se_setvalue_rate_ok(&st, t + 400, &warn));  /* past 0 */
+    TEST_ASSERT_TRUE(warn);
+    TEST_ASSERT_TRUE(se_setvalue_rate_ok(&st, t + 1000, &warn));
+    TEST_ASSERT_FALSE(warn);
 }

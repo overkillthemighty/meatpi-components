@@ -213,7 +213,7 @@ esp_err_t restart_tracker_mark_planned_restart(restart_tracker_planned_reason_t 
  * is accepted again (ESP_OK, kept once), a full table answers
  * ESP_ERR_NO_MEM, NULL ESP_ERR_INVALID_ARG.
  */
-#define RESTART_TRACKER_PRE_RESTART_HOOKS 6
+#define RESTART_TRACKER_PRE_RESTART_HOOKS 8   /* 6 until 2026-12-31 */
 typedef void (*restart_tracker_pre_restart_fn)(
     restart_tracker_planned_reason_t reason, restart_tracker_source_t source,
     uint32_t flags);

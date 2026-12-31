@@ -62,7 +62,7 @@ static void fill(addon_pub_t *p, int n)
     for (int i = 0; i < n; i++)
     {
         snprintf(nm, sizeof(nm), "n%d", i);
-        addon_pub_note(p, nm, fake_live);
+        addon_pub_note(p, nm, fake_live, NULL);
     }
 }
 
@@ -172,9 +172,9 @@ void test_publish_name_list(void)
     char n[16];
 
     memset(&p, 0, sizeof(p));
-    addon_pub_note(&p, "a", NULL);
-    addon_pub_note(&p, "b", NULL);
-    addon_pub_note(&p, "a", NULL);                        /* kept once */
+    addon_pub_note(&p, "a", NULL, NULL);
+    addon_pub_note(&p, "b", NULL, NULL);
+    addon_pub_note(&p, "a", NULL, NULL);                        /* kept once */
     TEST_ASSERT_EQUAL(2, p.n);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "a"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "c"));
@@ -189,7 +189,7 @@ void test_publish_name_list(void)
     for (int i = 0; i < ADDON_PUB_NAMES_MAX + 1; i++)
     {
         snprintf(n, sizeof(n), "n%d", i);
-        addon_pub_note(&p, n, NULL);
+        addon_pub_note(&p, n, NULL, NULL);
     }
 
     TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX, p.n);
@@ -199,7 +199,7 @@ void test_publish_name_list(void)
     TEST_ASSERT_TRUE(addon_pub_has(&p, n));
 
     /* a name of 32 characters is never on the list */
-    addon_pub_note(&p, "01234567890123456789012345678901", NULL);
+    addon_pub_note(&p, "01234567890123456789012345678901", NULL, NULL);
     TEST_ASSERT_FALSE(addon_pub_has(&p, "01234567890123456789012345678901"));
 }
 
@@ -211,9 +211,9 @@ void test_publish_clear_all_on_stop(void)
     s_n_cleared = 0;
     TEST_ASSERT_EQUAL(0, addon_pub_clear_all(&p, fake_clear));
 
-    addon_pub_note(&p, "freezer_a", NULL);
-    addon_pub_note(&p, "freezer_b", NULL);
-    addon_pub_note(&p, "gone", NULL);
+    addon_pub_note(&p, "freezer_a", NULL, NULL);
+    addon_pub_note(&p, "freezer_b", NULL, NULL);
+    addon_pub_note(&p, "gone", NULL, NULL);
     TEST_ASSERT_TRUE(addon_pub_forget(&p, "gone"));     /* unpublished */
     TEST_ASSERT_EQUAL(2, addon_pub_clear_all(&p, fake_clear));
     TEST_ASSERT_EQUAL(2, s_n_cleared);
@@ -251,7 +251,7 @@ void test_publish_note_prunes_gone_names(void)
     s_n_gone = 0;
     snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n3");
     snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n7");
-    addon_pub_note(&p, "new", fake_live);
+    addon_pub_note(&p, "new", fake_live, NULL);
     TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX - 1, p.n);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n0"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "n3"));
@@ -266,7 +266,7 @@ void test_publish_note_prunes_gone_names(void)
     /* nothing gone: the oldest drops, as before */
     fill(&p, ADDON_PUB_NAMES_MAX);
     s_n_gone = 0;
-    addon_pub_note(&p, "new", fake_live);
+    addon_pub_note(&p, "new", fake_live, NULL);
     TEST_ASSERT_EQUAL(ADDON_PUB_NAMES_MAX, p.n);
     TEST_ASSERT_FALSE(addon_pub_has(&p, "n0"));
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n1"));
@@ -276,7 +276,7 @@ void test_publish_note_prunes_gone_names(void)
     fill(&p, 3);
     s_n_gone = 1;
     snprintf(s_gone[0], ADDON_PUB_NAME_LEN, "n1");
-    addon_pub_note(&p, "x", fake_live);
+    addon_pub_note(&p, "x", fake_live, NULL);
     TEST_ASSERT_EQUAL(4, p.n);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "n1"));
     s_n_gone = 0;
@@ -288,7 +288,7 @@ void test_publish_unpublish_refusal(void)
     char line[160];
 
     memset(&p, 0, sizeof(p));
-    addon_pub_note(&p, "mine", NULL);
+    addon_pub_note(&p, "mine", NULL, NULL);
     TEST_ASSERT_TRUE(addon_pub_has(&p, "mine"));
     TEST_ASSERT_FALSE(addon_pub_has(&p, "theirs"));    /* refused */
 
@@ -402,4 +402,52 @@ void test_publish_unpublish_refusal_limited(void)
         &p, 70000, "0123456789012345678901234567890123456789", line,
         sizeof(line)));
     TEST_ASSERT_TRUE(strlen(line) < 128);
+}
+
+/* 2026-12-30: the live oldest name dropped from a full list is cleared */
+void test_publish_note_clears_dropped_name(void)
+{
+    addon_pub_t p;
+    char last[16];
+
+    /* nothing gone: n0 drops and goes through the callback, and only it */
+    fill(&p, ADDON_PUB_NAMES_MAX);
+    s_n_gone = 0;
+    s_n_cleared = 0;
+    addon_pub_note(&p, "new", fake_live, fake_clear);
+    TEST_ASSERT_EQUAL(1, s_n_cleared);
+    TEST_ASSERT_EQUAL_STRING("n0", s_cleared[0]);
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "n0"));
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "new"));
+
+    /* again: the next oldest */
+    addon_pub_note(&p, "newer", fake_live, fake_clear);
+    TEST_ASSERT_EQUAL(2, s_n_cleared);
+    TEST_ASSERT_EQUAL_STRING("n1", s_cleared[1]);
+
+    /* a name pruned because it is gone already is not cleared again */
+    fill(&p, ADDON_PUB_NAMES_MAX);
+    s_n_gone = 0;
+    snprintf(s_gone[s_n_gone++], ADDON_PUB_NAME_LEN, "n5");
+    s_n_cleared = 0;
+    addon_pub_note(&p, "new", fake_live, fake_clear);
+    TEST_ASSERT_EQUAL(0, s_n_cleared);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n0"));
+    s_n_gone = 0;
+
+    /* room in the list, or a name already on it: nothing is cleared */
+    fill(&p, 3);
+    addon_pub_note(&p, "x", fake_live, fake_clear);
+    addon_pub_note(&p, "n1", fake_live, fake_clear);
+    TEST_ASSERT_EQUAL(0, s_n_cleared);
+
+    /* full, a name already there: no drop; a NULL callback only drops */
+    fill(&p, ADDON_PUB_NAMES_MAX);
+    snprintf(last, sizeof(last), "n%d", ADDON_PUB_NAMES_MAX - 1);
+    addon_pub_note(&p, last, fake_live, fake_clear);
+    TEST_ASSERT_EQUAL(0, s_n_cleared);
+    TEST_ASSERT_TRUE(addon_pub_has(&p, "n0"));
+    addon_pub_note(&p, "new", fake_live, NULL);
+    TEST_ASSERT_FALSE(addon_pub_has(&p, "n0"));
+    TEST_ASSERT_EQUAL(0, s_n_cleared);
 }

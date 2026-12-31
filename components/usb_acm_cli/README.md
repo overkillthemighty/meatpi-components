@@ -170,6 +170,25 @@ or the CP210x back-end's `usb_acm_cli_cp210x_line()`), and the reads and
 writes are the port's. CH34x, FTDI and PL2303 would each be one more
 back-end in the same shape, not enabled.
 
+**A claim for a VID:PID stays with that device (2026-12-30).** The claim
+keeps the `vid`:`pid` it asked for (0:0: any device, as before). A device
+bound after the claim that is not it (another dongle plugged in, a hub
+swap) is not the owner's: its attach is not announced (`attached` is not
+called), its bytes go to the NMEA reader and the console as if nothing were
+claimed, and `usb_acm_cli_write()` and `usb_acm_cli_line()` answer
+`ESP_ERR_NOT_FOUND` (the same word `usb_acm_cli_claim()` uses for another
+device) while it is bound. When the claimed device comes back, `attached` is
+called and the owner is served again. The detach of a device that was never
+announced is not announced either. The rule is `usb_acm_ids_ok()`
+(`usb_acm_claim_core.c`, pure, tested by `test_claim_ids_after_swap`); the
+checks sit under the claim's lock in `usb_acm_cli_claim.c`.
+
+**Stop and start with a claim (2026-12-30).** `usb_acm_cli_stop()` parks the
+reader but keeps a claim; `usb_acm_cli_start()` now starts the reader again
+when a claim exists, also with `gps` and `console` both off (before, the
+owner got no bytes until the next attach). Not host-testable (FreeRTOS
+glue).
+
 ## Files
 
 `usb_acm_cli.c` (the host glue, the port, the RX task),
@@ -203,7 +222,7 @@ heap.
 
 ## Testing
 
-Host suite (`host_test/`, 23 tests; unchanged 2026-12-15, the usb events are glue over `event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 24 tests; 2026-12-30 +1, `test_claim_ids_after_swap`; the usb events are glue over `event_manager_status_changed()`, a hint, tested in event_manager): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with

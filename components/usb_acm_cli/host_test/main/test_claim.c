@@ -169,3 +169,32 @@ void test_claim_ids(void)
     TEST_ASSERT_FALSE(usb_acm_ids_ok(false, 0x10c4, 0xea60, 0x10c4, 0xea60));
     TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x303a, 0x1001, 0x10c4, 0));
 }
+
+/* 2026-12-30: the claim keeps the VID:PID it asked for and the same rule
+   (usb_acm_ids_ok) is asked of every device bound later: attached() of the
+   owner, its bytes, its writes and its line() */
+void test_claim_ids_after_swap(void)
+{
+    const uint16_t wv = 0x10c4;
+    const uint16_t wp = 0xea60;
+
+    /* the claimed device is there: owner served */
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0xea60, wv, wp));
+    /* swapped for another chip: attached() skipped, bytes not the owner's,
+       writes and line() refused */
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x303a, 0x1001, wv, wp));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x10c4, 0xea70, wv, wp));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x0000, 0x0000, wv, wp));
+    /* gone: nothing to write to */
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(false, 0x10c4, 0xea60, wv, wp));
+    /* the claimed one comes back: served again */
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0xea60, wv, wp));
+
+    /* a claim of any device (0:0) follows every swap */
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x303a, 0x1001, 0, 0));
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0xea60, 0, 0));
+
+    /* a zero half is a real id: VID 0x10c4, PID 0 is not 0x10c4:0xea60 */
+    TEST_ASSERT_TRUE(usb_acm_ids_ok(true, 0x10c4, 0x0000, 0x10c4, 0));
+    TEST_ASSERT_FALSE(usb_acm_ids_ok(true, 0x10c4, 0xea60, 0x10c4, 0));
+}

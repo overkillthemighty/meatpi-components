@@ -26,6 +26,7 @@
  *        part (2026-12-16).
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "script_engine_value_core.h"
@@ -65,4 +66,38 @@ bool se_value_age_s(int64_t ts_us, int64_t now_us, double *out)
 
     *out = (ms < 0) ? 0.0 : (double)ms / 1000.0;
     return true;
+}
+
+bool se_setvalue_rate_ok(se_setvalue_rate_t *st, uint32_t now_ms, bool *warn)
+{
+    /* unsigned difference: a wrap of the millisecond counter is harmless */
+    if (!st->open ||
+        (uint32_t)(now_ms - st->start_ms) >= SE_SETVALUE_RATE_WINDOW_MS)
+    {
+        st->open = true;
+        st->start_ms = now_ms;
+        st->n = 0;
+        st->warned = false;
+    }
+
+    *warn = false;
+
+    if (st->n >= SE_SETVALUE_RATE_MAX)
+    {
+        *warn = !st->warned;
+        st->warned = true;
+        return false;
+    }
+
+    st->n++;
+    return true;
+}
+
+void se_setvalue_limit_warning(const char *name, char *out, size_t len)
+{
+    if (out != NULL && len > 0)
+    {
+        snprintf(out, len, "setvalue(%s): too many calls (%d a second)", name,
+                 SE_SETVALUE_RATE_MAX);
+    }
 }

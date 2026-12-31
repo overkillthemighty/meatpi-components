@@ -334,6 +334,7 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     s_io_us = 0;
     s_waits_us = 0;
     s_starved = false;
+    addon_bind_log_reset();             /* 2026-12-30: log() nesting */
 
     s_run0_us = own_run_us();
 
@@ -434,7 +435,8 @@ addon_reason_t addon_vm_start(addon_slot_t *s, const char *src, size_t len)
     {
         snprintf(s->detail, sizeof(s->detail), "there is not enough PSRAM "
                  "free to start it");
-        return ADDON_REASON_OOM;
+        /* 2026-12-30: its code did not run: not an OOM crash */
+        return ADDON_REASON_NO_PSRAM;
     }
 
     memset(&s->mem, 0, sizeof(s->mem));

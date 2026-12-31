@@ -471,8 +471,7 @@ void addon_vm_install_hooks(void *task);
 addon_reason_t addon_vm_start(addon_slot_t *s, const char *src, size_t len);
 addon_reason_t addon_vm_timer(addon_slot_t *s, const addon_timer_t *t);
 
-/** Delete the VM and its timers. @return the bytes it left behind (a
- *  leak: the meter is set back to 0). */
+/** Delete the VM and its timers. @return the bytes it left behind (a leak). */
 size_t addon_vm_stop(addon_slot_t *s);
 
 /** The add-on whose VM runs now (NULL outside a call). */
@@ -494,6 +493,7 @@ addon_reason_t addon_vm_call(addon_slot_t *s, addon_vm_fn fn, void *arg);
 /* addon_bind.c: the add-on's bindings, inside a protected call */
 void addon_bind_register(struct bvm *vm);
 void addon_bind_forget_timer(struct bvm *vm, uint32_t id);
+void addon_bind_log_reset(void);    /* each VM call's start (2026-12-30) */
 extern const char ADDON_CB_MAP[];
 
 /** A W line of a binding, "<id>: <what>", ADDON_WARN_MAX a run of the

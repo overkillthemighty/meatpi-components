@@ -63,6 +63,7 @@
 
 #include "obd_chip_private.h"
 #include "obd_chip_yield.h"
+#include "obd_chip_wait.h"
 
 static const char *TAG = "obd_chip";
 
@@ -102,7 +103,11 @@ static void claim_take(int type, TaskHandle_t self, bool yields)
    same step that takes it (obd_chip_claim_monitor_yielding) */
 static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
 {
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    /* 2026-12-30: elapsed ticks, not an absolute deadline (a wrap of the tick
+       counter), and portMAX_DELAY waits for ever (obd_chip_wait.h) */
+    TickType_t start = xTaskGetTickCount();
+    TickType_t span = obd_ms_to_span(timeout_ms);
+    bool forever = (timeout_ms == OBD_WAIT_FOREVER_MS);
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
     esp_err_t result;
     bool waiting = false;
@@ -180,7 +185,7 @@ static esp_err_t claim_wait(int type, uint32_t timeout_ms, bool yields)
             break;
         }
 
-        if (xTaskGetTickCount() >= deadline)
+        if (!forever && obd_wait_over(start, xTaskGetTickCount(), span))
         {
             /* "busy" for every wait that ended on the park (2026-12-15):
                its monitor still held, or its restore under way */
@@ -270,7 +275,7 @@ int obd_core_claim_state(void)
 esp_err_t obd_chip_claim(obd_claim_t type, TickType_t timeout)
 {
     return obd_core_claim((int)type + 1 /* CLAIM_NONE offset */,
-                          timeout * portTICK_PERIOD_MS);
+                          obd_ticks_to_ms(timeout));
 }
 
 esp_err_t obd_chip_release(void)
@@ -296,7 +301,7 @@ esp_err_t obd_chip_txn_begin(TickType_t timeout)
     /* take the COMMAND claim as a normal requester (no txn owner yet), then
        become the owner: nested obd_chip_request() calls skip claim/release */
     esp_err_t err = obd_core_claim(CLAIM_COMMAND,
-                                   timeout * portTICK_PERIOD_MS);
+                                   obd_ticks_to_ms(timeout));
 
     if (err != ESP_OK)
     {
@@ -336,7 +341,7 @@ void obd_chip_txn_end(void)
 
 esp_err_t obd_chip_claim_monitor_yielding(TickType_t timeout)
 {
-    return claim_wait(CLAIM_MONITOR, timeout * portTICK_PERIOD_MS, true);
+    return claim_wait(CLAIM_MONITOR, obd_ticks_to_ms(timeout), true);
 }
 
 bool obd_chip_command_held(void)

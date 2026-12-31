@@ -29,6 +29,7 @@
  */
 #include "addon_manager_private.h"
 
+#include <stdio.h>
 #include <string.h>
 
 bool addon_sd_name_ok(const char *name)
@@ -112,4 +113,17 @@ uint32_t addon_sd_free(const addon_sd_acct_t *a, uint32_t quota_kb)
     uint64_t quota = (uint64_t)quota_kb * 1024u;
 
     return (a->used >= quota) ? 0 : (uint32_t)(quota - a->used);
+}
+
+/* 2026-12-30: the folder an uninstall with settings=delete removes */
+bool addon_sd_folder_path(const char *id, char *out, size_t cap)
+{
+    if (id == NULL || !addon_id_ok(id))
+    {
+        return false;
+    }
+
+    int n = snprintf(out, cap, "/sd/addons/%s", id);
+
+    return n > 0 && (size_t)n < cap;
 }

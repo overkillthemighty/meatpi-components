@@ -104,7 +104,8 @@ static void remove_at(addon_pub_t *p, int i)
     p->n--;
 }
 
-void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live)
+void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live,
+                    addon_pub_clear_fn dropped)
 {
     if (find(p, name) >= 0 || strlen(name) >= ADDON_PUB_NAME_LEN)
     {
@@ -124,6 +125,12 @@ void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live)
 
     if (p->n >= ADDON_PUB_NAMES_MAX)
     {
+        /* 2026-12-30: still live: its value goes with its place in the list */
+        if (dropped != NULL)
+        {
+            (void)dropped(p->name[0]);
+        }
+
         remove_at(p, 0);
     }
 

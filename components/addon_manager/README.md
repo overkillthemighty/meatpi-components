@@ -156,7 +156,7 @@ for each but statuses, where both are 8.
 
 | Binding | What |
 |---|---|
-| `log(...)`, `print(...)` | one I line, `<id>: <the values>` |
+| `log(...)`, `print(...)` | one I line, `<id>: <the values>`. 2026-12-30: a `tostring()` of the add-on that calls `log()` again (from `log()` converting an argument) writes its own line, cut at 80 characters and marked `(nested)`; one nested deeper is dropped and counted on the next outer line (`(N nested log calls dropped)`), so the outer line stays whole |
 | `millis()` | ms since boot |
 | `every(ms, fn)` → id | `fn()` every `ms` (100 ms to a day) |
 | `after(ms, fn)` → id | `fn()` once, `ms` from now (0 to a day) |
@@ -266,7 +266,9 @@ callbacks, at most once per 60 s with the changes in between coalesced
 (10 s until 2026-12-30; a set that leaves the text as it was is no
 change), and at once when the add-on stops (a crash, sleep). A write that
 fails is tried again 60 s later; one that fails at the stop loses that
-change.
+change. Before a planned restart (2026-12-31) a pre-restart hook
+(`addon_kv_sync.c`) has `addon_run` write every changed store at once and
+waits for it, a second at most, so a restart does not lose the last minute.
 
 **`logger` and `sd` (2026-12-18).** Two permissions, and `memory()` above
 (always allowed).
@@ -353,15 +355,18 @@ Ownership: the names are one pool shared with scripts (owner SCRIPT), as
 many as the autopid setting `script_values_max` allows (default 18, at
 most 64). The slot keeps the names an add-on published (up to 64, PSRAM, made at the
 first call); when it stops, crashes or is disabled, `addon_run` clears each
-with `autopid_clear_script_value()` (so HA sees them unavailable at once,
-not after the TTL) and frees the list. A name a script has meanwhile set
-again belongs to the last setter: it is cleared too, and a script that keeps
-calling `setvalue()` sets it back. If more than 18 different names pass
+with `autopid_clear_addon_value()` (so HA sees them unavailable at once,
+not after the TTL) and frees the list. A name a script or another add-on has
+meanwhile set again belongs to the last setter and is left alone (since
+2026-12-30; before, it was cleared too). If more than 18 different names pass
 through one run, a full list first drops the names that are no longer in the
 table (expired by their TTL, or cleared by a script: asked with
 `autopid_get_value()`); only when none is gone does the oldest leave the
-list, and a live one that leaves is not cleared at the stop: it ends by its
-TTL.
+list. 2026-12-30: that live name is cleared in the table at once (before, its
+value sat there until its TTL, up to a day, and the add-on's `unpublish()` of
+it was refused as not its own). `unpublish()`, the drop and the stop all go
+through `autopid_clear_addon_value(addon_id, name)`, which clears only the
+add-on's own value.
 
 **The serial port** (`serial` or `serial:VID:PID`; `addon_serial.c`,
 `addon_bind_serial.c`), taken through usb_acm_cli's claim (its README),
@@ -728,7 +733,7 @@ caches start empty.
 | CPU share | the callbacks' own time (above) in a 10 s window, judged at each callback | stopped, `cpu` |
 | an error the add-on did not catch | | stopped, `exception`, with Berry's message |
 | memory left behind | the meter after the VM is deleted | a W line; the meter starts at 0 again |
-| PSRAM free at its start | its cap plus 256 KB must be free | stopped, `oom` |
+| PSRAM free at its start | its cap plus 256 KB must be free | 2026-12-30: stopped, `no_psram` (detail `there is not enough PSRAM free to start it`), tried again after 10 s like a crash but **not counted** toward `auto_disable_crashes` or the 3-in-10-minutes limit: its code never ran, and a moment of low memory must not disable it for good |
 
 Each start is an I line: `<id> <version> running (<n> of <cap> KB of
 PSRAM, <size> bytes compiled in <ms> ms)`.
@@ -792,7 +797,7 @@ is the API; the install of a `.wca` package is below (2026-12-29).
 
 | Route | Answer |
 |---|---|
-| `DELETE /api/addons/<id>?settings=keep\|delete` | uninstall. `200 {"removed":"<id>","settings":"kept"\|"deleted"}` |
+| `DELETE /api/addons/<id>?settings=keep\|delete` | uninstall. `200 {"removed":"<id>","settings":"kept"\|"deleted"}`. 2026-12-30: with `delete` the add-on's folder on the SD card, `/sd/addons/<id>/` (the `sd` permission), goes too; `keep` leaves it ("keep my data"). With `delete` and no card mounted the folder stays, the log says so and the answer has `"sd":"not_mounted"` |
 | `DELETE /api/addons/<id>/settings` | remove the saved settings section. `200 {"removed":"<id>","settings":"deleted"}` |
 | `GET /api/addons` | gains `"leftover_settings":[{"id":"old","bytes":142}]` |
 
@@ -801,13 +806,13 @@ The refusals, word for word (a JSON `{"error": ...}`):
 - `400` `id must be 1 to 15 of a-z, 0-9 and _`;
 - `404` `no add-on with this id`: no loaded add-on and no folder `/data/addons/<id>/`; `404` `no saved settings for this add-on` (the settings route); `404` `no such route` for any other path under `/api/addons/`;
 - `409` `the add-on is installed: uninstall it before deleting its settings` (the settings route, for any add-on that is not `removed`); `409` while another uninstall is stopping an add-on;
-- `500` when it did not stop in 5 s, or its files or its settings could not be removed (the sentence says which and ends with what to do: `try again`, or delete the saved settings from the list).
+- `500` when it did not stop in 5 s, or its files or its settings could not be removed (the sentence says which and ends with what to do: `try again`, or delete the saved settings from the list); 2026-12-30: `the add-on was uninstalled, but its folder on the SD card could not be removed: remove /sd/addons/<id> from the card` (`delete` only).
 
 **Uninstall** stops the add-on on the `addon_run` task (the stop path of a
 sleep: its serial port, statuses, VM, timers and store are given back; the
 store is written first), then removes `/data/addons/<id>/` with every file
 (`filesystem_delete_tree`, through the flash worker like every `/data`
-write), then with `delete` its section. The add-on's registrations
+write), then with `delete` its section and (2026-12-30) its folder on the SD card, `/sd/addons/<id>/` (`filesystem_delete_tree`; a later add-on of the same id with the `sd` permission would otherwise find the files and start with its quota used). The add-on's registrations
 (statuses, actions, values, its settings descriptor) are init-time and stay
 until the next restart: its slot reads `state: "removed"` (and takes one of
 the 8 slots) until then, and its settings section, if kept, is a leftover
@@ -1421,7 +1426,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (226 tests, under AddressSanitizer and
+`host_test/` (229 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1715,3 +1720,5 @@ with the check at the manifest's end: a mismatch stops it after `manifest.json`,
 `addon_wca_from_check()` (`want_from`, checked under the folder lock in `place()`): no options or no `want_from` check nothing; the version the update started from, or none for a new install, passes; a manual install, an uninstall, a new install and a downgrade in between each refuse with `the add-on changed while the update was fetched (it was X, it is now Y)`, 409, `none` for no folder. `by_device` logs the install via the device (the update job) instead of via HTTP; `addon_manager_install_busy()` is the restart hold's question. Glue, device.
 `addon_manager_firmware_ok()` (2 tests): a bare `min_fw` against beta builds, a release, a higher number, the strict pre-release order, a git-describe tail; NULL, empty, a `>=` form, `6.0`, `rc.1`, a NULL or unparsable running version and a `min_fw` over 47 characters.
 The staging, the swap, the folder lock and the audit record are glue and run on the device.
+
+Stability fixes (2026-12-30, 3 tests: `test_publish_note_clears_dropped_name` in `test_publish.c`, `test_disable_no_psram_reason` in `test_disable.c`, `test_sd_folder_path` in `test_logsd.c`; 226 to 229): a full list's dropped live name is passed to the clear callback, and only that one (not a name pruned because it is gone already, not when there is room, not for a name already on the list, not with a NULL callback); the reason `no_psram` (its name, the way back from the name, `addon_reason_is_crash()` false for it and true for `oom`, `exception`, `timeout`, `cpu`); the SD folder path of an uninstall (`/sd/addons/<id>`, nothing for an empty, NULL, `..`, `a/b`, `../x` or upper-case id, and nothing for a buffer that is too small, so a delete can never reach `/sd/addons` itself). The glue (the uninstall's SD removal and its `sd` answer, the nested `log()` guard, the retry without a count in `addon_crash.c`) runs on the device; the PC harness (62 of 62 tests) has a stand-in for `filesystem_delete_tree`.

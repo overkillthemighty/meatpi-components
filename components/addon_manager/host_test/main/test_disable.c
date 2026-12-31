@@ -268,7 +268,7 @@ void test_disable_reason_names(void)
     TEST_ASSERT_EQUAL(ADDON_REASON_NONE, addon_reason_from_name(""));
     TEST_ASSERT_EQUAL(ADDON_REASON_NONE, addon_reason_from_name("Exception"));
 
-    for (int r = ADDON_REASON_MANIFEST; r <= ADDON_REASON_RECOVERY; r++)
+    for (int r = ADDON_REASON_MANIFEST; r <= ADDON_REASON_NO_PSRAM; r++)
     {
         TEST_ASSERT_EQUAL(r, addon_reason_from_name(
                                  addon_reason_name((addon_reason_t)r)));
@@ -576,4 +576,18 @@ void test_disable_state_names(void)
     TEST_ASSERT_EQUAL_STRING("disabled", addon_state_name(ADDON_STATE_DISABLED));
     TEST_ASSERT_EQUAL_STRING("skipped", addon_state_name(ADDON_STATE_SKIPPED));
     TEST_ASSERT_EQUAL_STRING("enabled", addon_state_name(ADDON_STATE_ENABLED));
+}
+
+/* 2026-12-30: a start refused for want of PSRAM is no crash */
+void test_disable_no_psram_reason(void)
+{
+    TEST_ASSERT_EQUAL_STRING("no_psram", addon_reason_name(ADDON_REASON_NO_PSRAM));
+    TEST_ASSERT_EQUAL(ADDON_REASON_NO_PSRAM, addon_reason_from_name("no_psram"));
+    TEST_ASSERT_EQUAL(ADDON_REASON_NONE, addon_reason_from_name("no_psram "));
+
+    TEST_ASSERT_FALSE(addon_reason_is_crash(ADDON_REASON_NO_PSRAM));
+    TEST_ASSERT_TRUE(addon_reason_is_crash(ADDON_REASON_OOM));
+    TEST_ASSERT_TRUE(addon_reason_is_crash(ADDON_REASON_EXCEPTION));
+    TEST_ASSERT_TRUE(addon_reason_is_crash(ADDON_REASON_TIMEOUT));
+    TEST_ASSERT_TRUE(addon_reason_is_crash(ADDON_REASON_CPU));
 }

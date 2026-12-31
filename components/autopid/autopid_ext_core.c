@@ -144,7 +144,13 @@ int ap_ext_table_put(ap_ext_slot_t *t, int n, int cap, const char *name,
         }
     }
 
-    bool changed = !(ap_ext_live(&t[slot], now_us) && t[slot].value == value);
+    bool was_live = ap_ext_live(&t[slot], now_us);
+    bool changed = !(was_live && t[slot].value == value);
+
+    if (!was_live)
+    {
+        memset(&t[slot], 0, sizeof(t[slot])); /* a new life: no old marks */
+    }
 
     strlcpy(t[slot].name, name, sizeof(t[slot].name));
     strlcpy(t[slot].unit, unit != NULL ? unit : "", sizeof(t[slot].unit));
@@ -179,4 +185,81 @@ int ap_ext_table_clear(ap_ext_slot_t *t, int n, const char *name,
 
     memset(&t[slot], 0, sizeof(t[slot]));
     return 0;
+}
+
+int ap_ext_table_clear_from(ap_ext_slot_t *t, int n, const char *name,
+                            int64_t now_us, const char *from)
+{
+    int slot = ap_ext_table_find(t, n, name, now_us);
+
+    if (slot < 0)
+    {
+        return AP_EXT_ERR_NOTFOUND;
+    }
+
+    if (t[slot].owner != AP_EXT_OWNER_SCRIPT)
+    {
+        return AP_EXT_ERR_OWNED;
+    }
+
+    const char *have = t[slot].from;
+    bool script = (from[0] == '\0' || strcmp(from, "script") == 0);
+    bool mine = script ? (have[0] == '\0' || strcmp(have, "script") == 0)
+                       : strcmp(have, from) == 0;
+
+    if (!mine)
+    {
+        return AP_EXT_ERR_OTHER;
+    }
+
+    memset(&t[slot], 0, sizeof(t[slot]));
+    return 0;
+}
+
+int ap_ext_table_drop_if(ap_ext_slot_t *t, int n, int64_t now_us,
+                         bool (*pred)(const char *name, void *ctx), void *ctx)
+{
+    int dropped = 0;
+
+    for (int i = 0; i < n; i++)
+    {
+        if (ap_ext_live(&t[i], now_us) && t[i].owner == AP_EXT_OWNER_SCRIPT &&
+            pred(t[i].name, ctx))
+        {
+            memset(&t[i], 0, sizeof(t[i]));
+            dropped++;
+        }
+    }
+
+    return dropped;
+}
+
+void ap_ext_table_notify(ap_ext_slot_t *s, double value, bool changed,
+                         int64_t now_us, int64_t min_event_us,
+                         ap_ext_notify_t *out)
+{
+    out->changed = changed;
+
+    if (s->owner != AP_EXT_OWNER_SCRIPT)
+    {
+        out->sink = true;
+        out->event = changed;
+        return;
+    }
+
+    out->sink = changed || now_us - s->sink_us >= AP_EXT_SINK_REPEAT_US;
+    out->event = !s->evented ||
+                 (value != s->event_val && now_us - s->event_us >= min_event_us);
+
+    if (out->sink)
+    {
+        s->sink_us = now_us;
+    }
+
+    if (out->event)
+    {
+        s->evented = true;
+        s->event_us = now_us;
+        s->event_val = value;
+    }
 }

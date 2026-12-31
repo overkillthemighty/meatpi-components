@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -70,6 +71,8 @@ static uint32_t s_gen;
 
 static ap_ext_slot_t s_ext[AP_MAX_EXTERNAL] EXT_RAM_BSS_ATTR;
 
+static const char *const TAG = "autopid";
+
 void ap_cache_init(void)
 {
     if (s_lock == NULL)
@@ -93,7 +96,7 @@ void ap_cache_clear(uint32_t gen)
 
 int ap_ext_put(const char *name, const char *unit, double value,
                uint8_t owner, int64_t ttl_us, const char *from,
-               bool *out_changed)
+               ap_ext_notify_t *out)
 {
     if (name == NULL || name[0] == '\0')
     {
@@ -102,22 +105,34 @@ int ap_ext_put(const char *name, const char *unit, double value,
 
     int64_t now = esp_timer_get_time();
 
+    bool changed = false;
+
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int slot = ap_ext_table_put(s_ext, AP_MAX_EXTERNAL,
                                 ap_settings_script_values_max(), name, unit,
-                                value, owner, ttl_us, now, out_changed);
+                                value, owner, ttl_us, now, &changed);
 
     if (slot >= 0)
     {
         strlcpy(s_ext[slot].from, from != NULL ? from : "",
                 sizeof(s_ext[slot].from));
+        /* 2026-12-30: what the put owes the sink and the event */
+        ap_ext_notify_t n;
+
+        ap_ext_table_notify(&s_ext[slot], value, changed, now,
+                            (int64_t)ap_core_min_event_interval_ms() * 1000, &n);
+
+        if (out != NULL)
+        {
+            *out = n;
+        }
     }
 
     xSemaphoreGive(s_lock);
     return slot;
 }
 
-int ap_ext_clear(const char *name)
+int ap_ext_clear_from(const char *name, const char *from)
 {
     if (name == NULL)
     {
@@ -127,9 +142,44 @@ int ap_ext_clear(const char *name)
     int64_t now = esp_timer_get_time();
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    int rc = ap_ext_table_clear(s_ext, AP_MAX_EXTERNAL, name, now);
+    int rc = ap_ext_table_clear_from(s_ext, AP_MAX_EXTERNAL, name, now,
+                                     from != NULL ? from : "");
     xSemaphoreGive(s_lock);
     return rc;
+}
+
+static bool is_cfg_name(const char *name, void *ctx)
+{
+    if (ap_cache_find((const ap_config_t *)ctx, name) < 0)
+    {
+        return false;
+    }
+
+    ESP_LOGW(TAG, "script value %s dropped: it is now a configured parameter",
+             name);
+    return true;
+}
+
+/* 2026-12-30: new tables may name a parameter a script or add-on already
+ * holds a value under; the stale value would ride beside the polled one and
+ * could not be refreshed (set refuses the name). */
+int ap_ext_drop_shadowed(const ap_config_t *cfg)
+{
+    int64_t now = esp_timer_get_time();
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int n = ap_ext_table_drop_if(s_ext, AP_MAX_EXTERNAL, now, is_cfg_name,
+                                 (void *)cfg);
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
+/* a script value under the name of a configured parameter (set between the
+ * check and the put, or left from before): the polled value wins */
+static bool shadowed(const ap_config_t *cfg, int i)
+{
+    return s_ext[i].owner == AP_EXT_OWNER_SCRIPT &&
+           ap_cache_find(cfg, s_ext[i].name) >= 0;
 }
 
 bool ap_ext_get(const char *name, double *value, int64_t *ts_us)
@@ -241,7 +291,7 @@ cJSON *ap_cache_snapshot(const ap_config_t *cfg)
 
     for (int i = 0; i < AP_MAX_EXTERNAL; i++)
     {
-        if (ap_ext_live(&s_ext[i], now))
+        if (ap_ext_live(&s_ext[i], now) && !shadowed(cfg, i))
         {
             cJSON_AddNumberToObject(out, s_ext[i].name, s_ext[i].value);
         }
@@ -294,7 +344,7 @@ cJSON *ap_cache_detail(const ap_config_t *cfg)
 
     for (int i = 0; i < AP_MAX_EXTERNAL; i++)
     {
-        if (!ap_ext_live(&s_ext[i], now))
+        if (!ap_ext_live(&s_ext[i], now) || shadowed(cfg, i))
         {
             continue;
         }

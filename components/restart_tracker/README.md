@@ -77,8 +77,9 @@ broker connected; IDF's own shutdown-handler table holds five entries and is
 full on this firmware, hence a table of our own). A hook must return within
 a second or two and may be called from a PSRAM-stack task, so a flash write
 inside it runs on an internal-stack helper. The table is bounded
-(`RESTART_TRACKER_PRE_RESTART_HOOKS`, 6 since 2026-12-04: three are
-taken, and the firmware raises its `registry_headroom` fault when fewer
+(`RESTART_TRACKER_PRE_RESTART_HOOKS`, 8 since 2026-12-31, 6 before: five
+are taken (fw_update, mqtt_manager, security_log, the txlog, addon_manager's
+store flush), and the firmware raises its `registry_headroom` fault when fewer
 than two slots of a table are free), filled at boot from the main
 task; `restart_tracker_hooks_capacity()` exposes its occupancy on the
 `WICAN CAPS` boot line and in `/api/status.health.caps` (`rt_hooks`). The

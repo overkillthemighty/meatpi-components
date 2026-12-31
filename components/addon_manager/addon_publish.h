@@ -90,11 +90,19 @@ bool addon_pub_has(const addon_pub_t *p, const char *name);
 /** Is @p name still in the value table (not cleared, not expired)? */
 typedef bool (*addon_pub_live_fn)(const char *name);
 
+/** Clears @p name in the value table (the add-on's own value:
+ *  autopid_clear_addon_value). */
+typedef esp_err_t (*addon_pub_clear_fn)(const char *name);
+
 /** @p name was published: kept once. With the list full (18), the names
  *  @p live says are gone (expired by their ttl, cleared by a script) are
  *  pruned first (2026-12-29); only when none is gone the oldest is
- *  dropped, though it may be live. @p live NULL: every name counts as live. */
-void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live);
+ *  dropped, though it may be live. @p live NULL: every name counts as live.
+ *  2026-12-30: the live oldest name that is dropped is cleared through
+ *  @p dropped (NULL: not), so its value does not sit in the table until
+ *  its ttl with no way for the add-on to unpublish it. */
+void addon_pub_note(addon_pub_t *p, const char *name, addon_pub_live_fn live,
+                    addon_pub_clear_fn dropped);
 
 /** @p name was unpublished: off the list. false: it was not on it. */
 bool addon_pub_forget(addon_pub_t *p, const char *name);
@@ -121,8 +129,6 @@ bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, const char *what,
  *  then at most one a minute (ADDON_PUB_REPORT_MS) per add-on. */
 bool addon_pub_unpublish_refused(addon_pub_t *p, int64_t now_ms,
                                  const char *name, char *out, size_t len);
-
-typedef esp_err_t (*addon_pub_clear_fn)(const char *name);
 
 /** Every name on the list cleared through @p clear, then the list is
  *  empty. @return the names given to @p clear. */

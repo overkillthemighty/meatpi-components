@@ -96,6 +96,18 @@ static bool pub_live(const char *name)
     return autopid_get_value(name, NULL, NULL) == ESP_OK;
 }
 
+/* 2026-12-30: the add-on whose names are cleared (the clear callbacks take a
+ * name only). Set and used on addon_run alone, right before each call. */
+static const char *s_clear_id;
+
+/* Its own value of @p name, nobody else's (autopid_clear_addon_value). Used
+ * for a name dropped from a full list (its add-on could not unpublish it any
+ * more) and for every name at its stop. */
+static esp_err_t pub_drop(const char *name)
+{
+    return autopid_clear_addon_value(s_clear_id, name);
+}
+
 /* The call is over the rate: false is answered; a W line when due. The
  * line is already limited to one a minute, so it does not go through
  * addon_warn (10 a run, with the other notes): it would be dropped there
@@ -170,7 +182,8 @@ static int b_publish(bvm *vm)
     }
     else
     {
-        addon_pub_note(p, name, pub_live);
+        s_clear_id = s->man.id;
+        addon_pub_note(p, name, pub_live, pub_drop);
     }
 
     be_pushbool(vm, err == ESP_OK);
@@ -211,7 +224,7 @@ static int b_unpublish(bvm *vm)
     }
     else
     {
-        ok = autopid_clear_script_value(name) == ESP_OK;
+        ok = autopid_clear_addon_value(s->man.id, name) == ESP_OK;
         (void)addon_pub_forget(p, name);
     }
 
@@ -229,8 +242,8 @@ void addon_pub_release(addon_slot_t *s)
 {
     if (s->pub != NULL)
     {
-        (void)addon_pub_clear_all((addon_pub_t *)s->pub,
-                                  autopid_clear_script_value);
+        s_clear_id = s->man.id;
+        (void)addon_pub_clear_all((addon_pub_t *)s->pub, pub_drop);
         heap_caps_free(s->pub);
         s->pub = NULL;
     }

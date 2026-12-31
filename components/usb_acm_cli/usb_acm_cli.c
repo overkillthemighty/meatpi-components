@@ -555,7 +555,9 @@ esp_err_t usb_acm_cli_start(void)
 
     s_started = true;
 
-    if (!reader_wanted())
+    /* 2026-12-30: a claim wants the reader as much as a switch does: after
+       a stop and a start with both switches off it got no bytes */
+    if (!reader_wanted() && !usb_acm_claimed())
     {
         ESP_LOGI(TAG, "disabled by settings (gps off, console off)");
         return ESP_OK;
@@ -565,6 +567,11 @@ esp_err_t usb_acm_cli_start(void)
     {
         ESP_LOGE(TAG, "DMA buffer alloc failed");
         return ESP_ERR_NO_MEM;
+    }
+
+    if (usb_acm_claimed())
+    {
+        (void)usb_acm_cli_reader_ensure();
     }
 
     if (usb_acm_cli_settings_console())

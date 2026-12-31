@@ -120,8 +120,9 @@ esp_err_t autopid_get_value(const char *param, double *out_value,
  * (→ data_logger), emits `autopid.param` on change (→ event rules), and
  * is readable via `autopid_get_value()` (→ dashboard). So a published
  * value reaches everywhere polled parameters do, with no per-consumer
- * work. Up to 24 distinct names (12 of them may be a script's); ESP_ERR_NO_MEM
- * when that table is full. A system value never expires and takes over the
+ * work. Up to AP_MAX_EXTERNAL (70) distinct names, of which scripts and
+ * add-ons together may hold `script_values_max` (default 18, at most 64);
+ * ESP_ERR_NO_MEM when that table is full. A system value never expires and takes over the
  * name of a live script value.
  */
 esp_err_t autopid_publish_external(const char *name, const char *unit,
@@ -139,7 +140,12 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
  * `script_values_max` names at a time (default 18).
  * ESP_ERR_INVALID_ARG: bad name or a NaN/inf value. ESP_ERR_INVALID_STATE:
  * the name is a configured AutoPID parameter or a live system value (GPS).
- * ESP_ERR_NO_MEM: a 13th script value, or the table (24) is full.
+ * ESP_ERR_NO_MEM: one more value than `script_values_max` allows, or the
+ * table (70 slots) is full.
+ * 2026-12-30: an unchanged value reaches the value sink at most once a second
+ * and an `autopid.param` event follows `min_event_interval_ms`, so a loop of
+ * calls cannot flood either. When new tables add a parameter of the same
+ * name, the script's value is dropped (one warning line).
  */
 esp_err_t autopid_set_script_value(const char *name, const char *unit,
                                    double value, uint32_t ttl_s);
@@ -152,8 +158,15 @@ esp_err_t autopid_set_addon_value(const char *addon_id, const char *name,
                                   const char *unit, double value, uint32_t ttl_s);
 
 /** Remove a script's value now. ESP_ERR_NOT_FOUND when no live script value
- *  has that name; ESP_ERR_INVALID_STATE for a system name. */
+ *  has that name; ESP_ERR_INVALID_STATE for a system name or one an add-on
+ *  set (2026-12-30). */
 esp_err_t autopid_clear_script_value(const char *name);
+
+/** Remove add-on @p addon_id's value now (2026-12-30): only a value that add-on
+ *  set. ESP_ERR_NOT_FOUND when no live value has that name;
+ *  ESP_ERR_INVALID_STATE for a system name or another owner's; ESP_ERR_INVALID_ARG
+ *  for an empty id or "script". */
+esp_err_t autopid_clear_addon_value(const char *addon_id, const char *name);
 
 /**
  * Value sink: called for EVERY accepted sample (post-plausibility-

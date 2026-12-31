@@ -54,6 +54,7 @@
 #include "addon_publish.h"
 #include "addon_restart.h"
 #include "addon_wca.h"
+#include "addon_kv_sync.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
 #define ADDON_CSTACK_SPARE (4 * 1024)   /* below the Berry guard's floor  */
@@ -378,7 +379,7 @@ static void run_due(int64_t now)
     {
         addon_slot_t *s = &s_slots[i];
 
-        addon_kv_flush(s, false);       /* a store's change, 10 s apart */
+        addon_kv_flush(s, addon_kv_sync_wanted()); /* 60 s apart; now before a restart */
 
         if (s->state == ADDON_STATE_CRASHED && s->restart_ms != 0 &&
             s->restart_ms <= now && !stop_waiting())
@@ -386,6 +387,7 @@ static void run_due(int64_t now)
             addon_start_unless_replaced(s);
         }
     }
+    addon_kv_sync_done();               /* a restart waits for the writes above */
 }
 
 static TickType_t next_wait(void)
@@ -648,14 +650,14 @@ esp_err_t addon_manager_start(void)
                                            ADDON_TASK_PRIO, s_stack, &s_tcb,
                                            ADDON_TASK_CORE);
 
-    if (s_inbox == NULL || s_done == NULL || s_rm_done == NULL ||
-        s_task == NULL)
+    if (s_inbox == NULL || s_done == NULL || s_rm_done == NULL || s_task == NULL)
     {
         ESP_LOGE(TAG, "the addon_run task could not be created");
         return ESP_FAIL;
     }
 
     addon_ble_start_listening();        /* when an add-on holds a ble permission */
+    addon_kv_sync_start(s_task);        /* the stores before a planned restart */
     ESP_LOGI(TAG, "%u add-on(s) found in " ADDON_ROOT, (unsigned)s_n_slots);
     return ESP_OK;
 }

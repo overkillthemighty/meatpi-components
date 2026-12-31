@@ -89,8 +89,13 @@ void addon_crash(addon_slot_t *s, addon_reason_t why)
         return;
     }
 
-    addon_crash_verdict_t v = addon_crash_judge(&s->crashes, &s->streak, now,
-                                                addon_auto_limit());
+    /* 2026-12-30: a start refused for want of free PSRAM (the add-on's code
+       never ran) is tried again in 10 s but is no crash in a row: nothing
+       is counted, so it can never be disabled for good by a short moment
+       of low memory. The reason and detail stay for the UI. */
+    addon_crash_verdict_t v = addon_reason_is_crash(why)
+        ? addon_crash_judge(&s->crashes, &s->streak, now, addon_auto_limit())
+        : ADDON_CRASH_RESTART;
 
     s->restart_ms = (v == ADDON_CRASH_RESTART) ? now + ADDON_RESTART_DELAY_MS
                                                : 0;

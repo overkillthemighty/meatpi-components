@@ -125,18 +125,21 @@ void ap_events_param(const ap_param_t *prm, uint32_t gen, uint16_t slot,
 }
 
 void ap_events_external(const char *name, const char *unit, double value,
-                        bool changed)
+                        bool changed, bool sink, bool event)
 {
-    /* injected values (GPS) take the SAME downstream as a polled sample:
-       fire the value sink every time, emit autopid.param on change. The
-       on-change/rate gating lives in ap_ext_put's `changed` flag: no
-       s_emit slot (externals aren't config-indexed). */
-    if (s_value_sink != NULL)
+    /* injected values (GPS, script and add-on values) take the SAME
+       downstream as a polled sample. The gating lives in ap_ext_put
+       (ap_ext_table_notify, 2026-12-30): GPS reaches the sink every time and
+       the event on change; a script or add-on value reaches the sink on
+       change or once a second, and the event on change at most once per
+       min_event_interval_ms. No s_emit slot (externals aren't
+       config-indexed). */
+    if (sink && s_value_sink != NULL)
     {
         s_value_sink(name, unit, value, changed);
     }
 
-    if (!changed)
+    if (!event)
     {
         return;
     }

@@ -158,6 +158,9 @@ static void arm_scheduler(void)
     }
 
     ap_cache_clear(s_sched.gen);
+    /* 2026-12-30: a script's or add-on's value under a name the new tables
+       poll would shadow the polled one, and could not be refreshed */
+    (void)ap_ext_drop_shadowed(&s_cfg);
     ap_runner_j1939_reset(); /* row indexes changed: publish afresh */
     ap_cut_reset();          /* ... and a row's cut reply is due in the log */
     s_tables_new = true;     /* ... and the chip rows send their inits again */
@@ -499,16 +502,17 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
         return ESP_ERR_INVALID_ARG;
     }
 
-    bool changed = false;
+    ap_ext_notify_t n;
 
-    if (ap_ext_put(name, unit, value, AP_EXT_OWNER_SYSTEM, 0, NULL, &changed) < 0)
+    if (ap_ext_put(name, unit, value, AP_EXT_OWNER_SYSTEM, 0, NULL, &n) < 0)
     {
         return ESP_ERR_NO_MEM; /* external table full */
     }
 
     /* same downstream as a polled sample: value sink (data_logger) +
        the autopid.param event (event_manager rules) */
-    ap_events_external(name, unit != NULL ? unit : "", value, changed);
+    ap_events_external(name, unit != NULL ? unit : "", value, n.changed,
+                       n.sink, n.event);
     return ESP_OK;
 }
 
@@ -542,9 +546,9 @@ static esp_err_t set_value_from(const char *name, const char *unit,
         return ESP_ERR_INVALID_STATE;
     }
 
-    bool changed = false;
+    ap_ext_notify_t n;
     int rc = ap_ext_put(name, unit, value, AP_EXT_OWNER_SCRIPT,
-                        ap_ext_ttl_us(ttl_s), from, &changed);
+                        ap_ext_ttl_us(ttl_s), from, &n);
 
     if (rc == AP_EXT_ERR_OWNED)
     {
@@ -568,7 +572,10 @@ static esp_err_t set_value_from(const char *name, const char *unit,
         return ESP_ERR_NO_MEM;
     }
 
-    ap_events_external(name, unit != NULL ? unit : "", value, changed);
+    /* 2026-12-30: sink and event are rate limited for script and add-on
+       values (autopid_ext_core.c, ap_ext_table_notify) */
+    ap_events_external(name, unit != NULL ? unit : "", value, n.changed,
+                       n.sink, n.event);
     return ESP_OK;
 }
 
@@ -589,16 +596,34 @@ esp_err_t autopid_set_addon_value(const char *addon_id, const char *name,
     return set_value_from(name, unit, value, ttl_s, addon_id);
 }
 
-esp_err_t autopid_clear_script_value(const char *name)
+/* 2026-12-30: a slot is cleared by its own setter only: a script's by
+ * "script", an add-on's by its id. Another owner's name, or a system name,
+ * is ESP_ERR_INVALID_STATE. */
+static esp_err_t clear_value_from(const char *name, const char *from)
 {
-    int rc = ap_ext_clear(name);
+    int rc = ap_ext_clear_from(name, from);
 
-    if (rc == AP_EXT_ERR_OWNED)
+    if (rc == AP_EXT_ERR_OWNED || rc == AP_EXT_ERR_OTHER)
     {
         return ESP_ERR_INVALID_STATE;
     }
 
     return rc == 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t autopid_clear_script_value(const char *name)
+{
+    return clear_value_from(name, "script");
+}
+
+esp_err_t autopid_clear_addon_value(const char *addon_id, const char *name)
+{
+    if (addon_id == NULL || addon_id[0] == '\0' || strcmp(addon_id, "script") == 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return clear_value_from(name, addon_id);
 }
 
 esp_err_t autopid_stats(autopid_stats_t *out)

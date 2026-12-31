@@ -76,7 +76,7 @@ const char *addon_off_by_name(addon_off_by_t by)
 
 addon_reason_t addon_reason_from_name(const char *name)
 {
-    for (int r = ADDON_REASON_NONE + 1; r <= ADDON_REASON_RECOVERY; r++)
+    for (int r = ADDON_REASON_NONE + 1; r <= ADDON_REASON_NO_PSRAM; r++)
     {
         if (strcmp(addon_reason_name((addon_reason_t)r), name) == 0)
         {
@@ -85,6 +85,13 @@ addon_reason_t addon_reason_from_name(const char *name)
     }
 
     return ADDON_REASON_NONE;
+}
+
+/* 2026-12-30: a start refused for want of free PSRAM never ran the add-on's
+   code: it is retried like a crash but does not add to auto_disable_crashes */
+bool addon_reason_is_crash(addon_reason_t why)
+{
+    return why != ADDON_REASON_NO_PSRAM;
 }
 
 size_t addon_flag_format(const addon_flag_t *f, char *buf, size_t cap)

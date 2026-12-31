@@ -198,6 +198,8 @@ esp_err_t usb_acm_cli_release(const char *owner);
  * an ESP32's auto-reset circuit sees no half state). @p parity 'n', 'o',
  * 'e', 'm' or 's'; @p stop 1 or 2 (15: 1.5). The owner only; blocks for
  * the chip's control transfers (two on CDC-ACM, three on a CP210x).
+ * ESP_ERR_NOT_FOUND (2026-12-30): the device bound is not the VID:PID the
+ * claim asked for.
  */
 esp_err_t usb_acm_cli_line(const char *owner, uint32_t baud, uint8_t bits,
                            char parity, uint8_t stop, bool dtr, bool rts);
@@ -205,7 +207,9 @@ esp_err_t usb_acm_cli_line(const char *owner, uint32_t baud, uint8_t bits,
 /**
  * Write @p len bytes for the owner, waiting @p timeout_ms in all at most.
  * @p written (may be NULL): what went out. ESP_ERR_TIMEOUT when not all of
- * it did; ESP_ERR_INVALID_STATE without a device or for another owner.
+ * it did; ESP_ERR_INVALID_STATE without a device or for another owner;
+ * ESP_ERR_NOT_FOUND (2026-12-30) when the device bound is not the VID:PID
+ * the claim asked for (another one was plugged in after the claim).
  */
 esp_err_t usb_acm_cli_write(const char *owner, const uint8_t *data,
                             size_t len, uint32_t timeout_ms, size_t *written);

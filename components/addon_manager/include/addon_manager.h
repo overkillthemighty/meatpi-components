@@ -104,6 +104,8 @@ typedef enum
     ADDON_REASON_OOM,           /* over its PSRAM cap, or no PSRAM free   */
     ADDON_REASON_SLEEP,         /* the device went to sleep               */
     ADDON_REASON_RECOVERY,      /* recovery mode (restart_tracker)        */
+    ADDON_REASON_NO_PSRAM,      /* 2026-12-30: the system was short of PSRAM
+                                   at the start; not a crash, not counted  */
 } addon_reason_t;
 
 /* What an add-on's manifest grants it (`permissions`). Default deny: a

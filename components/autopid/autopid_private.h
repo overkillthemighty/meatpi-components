@@ -320,16 +320,7 @@ bool  ap_cache_get(uint16_t slot, double *value, int64_t *ts_us);
 cJSON *ap_cache_snapshot(const ap_config_t *cfg);
 cJSON *ap_cache_detail(const ap_config_t *cfg);
 int   ap_cache_find(const ap_config_t *cfg, const char *param);
-
-/* External (injected) values: named samples that are NOT config-slot
- * bound (GPS from the ESPNetLink dongle). Merged into snapshot/get so
- * they ride the same autopid_data push, ${autopid.*} pulls, value sink,
- * and autopid.param events as polled parameters. */
-int   ap_ext_put(const char *name, const char *unit, double value,
-                 uint8_t owner, int64_t ttl_us, const char *from,
-                 bool *out_changed);
-int   ap_ext_clear(const char *name);
-bool  ap_ext_get(const char *name, double *value, int64_t *ts_us);
+/* external (injected) values: autopid_ext_core.h (2026-12-30) */
 
 /* config file IO (autopid_config.c, target half) */
 esp_err_t autopid_config_load(ap_config_t *cfg);
@@ -378,7 +369,7 @@ void ap_events_reset(void);                 /* clear emission memory     */
 void ap_events_param(const ap_param_t *prm, uint32_t gen, uint16_t slot,
                      int group, double value); /* on-change + min interval */
 void ap_events_external(const char *name, const char *unit, double value,
-                        bool changed);      /* injected value → sink+event */
+                        bool changed, bool sink, bool event); /* 2026-12-30 */
 void ap_events_pid_failed(const char *name, uint16_t streak);
 void ap_events_scan_done(uint16_t found);
 void ap_events_vehicle_changed(const char *vin, const char *name, bool known);

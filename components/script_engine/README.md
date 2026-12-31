@@ -111,14 +111,14 @@ short.
 | `script_engine_doc_flash.c` | the reference entries of the `flash_*` bindings (pure) |
 | `script_engine_http_flash.c` | async runs, `/api/scripts/status`, `answer`, `release` |
 
-Host suite: `./test.ps1 host script_engine`, 63 tests (name guard, obd core,
+Host suite: `./test.ps1 host script_engine`, 65 tests (name guard, obd core,
 reflash streamer, reference + examples, the pin rule and the pulse plan,
 ISO-TP frames, the flash lock: its states, its three gates, the reading of
 its record, a run's budget); since 2026-12-15 the `led()` argument rules (the modes, the bounds,
 each refusal with its sentence); since 2026-12-16 the `setvalue()` ttl rule (`test_value.c`: 0, 1, 300 and
 86400 as given, above 86400 clamped, a negative refused with its sentence;
 the `autopid.` prefix parse and the `value_age_s()` age arithmetic: 0, ms steps, a stamp ahead
-of the clock, never sampled); since 2026-12-28 the warning lines of `action()` (`test_action.c`: no such
+of the clock, never sampled; since 2026-12-30 the rate of `setvalue()`: 64 pass in a window, the 65th is refused and warns, the rest of that window do not warn, a new window passes, the warning sentence and its cut, the millisecond wrap); since 2026-12-28 the warning lines of `action()` (`test_action.c`: no such
 action, not callable from a script, an add-on not running, a full queue, failed with the error name, cut to the buffer; the rate limit of 4 calls a second, all scripts together: 4 pass, the 5th refused, a new window passes, the millisecond wrap; the binding itself
 needs the Berry VM and the event manager and is not hosted).
 
@@ -418,9 +418,17 @@ characters `A-Z a-z 0-9 _`; `value` an int or a real; `unit` a string or nil
 sensor reads unknown). It
 returns `true`, or `false` when autopid refused it (one warning line in the log
 gives the reason: the name is a configured parameter or a system value such as
-`gps_latitude`, a 13th script value (12 at most), the value is NaN/inf, a bad
-name); the script goes on. A wrong argument type raises `type_error`, a
-negative `ttl_s` `value_error`. `clearvalue(name)` removes one: `true` when it was there. Like
+`gps_latitude`, one value more than the setting `script_values_max` allows
+(default 18), the value is NaN/inf, a bad name); the script goes on. A wrong argument type raises `type_error`, a
+negative `ttl_s` `value_error`. Since 2026-12-30 `setvalue()` takes at most 64
+calls a second, all scripts together (the most script values there can be, so
+one pass over every name fits): the 65th in a window returns `false` with one
+line a window (`setvalue(NAME): too many calls (64 a second)`), like `action()`'s
+limit. In autopid an unchanged value reaches the value sink at most once a
+second and its `autopid.param` event follows `min_event_interval_ms` (see the
+autopid README, "Script values beside new tables"). `clearvalue(name)` removes
+one: `true` when it was there; a value an add-on published or a system value
+is not a script's to clear (`false`). Like
 `value()` and `led()` they are in `script_engine_ext.c`, not in the reference
 table of the web UI (`se_bindings_selfcheck()` in `script_engine_bind.c`).
 

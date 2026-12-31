@@ -298,6 +298,7 @@ const char *addon_reason_name(addon_reason_t why)
         [ADDON_REASON_OOM]       = "oom",
         [ADDON_REASON_SLEEP]     = "sleep",
         [ADDON_REASON_RECOVERY]  = "recovery",
+        [ADDON_REASON_NO_PSRAM]  = "no_psram",
     };
 
     return ((size_t)why < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[why] : "?";

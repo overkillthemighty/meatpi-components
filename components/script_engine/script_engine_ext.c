@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "berry.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 
 #include "autopid.h"
@@ -148,9 +149,13 @@ static int b_value(bvm *vm)
     be_return(vm);
 }
 
+/* The script runner is one task, so one counter serves all scripts. */
+static se_setvalue_rate_t s_set_rate;
+
 /* setvalue(name, value[, unit[, ttl_s]]) -> true, or false when autopid
  * refused it (one warning line names the reason: scripts run on timers and
- * keep going). A wrong type raises, like value(). 2026-12-16 */
+ * keep going). A wrong type raises, like value(). 2026-12-16. Over 64 calls a
+ * second it returns false with one line a window (2026-12-30). */
 static int b_setvalue(bvm *vm)
 {
     se_check_budget(vm);
@@ -184,6 +189,24 @@ static int b_setvalue(bvm *vm)
         {
             be_raise(vm, "value_error", why);
         }
+    }
+
+    /* 2026-12-30: 64 calls a second, all scripts together; one line a window */
+    bool warn = false;
+
+    if (!se_setvalue_rate_ok(&s_set_rate, (uint32_t)(esp_timer_get_time() / 1000),
+                             &warn))
+    {
+        if (warn)
+        {
+            char limit[96];
+
+            se_setvalue_limit_warning(be_tostring(vm, 1), limit, sizeof(limit));
+            ESP_LOGW("script_engine", "%s", limit);
+        }
+
+        be_pushbool(vm, false);
+        be_return(vm);
     }
 
     double v = be_isint(vm, 2) ? (double)be_toint(vm, 2) : be_toreal(vm, 2);

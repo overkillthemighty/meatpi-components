@@ -25,7 +25,9 @@
  * @brief The external-value table (2026-12-16): put / get / expiry / reuse,
  *        the cap of 18 script values beside the 6 GPS names, every refusal,
  *        a system put taking a script's name, clear, and `changed` on
- *        re-appearance.
+ *        re-appearance. 2026-12-30: clear by the owner (script / add-on id),
+ *        a 15-character id, dropping names that became parameters, and the
+ *        sink / event rate of script values.
  */
 #include <stdio.h>
 #include <string.h>
@@ -272,6 +274,195 @@ static void test_ext_name_check(void)
                              ap_ext_name_check("na\xC3\xA9"));
 }
 
+/* ---- 2026-12-30: owners, shadowed names, the rate of sink and event ---- */
+
+static int put_from(const char *from, const char *n, double v, int64_t now)
+{
+    int s = put_s(n, v, 0, now, NULL);
+
+    if (s >= 0)
+    {
+        strlcpy(t[s].from, from, sizeof(t[s].from));
+    }
+
+    return s;
+}
+
+static int clear_from(const char *n, const char *from, int64_t now)
+{
+    return ap_ext_table_clear_from(t, AP_MAX_EXTERNAL, n, now, from);
+}
+
+static void test_ext_clear_only_by_the_owner(void)
+{
+    fresh();
+    put_from("script", "A", 1, SEC);
+    put_from("mesh", "B", 2, SEC);
+    put_from("", "E", 3, SEC);                    /* an older caller's slot */
+    put_g("gps_speed", 4, SEC);
+
+    /* an add-on cannot clear a script's value, nor a script an add-on's */
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OTHER, clear_from("A", "mesh", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OTHER, clear_from("B", "script", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OTHER, clear_from("B", "other", 2 * SEC));
+    TEST_ASSERT_TRUE(ap_ext_table_find(t, AP_MAX_EXTERNAL, "A", 2 * SEC) >= 0);
+    TEST_ASSERT_TRUE(ap_ext_table_find(t, AP_MAX_EXTERNAL, "B", 2 * SEC) >= 0);
+
+    /* the owner can; an empty from counts as the script */
+    TEST_ASSERT_EQUAL_INT(0, clear_from("B", "mesh", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(0, clear_from("A", "script", 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(0, clear_from("E", "script", 2 * SEC));
+    put_from("mesh", "B", 2, 3 * SEC);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OTHER, clear_from("B", "", 3 * SEC));
+
+    /* a system name and a missing one keep their answers */
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED, clear_from("gps_speed", "script", 3 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OWNED, clear_from("gps_speed", "mesh", 3 * SEC));
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_NOTFOUND, clear_from("nothing", "mesh", 3 * SEC));
+}
+
+/* ids are at most 15 characters (ADDON_ID_LEN 16): from[16] holds one whole,
+   and two ids that differ only at the 15th character stay two owners */
+static void test_ext_from_holds_a_15_character_id(void)
+{
+    const char *a = "abcdefghijklmn1";
+    const char *b = "abcdefghijklmn2";
+
+    TEST_ASSERT_EQUAL_INT(15, (int)strlen(a));
+    fresh();
+    put_from(a, "A", 1, SEC);
+    TEST_ASSERT_EQUAL_STRING(a, t[0].from);
+    TEST_ASSERT_EQUAL_INT(AP_EXT_ERR_OTHER, clear_from("A", b, 2 * SEC));
+    TEST_ASSERT_EQUAL_INT(0, clear_from("A", a, 2 * SEC));
+}
+
+static bool is_shadow(const char *name, void *ctx)
+{
+    (void)ctx;
+    return strcmp(name, "POLLED") == 0 || strcmp(name, "gps_speed") == 0;
+}
+
+static void test_ext_drop_shadowed_names(void)
+{
+    fresh();
+    put_from("script", "POLLED", 1, SEC);
+    put_from("mesh", "OTHER", 2, SEC);
+    put_g("gps_speed", 3, SEC);
+
+    /* only script/add-on slots go, and only those the test names; a system
+       slot of a named name stays */
+    TEST_ASSERT_EQUAL_INT(1, ap_ext_table_drop_if(t, AP_MAX_EXTERNAL, 2 * SEC,
+                                                  is_shadow, NULL));
+    TEST_ASSERT_EQUAL_INT(-1, ap_ext_table_find(t, AP_MAX_EXTERNAL, "POLLED", 2 * SEC));
+    TEST_ASSERT_TRUE(ap_ext_table_find(t, AP_MAX_EXTERNAL, "OTHER", 2 * SEC) >= 0);
+    TEST_ASSERT_TRUE(ap_ext_table_find(t, AP_MAX_EXTERNAL, "gps_speed", 2 * SEC) >= 0);
+    TEST_ASSERT_EQUAL_INT(0, ap_ext_table_drop_if(t, AP_MAX_EXTERNAL, 2 * SEC,
+                                                  is_shadow, NULL));
+
+    /* the freed slot counts no more against the cap */
+    TEST_ASSERT_EQUAL_INT(2, live_count(2 * SEC));
+    TEST_ASSERT_TRUE(put_s("POLLED", 9, 0, 3 * SEC, NULL) >= 0);
+}
+
+/* a put as the table's owner does it: the slot, then what it owes */
+static ap_ext_notify_t put_n(uint8_t owner, double v, int64_t now,
+                             int64_t min_event_us)
+{
+    bool ch = false;
+    ap_ext_notify_t n;
+    int s = ap_ext_table_put(t, AP_MAX_EXTERNAL, s_cap, "V", "u", v, owner, 0,
+                             now, &ch);
+
+    TEST_ASSERT_TRUE(s >= 0);
+    ap_ext_table_notify(&t[s], v, ch, now, min_event_us, &n);
+    return n;
+}
+
+#define MIN_EV (1 * SEC)
+
+static void test_ext_notify_script_unchanged_value(void)
+{
+    ap_ext_notify_t n;
+
+    fresh();
+    n = put_n(AP_EXT_OWNER_SCRIPT, 5, 10 * SEC, MIN_EV);
+    TEST_ASSERT_TRUE(n.changed && n.sink && n.event);       /* the first */
+
+    /* a loop of the same value: nothing for 1 s, then one sink call, never
+       an event */
+    for (int i = 1; i < 10; i++)
+    {
+        n = put_n(AP_EXT_OWNER_SCRIPT, 5, 10 * SEC + i * 100000, MIN_EV);
+        TEST_ASSERT_FALSE(n.changed || n.sink || n.event);
+    }
+
+    n = put_n(AP_EXT_OWNER_SCRIPT, 5, 11 * SEC, MIN_EV);    /* exactly 1 s */
+    TEST_ASSERT_TRUE(n.sink);
+    TEST_ASSERT_FALSE(n.changed || n.event);
+    n = put_n(AP_EXT_OWNER_SCRIPT, 5, 11 * SEC + 999999, MIN_EV);
+    TEST_ASSERT_FALSE(n.sink);
+    n = put_n(AP_EXT_OWNER_SCRIPT, 5, 12 * SEC, MIN_EV);
+    TEST_ASSERT_TRUE(n.sink);
+}
+
+static void test_ext_notify_script_event_follows_the_interval(void)
+{
+    ap_ext_notify_t n;
+
+    fresh();
+    put_n(AP_EXT_OWNER_SCRIPT, 1, 10 * SEC, MIN_EV);        /* event at 10 s */
+
+    /* a changed value inside the interval: sink yes, event no */
+    n = put_n(AP_EXT_OWNER_SCRIPT, 2, 10 * SEC + 500000, MIN_EV);
+    TEST_ASSERT_TRUE(n.changed && n.sink);
+    TEST_ASSERT_FALSE(n.event);
+    n = put_n(AP_EXT_OWNER_SCRIPT, 3, 10 * SEC + 999999, MIN_EV);
+    TEST_ASSERT_FALSE(n.event);
+
+    /* the interval passed: the event carries the value then */
+    n = put_n(AP_EXT_OWNER_SCRIPT, 3, 11 * SEC, MIN_EV);    /* 3 != 1 */
+    TEST_ASSERT_TRUE(n.event);
+    TEST_ASSERT_FALSE(n.changed);
+
+    /* the value the last event carried again: no event */
+    n = put_n(AP_EXT_OWNER_SCRIPT, 3, 13 * SEC, MIN_EV);
+    TEST_ASSERT_FALSE(n.event);
+
+    /* a short interval lets a change through at once */
+    n = put_n(AP_EXT_OWNER_SCRIPT, 4, 13 * SEC + 10000, 10000);
+    TEST_ASSERT_TRUE(n.event);
+}
+
+static void test_ext_notify_new_life_starts_over(void)
+{
+    ap_ext_notify_t n;
+    bool ch = false;
+    int s;
+
+    fresh();
+    s = ap_ext_table_put(t, AP_MAX_EXTERNAL, s_cap, "V", "u", 5,
+                         AP_EXT_OWNER_SCRIPT, ap_ext_ttl_us(2), 10 * SEC, &ch);
+    ap_ext_table_notify(&t[s], 5, ch, 10 * SEC, MIN_EV, &n);
+
+    /* back after its expiry with the same value: changed, sink and event */
+    n = put_n(AP_EXT_OWNER_SCRIPT, 5, 20 * SEC, MIN_EV);
+    TEST_ASSERT_TRUE(n.changed && n.sink && n.event);
+}
+
+static void test_ext_notify_system_is_as_before(void)
+{
+    ap_ext_notify_t n;
+
+    fresh();
+    n = put_n(AP_EXT_OWNER_SYSTEM, 5, 10 * SEC, MIN_EV);
+    TEST_ASSERT_TRUE(n.changed && n.sink && n.event);
+    n = put_n(AP_EXT_OWNER_SYSTEM, 5, 10 * SEC + 1, MIN_EV);  /* every time */
+    TEST_ASSERT_TRUE(n.sink);
+    TEST_ASSERT_FALSE(n.changed || n.event);
+    n = put_n(AP_EXT_OWNER_SYSTEM, 6, 10 * SEC + 2, MIN_EV);  /* no floor */
+    TEST_ASSERT_TRUE(n.sink && n.event);
+}
+
 void run_ext_tests(void)
 {
     RUN_TEST(test_ext_put_get_expiry_reuse);
@@ -283,4 +474,11 @@ void run_ext_tests(void)
     RUN_TEST(test_ext_system_owns_its_names);
     RUN_TEST(test_ext_clear);
     RUN_TEST(test_ext_name_check);
+    RUN_TEST(test_ext_clear_only_by_the_owner);
+    RUN_TEST(test_ext_from_holds_a_15_character_id);
+    RUN_TEST(test_ext_drop_shadowed_names);
+    RUN_TEST(test_ext_notify_script_unchanged_value);
+    RUN_TEST(test_ext_notify_script_event_follows_the_interval);
+    RUN_TEST(test_ext_notify_new_life_starts_over);
+    RUN_TEST(test_ext_notify_system_is_as_before);
 }

@@ -68,24 +68,70 @@ static addon_slot_t *cur(bvm *vm)
     return s;
 }
 
-static int b_log(bvm *vm)
+/* 2026-12-30: be_tostring() on an argument may run the add-on's own
+   tostring(), which may call log() again. The outer line keeps s_line; a
+   call nested once writes its line through a small local buffer (cut at
+   NESTED_LINE); one nested deeper is dropped and counted, said on the next
+   outer line. Bounded: one static line and one small local buffer. The depth
+   is set back at the start of every VM call (addon_bind_log_reset), so an
+   error thrown out of a tostring() and caught by the add-on cannot leave it
+   raised. */
+#define ADDON_LOG_NESTED_LINE   80
+static uint8_t s_log_depth EXT_RAM_BSS_ATTR;
+static uint16_t s_log_dropped EXT_RAM_BSS_ATTR;
+
+void addon_bind_log_reset(void)
 {
-    addon_slot_t *s = cur(vm);
+    s_log_depth = 0;
+}
+
+static size_t log_fill(bvm *vm, char *buf, size_t cap)
+{
     int top = be_top(vm);
     size_t n = 0;
 
-    s_line[0] = '\0';
+    buf[0] = '\0';
 
-    for (int i = 1; i <= top && n + 1 < sizeof(s_line); i++)
+    for (int i = 1; i <= top && n + 1 < cap; i++)
     {
         const char *t = be_tostring(vm, i);
-        int w = snprintf(s_line + n, sizeof(s_line) - n, "%s%s",
+        int w = snprintf(buf + n, cap - n, "%s%s",
                          (i > 1) ? " " : "", t ? t : "");
 
-        n = (w < 0) ? n : n + (size_t)w;
+        /* snprintf says what it wanted: past the end it is cut */
+        n = (w < 0) ? n : (n + (size_t)w < cap) ? n + (size_t)w : cap - 1;
     }
 
-    ESP_LOGI(TAG, "%s: %s", s->man.id, s_line);
+    return n;
+}
+
+static int b_log(bvm *vm)
+{
+    addon_slot_t *s = cur(vm);
+
+    if (s_log_depth >= 2)
+    {
+        s_log_dropped++;
+        be_return_nil(vm);
+    }
+
+    char small[ADDON_LOG_NESTED_LINE];
+    bool nested = s_log_depth > 0;
+    char *line = nested ? small : s_line;
+    size_t cap = nested ? sizeof(small) : sizeof(s_line);
+
+    s_log_depth++;
+    size_t n = log_fill(vm, line, cap);
+    s_log_depth--;
+
+    if (!nested && s_log_dropped > 0)
+    {
+        snprintf(line + n, cap - n, " (%u nested log calls dropped)",
+                 (unsigned)s_log_dropped);
+        s_log_dropped = 0;
+    }
+
+    ESP_LOGI(TAG, "%s: %s%s", s->man.id, nested ? "(nested) " : "", line);
     be_return_nil(vm);
 }
 

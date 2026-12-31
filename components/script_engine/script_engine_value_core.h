@@ -24,6 +24,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SE_SETVALUE_TTL_DEFAULT 300 /* seconds, when the script gives none */
@@ -43,3 +44,26 @@ const char *se_autopid_name(const char *full);
  *  future (the clocks of two reads) reads as 0. False when @p ts_us is 0
  *  or less (never sampled). */
 bool se_value_age_s(int64_t ts_us, int64_t now_us, double *out);
+
+/* The rate of setvalue() (2026-12-30): 64 calls in a window of 1000 ms, all
+   scripts together (64 = the most script values there can be, so one pass
+   over every name fits), so a loop cannot flood autopid's table lock, sink
+   and event queue. The window opens at its first call. */
+#define SE_SETVALUE_RATE_MAX        64
+#define SE_SETVALUE_RATE_WINDOW_MS  1000
+
+typedef struct
+{
+    uint32_t start_ms;
+    uint16_t n;
+    bool     open;
+    bool     warned; /* the window's refusal line was given */
+} se_setvalue_rate_t;
+
+/** True and counted when a call at @p now_ms is within the rate. When it is
+ *  not, false, and *@p warn is true for the first refusal of the window only
+ *  (the caller logs one line, not one per call). */
+bool se_setvalue_rate_ok(se_setvalue_rate_t *st, uint32_t now_ms, bool *warn);
+
+/** "setvalue(<name>): too many calls (64 a second)". */
+void se_setvalue_limit_warning(const char *name, char *out, size_t len);
