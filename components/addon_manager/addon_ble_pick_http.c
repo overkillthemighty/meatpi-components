@@ -30,6 +30,7 @@
  *        addon_ble_pick_core.c.
  */
 #include "addon_ble_pick.h"
+#include "addon_restart.h"
 #include "addon_uninstall.h"
 
 #include <stdio.h>
@@ -143,6 +144,12 @@ esp_err_t addon_pick_post(httpd_req_t *req, const char *id)
     {
         addon_pick_msg_not_device(msg, sizeof(msg), key, id);
         return addon_send_error(req, "400 Bad Request", msg);
+    }
+
+    /* recovery mode, or no add-on ran: addon_run is not there to start it */
+    if (!addon_manager_has_task())
+    {
+        return addon_send_error(req, "409 Conflict", ADDON_PICK_ERR_NO_TASK);
     }
 
     const char *why = addon_pick_ready();

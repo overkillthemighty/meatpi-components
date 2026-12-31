@@ -1199,7 +1199,7 @@ firmware itself looks for the devices. The add-on only reads the setting.
   complete or the short one); `uuid` is a text or a list of 1 to 4 service UUIDs
   (16 bit like `"fff0"` or 128 bit), matched against the advertised service
   lists and service data. Both given: both must match. Neither: every device is
-  listed (a generic tool). Unknown members are skipped. At most 4 `ble_device`
+  listed (a generic tool). Another member is refused (`setting <key>: its filter takes only name and uuid`), so a typo fails closed. At most 4 `ble_device`
   settings per add-on.
 - **The schema** of `addon_<id>` carries `"format":"ble_device"` on it (so the page
   picks its widget from the schema), and `settings_manager` checks a `PUT`:
@@ -1231,6 +1231,15 @@ pauses the scan): `ble.connect refused: not now, the settings page is looking fo
 (at most 30 s)`. Links already open stay open. When it ends the controller follows
 the add-ons' own merge again.
 
+If a POST gives up after 3 s while `addon_run` is still starting the scan, the
+request is marked abandoned and the search ends as soon as the scan is up (pure
+rule `addon_pick_req_fate`). A search started by another add-on's page replaces
+this one; the page that lost it gets `scanning: false` with the error `another
+settings page started a search` and its own key (the page also stops when `key`
+is another field's). The search ends when the add-ons stop for sleep, and when
+Bluetooth ended the scan (the engine looks at it each pass while it runs, so no
+add-on permission is needed for that).
+
 It starts and stops on `addon_run` (where the scan's parameters live), never on
 the HTTP task: the route records the request under `ble_mux`, wakes the task and
 waits up to 3 s for the answer. The host task's side is one match and one put
@@ -1245,8 +1254,9 @@ RSSI seen, the name once seen (29 characters, printable ASCII; anything else
 shows as `?`). When it is full a new device replaces the weakest if it is
 stronger. Listed strongest first.
 
-**Passive scan only** (`ble_manager` v1): a device that sends its name only in a
-scan response shows without a name, and does not match a name filter.
+**Passive scan only** (`ble_manager` v1): the picker never sends a scan request, so
+a device that gives its name only in a scan response shows as "No name" on the page
+and does not match a name filter.
 
 | Route | What |
 |---|---|
@@ -1259,11 +1269,12 @@ other routes: `400 id must be 1 to 15 of a-z, 0-9 and _`; `404 no add-on with
 this id` (an `invalid` or `removed` add-on too); `400 the request needs a key: the
 key of a ble_device setting` (no body, not JSON, no `key`); `400 <key> is not a
 ble_device setting of <id>`; `409 Bluetooth is off: turn it on under Settings,
-Bluetooth` (Bluetooth off or not in sync yet); `409 finding devices needs the
-Bluetooth memory profile Full (Settings, Bluetooth)` (the lean profile has no scan
-cache); `409` with the arbiter's own sentence (for example another firmware owner
-holds the scan); `409 the scan did not start in time: try again`. The memory
-profile `custom` is let through and the arbiter answers if it has no scan cache.
+Bluetooth` (Bluetooth off or not in sync yet); `409 add-ons are not running:
+nothing can look for devices` (recovery mode, or no add-on ran: answered at once);
+`409` with the arbiter's own sentence (the lean memory profile has no scan cache,
+another firmware owner holds the scan, ...); `409 the scan did not start in time:
+try again`. `ble_manager` exposes only the configured memory profile, not the
+applied one, so the picker does not judge it: the arbiter does.
 
 Not in this change: the add-ons that will use it (alpicool, ecoflow, probe move to
 `ble_device` in their next versions), an active scan, and the rows that keep their
@@ -1759,7 +1770,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (299 tests, under AddressSanitizer and
+`host_test/` (300 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -2062,6 +2073,6 @@ Stream mode (2026-12-31, `test_ble_conn_stream.c`, 9 tests; 270 to 279): stream 
 
 The `crypto` module (2026-12-31, 20 tests: `test_crypto.c` 11 and `test_crypto_ecdh.c` 9; 250 to 270), against known answers: MD5 (RFC 1321: seven strings, the empty one included), SHA-256 (FIPS 180: empty, `abc`, the 448-bit and the 896-bit messages), HMAC-SHA-256 (RFC 4231 cases 1, 2 and 6, an empty key and empty data), HKDF-SHA-256 (RFC 5869 cases 1 and 3, an empty salt as none, `len` 1 and 255 and the refusals 0 and 256), AES-128 and AES-256 in CBC (NIST SP 800-38A F.2.1, F.2.2, F.2.5, F.2.6, with and without PKCS7), ECB (F.1.1, F.1.5) and CTR (F.5.1 with its carry, F.5.5, a cut length, a nonce left unchanged), PKCS7 for 0, 3, 16, 31 bytes (against python-cryptography) and every length from 0 to 48 with a 32-byte key, the decrypt that finds bad padding (pad byte 0, 17, 255, a wrong inner byte, one byte short: each `BAD_PAD`, the plain text wiped from the output), a length that is not whole blocks or is empty (the same nil), a block of 16 bytes of 0x10 (an empty text), the sizes (no pad and 15 bytes, a key of 24 or 0 bytes, an output too small, nothing without pad); the argument rules with their exact sentences (4096 bytes, key, iv, nonce, block, the multiple of 16 without pad, `random` and `hkdf` ranges, the curve names, the private key sizes) and the four nil texts; ECDH on secp160r1 (two fixed key pairs and a pair with a private key of `n - 1`, python-ecdsa 0.19.2: the public key of each private key, the shared secret both ways, raw and `0x04` forms), secp256r1 (python-ecdsa) and x25519 (RFC 7748 6.1), the key and secret sizes, the curve names (exact, case sensitive), the peer keys refused (a byte of X or Y changed, (0, 0), X = Y = all ones, one short, two long, a `0x05` prefix, x25519 u = 0 and u = 1, 33 bytes, 31 bytes, the top bit of u ignored) with the secret left untouched, the private keys refused (0, `n`, above `n`, all ones; `n - 1` accepted; x25519 clamps anything), fresh key pairs on all three curves (the public key is the private key's, each pair new, the secret the same both ways), the EcoFlow round trip (secp160r1, `key = secret[0..15]`, `iv = md5(secret)`, AES-128-CBC) and a timing report (printed, not asserted). The glue runs on the device and in the PC harness (75 of 75 tests, 70 before and 2 of another add-on; `tests/device/cryptotest`: the vectors through Berry, the nil on bad padding and `crypto.error()`, every refusal with its sentence, the 4096-byte limit of each function, the EcoFlow round trip, the key pairs of the other curves).
 
-The device picker (2026-12-31, 20 tests: `test_ble_pick.c` 11 and `test_ble_pick_manifest.c` 9; 279 to 299): the value of a `ble_device` setting (the empty text, an address in either case, the ` public` and ` random` suffixes in any case, and a dozen bad ones: a stray space, a wrong suffix, two spaces, no space, dashes, a bad digit, a short address), the address with its suffix and the type it reports (none, public, random; a refused one changes nothing) and the two conflict sentences, the picked-only match (a list of values, an empty value never matching, not even the all-zero address), the results table (add, the strongest RSSI kept, a name kept once seen and replaced by a new one, an address of another type as another device, names cut at 29 and shown as printable ASCII, a full table of 20: dropped when not stronger, replacing the weakest when stronger, an update still going through; strongest first, a tie in order of arrival), the filter (every device, the name prefix in either case on a complete and a short name, longer than the name, no name; UUIDs as any one of them; both given), the scan request (20 ms of 20 ms, duplicate filter off; it wins the merge against a default and a lazy request, the controller plan when it leaves, when the last one leaves and when it is alone; the cap is 4 add-ons + 1), the time rules (30 s, 10 s without a GET at the edge, rounded-up seconds left), the JSON (nothing, a table of two read back with the real JSON parser, an error escaped and left out when empty, the worst case of 20 quote-heavy names and a long error that still fits 4,096, a buffer too small giving no answer at all, the 202), the route `/find` (with a query, a longer path refused) and every sentence word for word. The manifest: the type with its filter (a text or a list of UUIDs, a long UUID, any member order, a filter before the key, unknown members skipped, an empty filter, the largest filter), the defaults (empty, an address, with a suffix, in the pool), each refusal with its sentence (`max_len`, `min`, a default that is no address or not a text, a filter that is no object, a name of 0 or 16 characters or not a text, a UUID that is none, an empty list, five of them, a filter on an `int`, `bool` or `string`, the new type sentences), the cap of 4 and `addon_pick_find()`, the repair of a stored value (the empty text and good values kept, five kinds of bad ones back to the manifest's default); the permission (the bit, `addon_perm_ble_connect_ok` and `addon_perm_ble_picked_only`, the name, a typo refused, the update diff in both directions, from nothing and from `ble.state`, `ble.state` not named next to it) and the manifest check (the sentence without a `ble_device` setting, with a string setting, with one; the `ble` block's `connect` words). The existing tests of the type sentences, the gate and the address parse follow the new signatures. The scan's joining, the state, the host task's offer and the route are glue and run on the device.
+The device picker (2026-12-31, 21 tests: `test_ble_pick.c` 12 and `test_ble_pick_manifest.c` 9; 279 to 300): the value of a `ble_device` setting (the empty text, an address in either case, the ` public` and ` random` suffixes in any case, and a dozen bad ones: a stray space, a wrong suffix, two spaces, no space, dashes, a bad digit, a short address), the address with its suffix and the type it reports (none, public, random; a refused one changes nothing) and the two conflict sentences, the picked-only match (a list of values, an empty value never matching, not even the all-zero address), the results table (add, the strongest RSSI kept, a name kept once seen and replaced by a new one, an address of another type as another device, names cut at 29 and shown as printable ASCII, a full table of 20: dropped when not stronger, replacing the weakest when stronger, an update still going through; strongest first, a tie in order of arrival), the filter (every device, the name prefix in either case on a complete and a short name, longer than the name, no name; UUIDs as any one of them; both given), the scan request (20 ms of 20 ms, duplicate filter off; it wins the merge against a default and a lazy request, the controller plan when it leaves, when the last one leaves and when it is alone; the cap is 4 add-ons + 1), the time rules (30 s, 10 s without a GET at the edge, rounded-up seconds left), the JSON (nothing, a table of two read back with the real JSON parser, an error escaped and left out when empty, the worst case of 20 quote-heavy names and a long error that still fits 4,096, a buffer too small giving no answer at all, the 202), a POST's request by its sequence numbers (not taken, taken, abandoned while the scan starts, replaced), the route `/find` (with a query, a longer path refused) and every sentence word for word. The manifest: the type with its filter (a text or a list of UUIDs, a long UUID, any member order, a filter before the key, unknown members skipped, an empty filter, the largest filter), the defaults (empty, an address, with a suffix, in the pool), each refusal with its sentence (`max_len`, `min`, a default that is no address or not a text, a filter that is no object, a name of 0 or 16 characters or not a text, a UUID that is none, an empty list, five of them, a member other than `name` and `uuid`, a filter on an `int`, `bool` or `string`, the new type sentences), the cap of 4 and `addon_pick_find()`, the repair of a stored value (the empty text and good values kept, five kinds of bad ones back to the manifest's default); the permission (the bit, `addon_perm_ble_connect_ok` and `addon_perm_ble_picked_only`, the name, a typo refused, the update diff in both directions, from nothing and from `ble.state`, `ble.state` not named next to it) and the manifest check (the sentence without a `ble_device` setting, with a string setting, with one; the `ble` block's `connect` words). The existing tests of the type sentences, the gate and the address parse follow the new signatures. The scan's joining, the state, the host task's offer and the route are glue and run on the device.
 
 The host suite links mbedTLS from ESP-IDF's linux target (`REQUIRES mbedtls`); like `ota_manager`'s it names the three symbols the tf-psa-crypto library calls back into (`-u mbedtls_ms_time -u esp_mbedtls_mem_calloc -u esp_mbedtls_mem_free`). The footprint of the module (flash, internal RAM) is not measured yet.

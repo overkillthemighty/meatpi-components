@@ -367,6 +367,28 @@ void test_pick_time_rules(void)
     TEST_ASSERT_EQUAL(0, addon_pick_left_s(32000, 31000));
 }
 
+/* ---- a POST's request ---------------------------------------------------------------- */
+
+void test_pick_request_fate(void)
+{
+    /* not taken: nothing waits, or its POST gave up on it */
+    TEST_ASSERT_FALSE(addon_pick_req_takeable(false, 5, 0));
+    TEST_ASSERT_TRUE(addon_pick_req_takeable(true, 5, 0));
+    TEST_ASSERT_FALSE(addon_pick_req_takeable(true, 5, 5));
+    TEST_ASSERT_TRUE(addon_pick_req_takeable(true, 5, 4));      /* an older give-up */
+    TEST_ASSERT_TRUE(addon_pick_req_takeable(true, 6, 5));
+
+    /* taken, started: live, abandoned while the scan started, replaced by a newer one */
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_LIVE, addon_pick_req_fate(5, 5, 0));
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_LIVE, addon_pick_req_fate(5, 5, 4));
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_ABANDONED, addon_pick_req_fate(5, 5, 5));
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_REPLACED, addon_pick_req_fate(5, 6, 0));
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_REPLACED, addon_pick_req_fate(5, 7, 6));
+    /* both abandoned and replaced: it gave up */
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_ABANDONED, addon_pick_req_fate(5, 6, 5));
+    TEST_ASSERT_EQUAL(ADDON_PICK_REQ_LIVE, addon_pick_req_fate(0xffffffffu, 0xffffffffu, 0));
+}
+
 /* ---- the answers ----------------------------------------------------------------------------- */
 
 static cJSON *parse_json(const char *s)
@@ -487,8 +509,9 @@ void test_pick_sentences(void)
     TEST_ASSERT_EQUAL_STRING("fridge is not a ble_device setting of probe", m);
     TEST_ASSERT_EQUAL_STRING("Bluetooth is off: turn it on under Settings, Bluetooth",
                              ADDON_PICK_ERR_OFF);
-    TEST_ASSERT_EQUAL_STRING("finding devices needs the Bluetooth memory profile Full "
-                             "(Settings, Bluetooth)", ADDON_PICK_ERR_LEAN);
+    TEST_ASSERT_EQUAL_STRING("add-ons are not running: nothing can look for devices",
+                             ADDON_PICK_ERR_NO_TASK);
+    TEST_ASSERT_EQUAL_STRING("another settings page started a search", ADDON_PICK_ERR_REPLACED);
     TEST_ASSERT_EQUAL_STRING("Bluetooth ended the scan", ADDON_PICK_ERR_ENDED);
     TEST_ASSERT_EQUAL_STRING("this add-on may connect only to the devices "
                              "picked in its settings", ADDON_CONN_ERR_PICKED_ONLY);

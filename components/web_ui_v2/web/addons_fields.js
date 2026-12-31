@@ -295,6 +295,9 @@ kinds.ble_device=(cx,fd,p)=>{
     try{
       const d=await api(url);
       if(!on)return;
+      /* the unit runs one search: another field of this add-on took it (not
+         ours to end, and its devices are not ours to pick) */
+      if(d.key&&d.key!==k){end();draw([]);say("Another field started a search.");return;}
       const ds=Array.isArray(d.devices)?d.devices:[];
       draw(ds);
       if(d.scanning){say("Looking for devices, "+Math.max(0,d.left_s|0)+" s left");return;}

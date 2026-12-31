@@ -40,6 +40,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -68,9 +69,15 @@ typedef struct
     uint32_t           req_seq;
     uint32_t           done_seq;
     char               start_err[160];  /* of the request done_seq answers     */
+    uint32_t           abandon_seq;     /* a POST that gave up waiting for it  */
+    bool               lost;            /* a search of lost_slot was replaced  */
+    uint8_t            lost_slot;
+    char               lost_key[ADDON_KEY_LEN];
 } pick_t;
 
-static pick_t s_pk;
+/* PSRAM like the slots: every access is under ble_mux, the host task's too
+   (on_adv is not IRAM code) */
+static pick_t s_pk EXT_RAM_BSS_ATTR;
 
 bool addon_pick_active(void)
 {
@@ -126,10 +133,26 @@ void addon_pick_scan_ended(const char *why)
 static void do_start(const pick_req_t *r, uint32_t seq)
 {
     int64_t now = addon_now_ms();
-    bool joined = addon_ble_pick_joined();     /* the scan is ours already */
     const char *err = NULL;
 
+    addon_ble_reconcile();                      /* a scan ended behind our back is not ours */
+
+    bool joined = addon_ble_pick_joined();     /* the scan is ours already */
+
     portENTER_CRITICAL(&ble_mux);
+
+    if (s_pk.active && s_pk.slot != r->slot)
+    {
+        s_pk.lost = true;                       /* its page is told it lost */
+        s_pk.lost_slot = s_pk.slot;
+        memcpy(s_pk.lost_key, s_pk.key, sizeof(s_pk.lost_key));
+    }
+
+    if (s_pk.lost && s_pk.lost_slot == r->slot)
+    {
+        s_pk.lost = false;                      /* it searches again */
+    }
+
     s_pk.slot = r->slot;
     memcpy(s_pk.key, r->key, sizeof(s_pk.key));
     s_pk.f = r->f;
@@ -146,12 +169,18 @@ static void do_start(const pick_req_t *r, uint32_t seq)
         err = addon_ble_pick_join();
     }
 
-    if (err != NULL)
+    portENTER_CRITICAL(&ble_mux);
+
+    /* its POST may have given up while the scan started: then nobody will
+       poll, and no search may run (addon_run leaves the scan below) */
+    if (err != NULL || addon_pick_req_fate(seq, s_pk.req_seq, s_pk.abandon_seq) ==
+                       ADDON_PICK_REQ_ABANDONED)
     {
-        ended(false, NULL);
+        s_pk.active = false;
+        s_pk.held = false;
+        addon_pick_table_reset(&s_pk.tab);
     }
 
-    portENTER_CRITICAL(&ble_mux);
     snprintf(s_pk.start_err, sizeof(s_pk.start_err), "%s", (err != NULL) ? err : "");
     s_pk.done_seq = seq;
     portEXIT_CRITICAL(&ble_mux);
@@ -167,10 +196,14 @@ void addon_pick_service(void)
 
     if (s_pk.req_start)
     {
-        r = s_pk.req;
-        seq = s_pk.req_seq;
         s_pk.req_start = false;
-        start = true;
+
+        if (addon_pick_req_takeable(true, s_pk.req_seq, s_pk.abandon_seq))
+        {
+            r = s_pk.req;
+            seq = s_pk.req_seq;
+            start = true;
+        }
     }
 
     portEXIT_CRITICAL(&ble_mux);
@@ -178,6 +211,11 @@ void addon_pick_service(void)
     if (start)
     {
         do_start(&r, seq);
+    }
+
+    if (addon_pick_active())
+    {
+        addon_ble_reconcile();                  /* Bluetooth may have ended the scan */
     }
 
     if (addon_pick_active())
@@ -200,6 +238,19 @@ void addon_pick_service(void)
     {
         addon_ble_pick_leave();
     }
+}
+
+void addon_pick_halt(void)
+{
+    portENTER_CRITICAL(&ble_mux);
+    s_pk.active = false;
+    s_pk.held = false;
+    s_pk.req_start = false;
+    s_pk.lost = false;
+    s_pk.err[0] = '\0';
+    addon_pick_table_reset(&s_pk.tab);
+    portEXIT_CRITICAL(&ble_mux);
+    addon_ble_pick_leave();
 }
 
 bool addon_pick_waiting(void)
@@ -250,12 +301,29 @@ bool addon_pick_due(int64_t *due_ms)
 
 const char *addon_pick_ready(void)
 {
-    if (!ble_manager_is_ready())
+    return ble_manager_is_ready() ? NULL : ADDON_PICK_ERR_OFF;
+}
+
+/* the answer of request @p mine; with @p give_up a request not answered yet is
+   marked abandoned, under the same lock that do_start answers under */
+static bool answered(uint32_t mine, bool give_up, char *err, size_t n)
+{
+    bool done;
+
+    portENTER_CRITICAL(&ble_mux);
+    done = (int32_t)(s_pk.done_seq - mine) >= 0;
+
+    if (done)
     {
-        return ADDON_PICK_ERR_OFF;
+        snprintf(err, n, "%s", s_pk.start_err);
+    }
+    else if (give_up)
+    {
+        s_pk.abandon_seq = mine;
     }
 
-    return (strcmp(ble_manager_ram_profile(), "lean") == 0) ? ADDON_PICK_ERR_LEAN : NULL;
+    portEXIT_CRITICAL(&ble_mux);
+    return done;
 }
 
 bool addon_pick_start(uint8_t slot, const char *key, const addon_pick_decl_t *f,
@@ -274,31 +342,20 @@ bool addon_pick_start(uint8_t slot, const char *key, const addon_pick_decl_t *f,
 
     for (int waited = 0; waited < ADDON_PICK_WAIT_MS; waited += 20)
     {
-        bool done;
-
-        portENTER_CRITICAL(&ble_mux);
-        done = (int32_t)(s_pk.done_seq - mine) >= 0;
-        portEXIT_CRITICAL(&ble_mux);
-
-        if (done)
+        if (answered(mine, false, err, n))
         {
-            portENTER_CRITICAL(&ble_mux);
-            snprintf(err, n, "%s", s_pk.start_err);
-            portEXIT_CRITICAL(&ble_mux);
             return err[0] == '\0';
         }
 
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 
-    portENTER_CRITICAL(&ble_mux);
-
-    if (s_pk.req_seq == mine)
+    /* gives up: a search that starts after this is ended by addon_run */
+    if (answered(mine, true, err, n))
     {
-        s_pk.req_start = false;                 /* never taken: no ghost search */
+        return err[0] == '\0';
     }
 
-    portEXIT_CRITICAL(&ble_mux);
     snprintf(err, n, "%s", ADDON_PICK_ERR_LATE);
     return false;
 }
@@ -309,6 +366,11 @@ void addon_pick_stop(uint8_t slot)
 
     portENTER_CRITICAL(&ble_mux);
     mine = (s_pk.active || s_pk.held) && s_pk.slot == slot;
+
+    if (s_pk.lost && s_pk.lost_slot == slot)
+    {
+        s_pk.lost = false;                      /* its page leaves */
+    }
 
     if (mine)
     {
@@ -348,6 +410,15 @@ void addon_pick_snapshot(uint8_t slot, addon_pick_snap_t *s)
         {
             s_pk.poll_ms = now;                 /* the page is still watching */
         }
+    }
+    else if (s_pk.lost && s_pk.lost_slot == slot)
+    {
+        /* another add-on's page took the search: this page is told, with the
+           key it searched for */
+        memcpy(s->key, s_pk.lost_key, sizeof(s->key));
+        snprintf(s->err, sizeof(s->err), "%s", ADDON_PICK_ERR_REPLACED);
+        s->v.key = s->key;
+        s->v.error = s->err;
     }
 
     portEXIT_CRITICAL(&ble_mux);

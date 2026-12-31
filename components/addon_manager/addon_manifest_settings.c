@@ -42,6 +42,7 @@ typedef enum
     FB_SHAPE,                   /* not an object                          */
     FB_NAME,                    /* not 1 to 15 characters                 */
     FB_UUID,                    /* not 1 to 4 UUIDs                       */
+    FB_KEY,                     /* a member other than name and uuid      */
 } filter_bad_t;
 
 typedef struct
@@ -237,6 +238,7 @@ static esp_err_t filter_member(addon_js_t *j, const char *key, void *ctx)
         return filter_uuids(j, t);
     }
 
+    t->f_bad = FB_KEY;                  /* refused, not skipped: a typo fails closed */
     return addon_js_skip(j, ADDON_JS_ITEM_DEPTH + 1) ? ESP_OK : addon_js_malformed(j);
 }
 
@@ -424,6 +426,12 @@ static esp_err_t setting_judge_device(addon_js_t *j, addon_hooks_t *h,
     {
         return addon_js_refusef(j, "setting %s: its filter uuid must be a UUID or a "
                                 "list of 1 to 4 UUIDs", d->key);
+    }
+
+    if (t->f_bad == FB_KEY)
+    {
+        return addon_js_refusef(j, "setting %s: its filter takes only name and uuid",
+                                d->key);
     }
 
     if (h->n_pick >= ADDON_PICK_PER_ADDON)

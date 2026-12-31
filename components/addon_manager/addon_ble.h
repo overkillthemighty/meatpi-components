@@ -384,6 +384,10 @@ bool addon_ble_stop(addon_slot_t *s);
  *  forgotten, nothing called (before its VM is deleted). */
 void addon_ble_stopped(addon_slot_t *s);
 
+/** The add-ons stop (sleep, addon_run): a device picker search ends and the
+ *  controller follows the add-ons again (2026-12-31, addon_ble_pick.c). */
+void addon_pick_halt(void);
+
 /** The link state's map, as ble.state() returns it. */
 void addon_ble_push_state(struct bvm *vm);
 

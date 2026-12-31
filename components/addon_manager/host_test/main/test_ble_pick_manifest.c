@@ -89,7 +89,7 @@ void test_pick_manifest_device_accepted(void)
 
 void test_pick_manifest_filter_forms(void)
 {
-    /* a UUID as a text, a long UUID, the member order, an unknown member, an empty filter */
+    /* a UUID as a text, a long UUID, the member order, an empty filter */
     TEST_ASSERT_EQUAL(ESP_OK, parse_with(DEV(",\"filter\":{\"uuid\":\"FFF0\"}")));
     TEST_ASSERT_EQUAL(1, m.hooks.pick[0].n_uuids);
     TEST_ASSERT_EQUAL(0, m.hooks.pick[0].prefix_len);
@@ -102,9 +102,9 @@ void test_pick_manifest_filter_forms(void)
     TEST_ASSERT_EQUAL(ESP_OK, parse_with(DEV("")));              /* no filter: every device */
     TEST_ASSERT_EQUAL(1, m.hooks.n_pick);
 
-    /* the member order does not matter; a filter before the key; unknown members skipped */
+    /* the member order does not matter; a filter before the key */
     TEST_ASSERT_EQUAL(ESP_OK, parse_with(
-        "\"settings\":[{\"filter\":{\"x\":[1,{\"y\":2}],\"name\":\"ab\","
+        "\"settings\":[{\"filter\":{\"name\":\"ab\","
         "\"uuid\":[\"0000fff0-0000-1000-8000-00805f9b34fb\",\"abcd\"]},"
         "\"key\":\"a\",\"type\":\"ble_device\"}]"));
     TEST_ASSERT_EQUAL(2, m.hooks.pick[0].n_uuids);
@@ -160,6 +160,13 @@ void test_pick_manifest_device_refusals(void)
     refused(DEV(",\"filter\":\"WT-\""), SHAPE);
     refused(DEV(",\"filter\":[1]"), SHAPE);
     refused(DEV(",\"filter\":null"), SHAPE);
+
+    /* a member other than name and uuid is refused (a typo fails closed) */
+    static const char *const KEYS = "setting a: its filter takes only name and uuid";
+
+    refused(DEV(",\"filter\":{\"nane\":\"WT-\"}"), KEYS);
+    refused(DEV(",\"filter\":{\"x\":[1,{\"y\":2}],\"name\":\"ab\"}"), KEYS);
+    refused(DEV(",\"filter\":{\"uuids\":[\"1234\"]}"), KEYS);
     refused(DEV(",\"filter\":{\"name\":\"\"}"), NAME);
     refused(DEV(",\"filter\":{\"name\":\"1234567890123456\"}"), NAME);
     refused(DEV(",\"filter\":{\"name\":5}"), NAME);

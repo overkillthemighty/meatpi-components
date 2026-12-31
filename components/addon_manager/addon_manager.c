@@ -273,15 +273,15 @@ void addon_stop_one(addon_slot_t *s, addon_reason_t why)
 
 static void stop_all(addon_reason_t why)
 {
+    addon_pick_halt();                  /* 2026-12-31: the device picker's search too */
     for (size_t i = 0; i < s_n_slots; i++)
     {
         addon_stop_one(&s_slots[i], why);
     }
 }
 
-/* uninstall (2026-12-18): it stops and never starts again; its
-   registrations stay (they are init-time) and its slot is free after a
-   restart */
+/* uninstall (2026-12-18): it stops and never starts again; its registrations
+   stay (they are init-time) and its slot is free after a restart */
 static void remove_one(addon_slot_t *s)
 {
     addon_stop_one(s, ADDON_REASON_NONE);

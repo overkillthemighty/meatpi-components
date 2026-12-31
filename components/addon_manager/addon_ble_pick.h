@@ -56,8 +56,8 @@ struct httpd_req;
 #define ADDON_PICK_WAIT_MS      3000    /* a POST waits this long for addon_run */
 
 #define ADDON_PICK_ERR_OFF  "Bluetooth is off: turn it on under Settings, Bluetooth"
-#define ADDON_PICK_ERR_LEAN \
-    "finding devices needs the Bluetooth memory profile Full (Settings, Bluetooth)"
+#define ADDON_PICK_ERR_NO_TASK "add-ons are not running: nothing can look for devices"
+#define ADDON_PICK_ERR_REPLACED "another settings page started a search"
 #define ADDON_PICK_ERR_ENDED "Bluetooth ended the scan"
 #define ADDON_PICK_ERR_KEY \
     "the request needs a key: the key of a ble_device setting"
@@ -155,6 +155,23 @@ addon_pick_end_t addon_pick_ended(int64_t now_ms, int64_t deadline_ms,
 /** Seconds left to @p deadline_ms, rounded up; 0 when over. */
 uint32_t addon_pick_left_s(int64_t now_ms, int64_t deadline_ms);
 
+/* A POST's request, judged by the sequence numbers (2026-12-31): @p seq is the
+   request, @p latest_seq the newest one made, @p abandoned_seq the one a POST
+   gave up waiting for (0: none). */
+typedef enum
+{
+    ADDON_PICK_REQ_LIVE = 0,            /* go on                                  */
+    ADDON_PICK_REQ_ABANDONED,           /* its POST gave up: no search must run   */
+    ADDON_PICK_REQ_REPLACED,            /* a newer request came                   */
+} addon_pick_fate_t;
+
+addon_pick_fate_t addon_pick_req_fate(uint32_t seq, uint32_t latest_seq,
+                                      uint32_t abandoned_seq);
+
+/** addon_run takes the request: one is waiting (@p pending) and its POST has
+ *  not given up on it. */
+bool addon_pick_req_takeable(bool pending, uint32_t seq, uint32_t abandoned_seq);
+
 /* ---- the answers (pure) ------------------------------------------------------------ */
 
 /** What GET shows of the picker. */
@@ -197,7 +214,7 @@ bool addon_pick_due(int64_t *due_ms);   /* the time of its next end             
 void addon_pick_scan_ended(const char *why);
 
 /** NULL when a search can start, else the sentence of the 409: Bluetooth off or
- *  not ready, or the lean memory profile (any task). */
+ *  not ready (any task). The memory profile is the arbiter's to refuse. */
 const char *addon_pick_ready(void);
 
 /** POST: a search of add-on @p slot for setting @p key with filter @p f, replacing

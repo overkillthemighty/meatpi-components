@@ -42,6 +42,7 @@ void test_pick_time_rules(void);
 void test_pick_json_answers(void);
 void test_pick_route_find(void);
 void test_pick_sentences(void);
+void test_pick_request_fate(void);
 void test_pick_manifest_device_accepted(void);
 void test_pick_manifest_filter_forms(void);
 void test_pick_manifest_device_defaults(void);
@@ -635,6 +636,7 @@ void app_main(void)
     RUN_TEST(test_pick_json_answers);
     RUN_TEST(test_pick_route_find);
     RUN_TEST(test_pick_sentences);
+    RUN_TEST(test_pick_request_fate);
     RUN_TEST(test_pick_manifest_device_accepted);
     RUN_TEST(test_pick_manifest_filter_forms);
     RUN_TEST(test_pick_manifest_device_defaults);

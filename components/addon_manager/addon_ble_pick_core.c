@@ -254,6 +254,24 @@ void addon_pick_scan_params(addon_ble_sp_t *out)
     addon_ble_sp_resolve(&req, out);
 }
 
+/* ---- a POST's request --------------------------------------------------------------- */
+
+addon_pick_fate_t addon_pick_req_fate(uint32_t seq, uint32_t latest_seq,
+                                      uint32_t abandoned_seq)
+{
+    if (abandoned_seq == seq)
+    {
+        return ADDON_PICK_REQ_ABANDONED;
+    }
+
+    return (latest_seq != seq) ? ADDON_PICK_REQ_REPLACED : ADDON_PICK_REQ_LIVE;
+}
+
+bool addon_pick_req_takeable(bool pending, uint32_t seq, uint32_t abandoned_seq)
+{
+    return pending && abandoned_seq != seq;
+}
+
 /* ---- time ------------------------------------------------------------------------------ */
 
 addon_pick_end_t addon_pick_ended(int64_t now_ms, int64_t deadline_ms,
