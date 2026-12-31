@@ -25,9 +25,8 @@
  * @brief The pure rules of the add-ons' Bluetooth connections (2026-12-30),
  *        host-tested: the timing of a lease and of every_s, the gate that
  *        refuses a connect before ble_manager is asked, how a link's end and
- *        a failed connect are put in words, the per-add-on event queue (a
- *        waiting NOTIFY of the same characteristic is replaced, the oldest is
- *        dropped to make room), the table of the requests waiting for their
+ *        a failed connect are put in words (the per-add-on event queue is in
+ *        addon_ble_conn_q.c), the table of the requests waiting for their
  *        event, the subscriptions, the address types the scan heard, and the
  *        options of ble.connect with their sentences.
  */
@@ -132,168 +131,6 @@ void addon_conn_fail_text(const char *status_word, uint8_t hci, char *out, size_
     {
         snprintf(out, n, "%s", w);
     }
-}
-
-/* ---- the event queue -------------------------------------------------------------------- */
-
-void addon_cev_set_data(addon_cev_t *ev, const uint8_t *d, size_t n)
-{
-    size_t k = (n > ADDON_CONN_DATA) ? ADDON_CONN_DATA : n;
-
-    ev->full_len = (uint16_t)(n > 0xFFFF ? 0xFFFF : n);
-    ev->len = (uint16_t)k;
-    ev->cut = n > ADDON_CONN_DATA;
-
-    if (k > 0 && d != NULL)
-    {
-        memcpy(ev->data, d, k);
-    }
-}
-
-void addon_cq_reset(addon_cq_t *q)
-{
-    q->head = 0;
-    q->count = 0;
-    q->dropped = 0;
-    memset(q->gap, 0, sizeof(q->gap));
-    q->gap_next = 0;
-}
-
-static addon_cev_t *at(addon_cq_t *q, uint8_t i)
-{
-    return &q->e[(q->head + i) % ADDON_CONN_Q];
-}
-
-static bool same_chr_p(const uint8_t svc[16], const uint8_t chr[16], const addon_cev_t *ev)
-{
-    return memcmp(svc, ev->svc, 16) == 0 && memcmp(chr, ev->chr, 16) == 0;
-}
-
-static bool same_chr(const addon_cev_t *a, const addon_cev_t *b)
-{
-    return memcmp(a->svc, b->svc, 16) == 0 && memcmp(a->chr, b->chr, 16) == 0;
-}
-
-/* 2026-12-31: the characteristic of @p ev lost a notification */
-static void gap_mark(addon_cq_t *q, const addon_cev_t *ev)
-{
-    int free_at = -1;
-
-    for (uint8_t i = 0; i < ADDON_CONN_SUBS; i++)
-    {
-        if (q->gap[i].used && same_chr_p(q->gap[i].svc, q->gap[i].chr, ev))
-        {
-            return;
-        }
-
-        if (!q->gap[i].used && free_at < 0)
-        {
-            free_at = i;
-        }
-    }
-
-    if (free_at < 0)
-    {
-        free_at = q->gap_next;
-        q->gap_next = (uint8_t)((q->gap_next + 1) % ADDON_CONN_SUBS);
-    }
-
-    q->gap[free_at].used = true;
-    memcpy(q->gap[free_at].svc, ev->svc, 16);
-    memcpy(q->gap[free_at].chr, ev->chr, 16);
-}
-
-/* true (and cleared) when the characteristic of @p ev has a gap marked */
-static bool gap_take(addon_cq_t *q, const addon_cev_t *ev)
-{
-    for (uint8_t i = 0; i < ADDON_CONN_SUBS; i++)
-    {
-        if (q->gap[i].used && same_chr_p(q->gap[i].svc, q->gap[i].chr, ev))
-        {
-            q->gap[i].used = false;
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/* removes entry @p i (oldest is 0), keeping the order of the others */
-static void drop_at(addon_cq_t *q, uint8_t i)
-{
-    for (uint8_t k = i; k + 1 < q->count; k++)
-    {
-        *at(q, k) = *at(q, (uint8_t)(k + 1));
-    }
-
-    q->count--;
-}
-
-addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev)
-{
-    addon_cq_put_t r = ADDON_CQ_PUT;
-
-    if (ev->kind == ADDON_CEV_NOTIFY && !ev->stream)
-    {
-        /* the latest of a characteristic wins, in the old one's place (2026-12-31: not for
-           a stream subscription, whose notifications each wait their turn) */
-        for (uint8_t i = 0; i < q->count; i++)
-        {
-            addon_cev_t *w = at(q, i);
-
-            if (w->kind == ADDON_CEV_NOTIFY && same_chr(w, ev))
-            {
-                *w = *ev;
-                q->dropped++;
-                gap_mark(q, ev);
-                return ADDON_CQ_REPLACED;
-            }
-        }
-    }
-
-    if (q->count >= ADDON_CONN_Q)
-    {
-        /* make room: the oldest waiting NOTIFY goes */
-        uint8_t i = 0;
-
-        while (i < q->count && at(q, i)->kind != ADDON_CEV_NOTIFY)
-        {
-            i++;
-        }
-
-        if (i == q->count)
-        {
-            return ADDON_CQ_FULL;
-        }
-
-        gap_mark(q, at(q, i));
-        drop_at(q, i);
-        q->dropped++;
-        r = ADDON_CQ_MADE_ROOM;
-    }
-
-    *at(q, q->count) = *ev;
-    q->count++;
-    return r;
-}
-
-bool addon_cq_take(addon_cq_t *q, addon_cev_t *out)
-{
-    if (q->count == 0)
-    {
-        return false;
-    }
-
-    *out = q->e[q->head];
-    out->gap = (out->kind == ADDON_CEV_NOTIFY) && gap_take(q, out);
-    q->head = (uint8_t)((q->head + 1) % ADDON_CONN_Q);
-    q->count--;
-    return true;
-}
-
-bool addon_cq_pending(const addon_cq_t *q)
-{
-    return q->count > 0;
 }
 
 /* ---- the requests waiting ---------------------------------------------------------------- */
@@ -418,6 +255,17 @@ bool addon_csubs_stream(const addon_csubs_t *t, const uint8_t svc[16], const uin
     const addon_csub_t *e = sub_find(t, svc, chr);
 
     return e != NULL && e->stream;
+}
+
+void addon_csubs_set_stream(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],
+                            bool stream)
+{
+    addon_csub_t *e = sub_find(t, svc, chr);
+
+    if (e != NULL)
+    {
+        e->stream = stream;
+    }
 }
 
 bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],

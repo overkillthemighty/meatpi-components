@@ -204,3 +204,107 @@ void test_conn_stream_options(void)
     TEST_ASSERT_TRUE(strlen(msg) < ADDON_BO_MSG);
     TEST_ASSERT_NOT_NULL(strstr(msg, "abcdefghijklmnopqrstuvwx:"));
 }
+
+/* a stream subscription switched to plain with notifications waiting: the newest takes
+   the oldest's place, the others go, each counted: in order, none stale */
+void test_conn_stream_switch_to_plain(void)
+{
+    addon_cq_reset(&q);
+    put(7, 1, true, ADDON_CQ_PUT);
+    put(8, 80, true, ADDON_CQ_PUT);
+    put(7, 2, true, ADDON_CQ_PUT);
+    put(7, 3, true, ADDON_CQ_PUT);
+    put(7, 4, false, ADDON_CQ_REPLACED);
+    TEST_ASSERT_EQUAL_UINT32(3, q.dropped);      /* two removed, one replaced */
+    TEST_ASSERT_EQUAL(2, q.count);
+    take(7, 4, true);                            /* the newest, in the oldest's place */
+    take(8, 80, false);
+    TEST_ASSERT_FALSE(addon_cq_pending(&q));
+}
+
+void test_conn_stream_gap_forgotten(void)
+{
+    uint8_t s[16] = { 1 }, c[16] = { 7 }, c2[16] = { 8 };
+
+    /* the link ended: every mark goes */
+    addon_cq_reset(&q);
+    put(7, 0, false, ADDON_CQ_PUT);
+    put(7, 1, false, ADDON_CQ_REPLACED);
+    addon_cq_gap_clear(&q);
+    take(7, 1, false);
+
+    /* one characteristic unsubscribed: its mark goes, the other's stays */
+    put(7, 0, false, ADDON_CQ_PUT);
+    put(7, 1, false, ADDON_CQ_REPLACED);
+    put(8, 0, false, ADDON_CQ_PUT);
+    put(8, 1, false, ADDON_CQ_REPLACED);
+    addon_cq_gap_forget(&q, s, c);
+    take(7, 1, false);
+    take(8, 1, true);
+    addon_cq_gap_forget(&q, s, c2);              /* nothing marked: no harm */
+}
+
+void test_conn_stream_gap_eviction_prefers_unsubscribed(void)
+{
+    static addon_csubs_t t;
+    uint8_t s[16] = { 1 }, c[16] = { 0 };
+    bool existed;
+    addon_cev_t o;
+
+    addon_csubs_clear(&t);
+    addon_cq_reset(&q);
+
+    /* chr 1..7 and 9 are subscribed; chr 8 is not (any more) */
+    for (uint8_t k = 1; k <= 9; k++)
+    {
+        if (k != 8)
+        {
+            c[0] = k;
+            TEST_ASSERT_TRUE(addon_csubs_add(&t, s, c, true, &existed));
+        }
+    }
+
+    /* eight stream events of chr 1..8, then eight of chr 100 push them out: eight marks */
+    for (uint8_t k = 1; k <= 8; k++)
+    {
+        addon_cev_t e = nev(k, 0, true);
+
+        TEST_ASSERT_EQUAL(ADDON_CQ_PUT, addon_cq_put_subs(&q, &e, &t));
+    }
+
+    for (uint8_t k = 0; k < ADDON_CONN_Q; k++)
+    {
+        addon_cev_t e = nev(100, k, true);
+
+        TEST_ASSERT_EQUAL(ADDON_CQ_MADE_ROOM, addon_cq_put_subs(&q, &e, &t));
+    }
+
+    while (addon_cq_take(&q, &o))
+    {
+    }
+
+    /* the table is full: a mark for chr 9 must take chr 8's place (round robin would
+       have taken chr 1's) */
+    for (uint8_t k = 0; k <= ADDON_CONN_Q; k++)
+    {
+        addon_cev_t e = nev(9, k, true);
+
+        (void)addon_cq_put_subs(&q, &e, &t);
+    }
+
+    TEST_ASSERT_TRUE(addon_cq_take(&q, &o));
+    TEST_ASSERT_TRUE(o.gap);                     /* chr 9's own mark */
+
+    while (addon_cq_take(&q, &o))
+    {
+    }
+
+    for (uint8_t k = 1; k <= 8; k++)
+    {
+        addon_cev_t e = nev(k, 5, true);
+
+        TEST_ASSERT_EQUAL(ADDON_CQ_PUT, addon_cq_put_subs(&q, &e, &t));
+        TEST_ASSERT_TRUE(addon_cq_take(&q, &o));
+        TEST_ASSERT_EQUAL_MESSAGE(k != 8, o.gap, "a live mark stays, the stale one went");
+    }
+}

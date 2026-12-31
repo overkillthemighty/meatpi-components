@@ -137,6 +137,20 @@ typedef struct
 /** Sets @p ev's value from @p d (@p n bytes), cut to ADDON_CONN_DATA. */
 void addon_cev_set_data(addon_cev_t *ev, const uint8_t *d, size_t n);
 
+/* the characteristics an add-on subscribed (the functions are below): defined here, the
+   queue's put reads it */
+typedef struct
+{
+    bool    used;
+    bool    stream;             /* 2026-12-31: notifications queue in order, none replaced */
+    uint8_t svc[16], chr[16];
+} addon_csub_t;
+
+typedef struct
+{
+    addon_csub_t e[ADDON_CONN_SUBS];
+} addon_csubs_t;
+
 /* 2026-12-31: a characteristic that lost a notification and has not had one
    delivered since (the gap the next one reports) */
 typedef struct
@@ -169,6 +183,15 @@ void addon_cq_reset(addon_cq_t *q);
  *  NOTIFY replaced or dropped marks its characteristic's gap; addon_cq_take
  *  reports it (out->gap) on the next NOTIFY of that characteristic and clears it. */
 addon_cq_put_t addon_cq_put(addon_cq_t *q, const addon_cev_t *ev);
+/** The same, knowing the subscriptions (2026-12-31): when the gap table is full, a mark of
+ *  a characteristic that is not subscribed is the one to go. A stream subscription
+ *  switched to plain with notifications waiting: the newest takes the oldest's place and
+ *  the others go (each counted), so the order stays. */
+addon_cq_put_t addon_cq_put_subs(addon_cq_t *q, const addon_cev_t *ev,
+                                 const addon_csubs_t *subs);
+/** Forgets every gap mark (the link ended), or one characteristic's (unsubscribed). */
+void addon_cq_gap_clear(addon_cq_t *q);
+void addon_cq_gap_forget(addon_cq_t *q, const uint8_t svc[16], const uint8_t chr[16]);
 bool addon_cq_take(addon_cq_t *q, addon_cev_t *out);
 bool addon_cq_pending(const addon_cq_t *q);
 
@@ -213,18 +236,6 @@ bool addon_cops_has_kind(const addon_cops_t *t, uint8_t kind);
 
 /* ---- the characteristics an add-on subscribed (pure) ---------------------------------- */
 
-typedef struct
-{
-    bool    used;
-    bool    stream;             /* 2026-12-31: notifications queue in order, none replaced */
-    uint8_t svc[16], chr[16];
-} addon_csub_t;
-
-typedef struct
-{
-    addon_csub_t e[ADDON_CONN_SUBS];
-} addon_csubs_t;
-
 void addon_csubs_clear(addon_csubs_t *t);
 /** Adds it (already there: no new place, @p existed true, and the stream flag
  *  is updated, 2026-12-31). false when ADDON_CONN_SUBS are held. */
@@ -232,6 +243,9 @@ bool addon_csubs_add(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[
                      bool stream, bool *existed);
 /** True when the characteristic is subscribed in stream mode. */
 bool addon_csubs_stream(const addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
+/** Sets the flag of an entry that is there (a refused re-subscribe puts the old one back). */
+void addon_csubs_set_stream(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16],
+                            bool stream);
 bool addon_csubs_has(const addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
 bool addon_csubs_remove(addon_csubs_t *t, const uint8_t svc[16], const uint8_t chr[16]);
 

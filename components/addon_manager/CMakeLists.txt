@@ -22,6 +22,7 @@ idf_component_register(
          "addon_ble_conn.c"
          "addon_ble_conn_run.c"
          "addon_ble_conn_core.c"
+         "addon_ble_conn_q.c"
          "addon_ble_disc_core.c"
          "addon_bind_ble_disc.c"
          "addon_bind_ble_conn.c"

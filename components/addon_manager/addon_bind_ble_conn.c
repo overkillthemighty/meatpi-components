@@ -551,14 +551,16 @@ static int m_subscribe(bvm *vm)
     uint32_t op = 0;
     int top = be_top(vm);
 
-    if (top < 3 || top > 4 || !be_isfunction(vm, 3) || (top == 4 && !be_ismapinstance(vm, 4)))
+    bool has = top == 4 && !be_isnil(vm, 4);        /* nil: no options (2026-12-31) */
+
+    if (top < 3 || top > 4 || !be_isfunction(vm, 3) || (has && !be_ismapinstance(vm, 4)))
     {
         be_raise(vm, "type_error", "ble.subscribe(service, characteristic, function, [map])");
     }
 
     parse_uuids(vm, "subscribe", &svc, &chr);
 
-    bool stream = (top == 4) && sub_opts(vm, 4);
+    bool stream = has && sub_opts(vm, 4);
     const char *why = addon_ble_conn_subscribe(s, &svc, &chr, true, stream, &op);
 
     if (why != NULL)

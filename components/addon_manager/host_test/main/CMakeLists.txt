@@ -64,6 +64,7 @@ idf_component_register(
          "${comp_dir}/addon_ble_share_core.c"
          "${comp_dir}/addon_ble_check.c"
          "${comp_dir}/addon_ble_conn_core.c"
+         "${comp_dir}/addon_ble_conn_q.c"
          "${comp_dir}/addon_ble_disc_core.c"
          "${comp_dir}/addon_usb_core.c"
          "${comp_dir}/addon_crypto_core.c"

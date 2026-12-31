@@ -180,11 +180,12 @@ static void on_cev(const ble_manager_cev_t *e, void *ctx)
     portENTER_CRITICAL(&ble_mux);
 
     /* 2026-12-31: a stream subscription's notifications are never replaced; the table is
-       read under ble_mux (addon_ble_conn_subscribe writes it under the same lock) */
+       read under ble_mux, and every write of it (subscribe, unsubscribe, a failed
+       subscribe, the end of the link) is made under the same lock */
     ev.stream = e->kind == BLE_MANAGER_CEV_NOTIFY &&
                 addon_csubs_stream(&c->subs, ev.svc, ev.chr);
 
-    addon_cq_put_t r = addon_cq_put(&c->q, &ev);
+    addon_cq_put_t r = addon_cq_put_subs(&c->q, &ev, &c->subs);
 
     portEXIT_CRITICAL(&ble_mux);
 
@@ -365,6 +366,22 @@ const char *addon_ble_conn_write(addon_slot_t *s, const addon_uuid_t *svc,
     return NULL;
 }
 
+void cn_subs_drop(conn_t *c, const uint8_t svc[16], const uint8_t chr[16])
+{
+    portENTER_CRITICAL(&ble_mux);
+    (void)addon_csubs_remove(&c->subs, svc, chr);
+    addon_cq_gap_forget(&c->q, svc, chr);
+    portEXIT_CRITICAL(&ble_mux);
+}
+
+void cn_subs_clear(conn_t *c)
+{
+    portENTER_CRITICAL(&ble_mux);
+    addon_csubs_clear(&c->subs);
+    addon_cq_gap_clear(&c->q);
+    portEXIT_CRITICAL(&ble_mux);
+}
+
 const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
                                      const addon_uuid_t *chr, bool on, bool stream,
                                      uint32_t *op)
@@ -374,6 +391,7 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
     conn_t *c;
     uint8_t link;
     bool existed = false;
+    bool was_stream = false;
     bool ok = true;
     const char *no = ready(s, &c, &link, owner, sizeof(owner));
 
@@ -385,6 +403,7 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
     if (on)
     {
         portENTER_CRITICAL(&ble_mux);
+        was_stream = addon_csubs_stream(&c->subs, svc->b, chr->b);
         ok = addon_csubs_add(&c->subs, svc->b, chr->b, stream, &existed);
         portEXIT_CRITICAL(&ble_mux);
     }
@@ -405,7 +424,14 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
     {
         if (on && !existed)
         {
-            (void)addon_csubs_remove(&c->subs, svc->b, chr->b);
+            cn_subs_drop(c, svc->b, chr->b);
+        }
+        else if (on)
+        {
+            /* 2026-12-31: a refused re-subscribe leaves the mode as it was */
+            portENTER_CRITICAL(&ble_mux);
+            addon_csubs_set_stream(&c->subs, svc->b, chr->b, was_stream);
+            portEXIT_CRITICAL(&ble_mux);
         }
 
         return refused(w);
@@ -413,7 +439,7 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
 
     if (!on)
     {
-        (void)addon_csubs_remove(&c->subs, svc->b, chr->b);
+        cn_subs_drop(c, svc->b, chr->b);
     }
 
     (void)addon_cops_add(&c->ops, on ? ADDON_COP_SUB : ADDON_COP_UNSUB, *op, false,

@@ -141,7 +141,7 @@ static void on_down(addon_slot_t *s, const addon_cev_t *ev)
 
     if (cn_conn[i] != NULL)
     {
-        addon_csubs_clear(&cn_conn[i]->subs);
+        cn_subs_clear(cn_conn[i]);
         addon_cops_clear(&cn_conn[i]->ops);
     }
 
@@ -172,7 +172,7 @@ static void on_value(addon_slot_t *s, const addon_cev_t *ev)
         {
             addon_conn_call_t f = { .kind = ADDON_CC_FORGET, .key = key };
 
-            (void)addon_csubs_remove(&cn_conn[i]->subs, op.svc, op.chr);
+            cn_subs_drop(cn_conn[i], op.svc, op.chr);
             addon_conn_sub_key(key, sizeof(key), op.svc, op.chr);
             addon_ble_note(s, ADDON_NOTE_OPFAIL, "ble.subscribe failed: %s", err);
             (void)call(s, &f);

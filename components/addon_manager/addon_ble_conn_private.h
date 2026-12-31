@@ -61,5 +61,11 @@ extern uint32_t cn_connects[ADDON_MAX];
 extern uint32_t cn_fails[ADDON_MAX];
 extern uint32_t cn_ndrop[ADDON_MAX];
 
+/** 2026-12-31: a characteristic is no longer subscribed: its entry and its gap mark go,
+ *  under ble_mux (the host task reads both there). */
+void cn_subs_drop(conn_t *c, const uint8_t svc[16], const uint8_t chr[16]);
+/** The link ended: every subscription and every gap mark goes, under ble_mux. */
+void cn_subs_clear(conn_t *c);
+
 /** "addon:<id>", ble_manager's owner name. */
 void cn_owner_of(const addon_slot_t *s, char *out, size_t n);
