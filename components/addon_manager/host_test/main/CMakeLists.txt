@@ -31,6 +31,8 @@ idf_component_register(
          "test_ble_conn_more.c"
          "test_ble_disc.c"
          "test_usb.c"
+         "test_crypto.c"
+         "test_crypto_ecdh.c"
          "test_wca.c"
          "test_publish.c"
          "test_wca_fields.c"
@@ -63,15 +65,22 @@ idf_component_register(
          "${comp_dir}/addon_ble_conn_core.c"
          "${comp_dir}/addon_ble_disc_core.c"
          "${comp_dir}/addon_usb_core.c"
+         "${comp_dir}/addon_crypto_core.c"
+         "${comp_dir}/addon_crypto_ecdh.c"
          "${comp_dir}/addon_manifest_ble.c"
          "${comp_dir}/addon_wca_core.c"
          "${comp_dir}/addon_wca_check.c"
          "${comp_dir}/addon_publish_core.c"
     INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
-    REQUIRES unity
+    REQUIRES unity mbedtls esp_hw_support
 )
 # the helpers read untrusted bytes (the wire reader is fuzzed): the suite
 # runs under AddressSanitizer and UndefinedBehaviorSanitizer
 target_compile_options(${COMPONENT_LIB} PRIVATE -fsanitize=address,undefined
                        -fno-sanitize-recover=all -fno-omit-frame-pointer)
 target_link_libraries(${COMPONENT_LIB} INTERFACE -fsanitize=address,undefined)
+# the linux link names each mbedtls library once, in dependency order, and
+# tf-psa-crypto calls back into the port (see ota_manager's host test): the
+# three symbols are asked for by name so their objects are pulled in
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-u mbedtls_ms_time" "-u esp_mbedtls_mem_calloc" "-u esp_mbedtls_mem_free")

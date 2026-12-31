@@ -71,6 +71,9 @@ idf_component_register(
          "addon_bind_publish.c"
          "addon_usb_core.c"
          "addon_bind_usb.c"
+         "addon_crypto_core.c"
+         "addon_crypto_ecdh.c"
+         "addon_bind_crypto.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # berry: the VMs and the heap hook; event_manager: emit, the

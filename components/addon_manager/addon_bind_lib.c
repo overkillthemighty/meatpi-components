@@ -23,7 +23,8 @@
 /**
  * @file addon_bind_lib.c
  * @brief The always-allowed helpers as bindings (the pure parts are
- *        addon_lib.c; the wire module is addon_bind_wire.c). None blocks,
+ *        addon_lib.c; the wire module is addon_bind_wire.c, the crypto module
+ *        addon_bind_crypto.c, registered from here). None blocks,
  *        none allocates C memory a raise could skip: every buffer is the
  *        task's (PSRAM) stack or a Berry object charged to the add-on.
  *
@@ -40,6 +41,7 @@
  *   load(file) -> its value          runs a .be file of its own folder
  */
 #include "addon_manager_private.h"
+#include "addon_crypto.h"
 #include "addon_disable.h"
 #include "addon_lib.h"
 #include "addon_wca.h"
@@ -475,4 +477,5 @@ void addon_bind_lib_register(bvm *vm)
     be_regfunc(vm, "audit", b_audit);
     be_regfunc(vm, "load", b_load);
     addon_bind_wire_register(vm);
+    addon_bind_crypto_register(vm);    /* addon_bind_crypto.c (2026-12-31) */
 }

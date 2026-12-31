@@ -229,9 +229,11 @@ declared events only: the manifest's `events`.
 | `audit(what [, detail])` → bool | a record in the security log's `addon` class: who is the add-on's id (never what it says), detail `<what>: <detail>` cut to 31 characters. One per 10 s per add-on: past that false, counted in `audits_dropped` (`GET /api/addons`); a repeat folds into its record as security_log does |
 | `load(file)` → its value | runs `file` of the add-on's **own** folder in its VM (its globals become the add-on's) and hands back the file's value. `file` is 1 to 31 of `A-Z a-z 0-9 _ - .` ending in `.be`: no `/`, no `..`, nothing absolute (else `value_error`). Every file loaded counts against the main file's 96 KB, the main file included, per run (past it `value_error`); a missing file is an `io_error`. The read's wait is not charged to the callback (below) |
 | `wire` | the protobuf wire format (below) |
+| `crypto` | MD5, SHA-256, HMAC, HKDF, AES-CBC/ECB/CTR, `random()`, ECDH on secp160r1, secp256r1 and x25519 over mbedTLS (2026-12-31, "The `crypto` module" below): pure computation over the bytes handed in, reads no device or user data, so no permission, registered for every add-on like `millis()` and `wire` |
 
-No AEAD, X25519 or Ed25519: no add-on in view needs them, and add-ons
-must not build their own transport crypto.
+No AEAD or Ed25519: no add-on in view needs them. The standard primitives of a
+Bluetooth session (hashes, AES, ECDH) are the `crypto` module below; add-ons
+must not build their own.
 
 **`wire`**, for protobuf and similar TLV data (a radio's frames, a BLE
 advertisement). The readers never raise on bad bytes, only on arguments
@@ -244,6 +246,130 @@ of the wrong kind: a frame from a radio is not trusted.
 | `wire.put_varint(b, v)` → b | appends `v` (a negative int takes 10 bytes, as protobuf writes an int64) |
 | `wire.put_tag(b, field, wt)` → b | field 1 to 2^29 - 1, wt 0, 1, 2 or 5 (else `value_error`) |
 | `wire.put_fixed32(b, v)` → b | 4 bytes, little endian |
+
+### The `crypto` module (2026-12-31)
+
+Always allowed, **no permission**: pure computation over the bytes an
+add-on hands in. It reads no device or user data, keeps nothing between
+calls, opens no key store and talks to nothing, so there is nothing to
+grant (the same as `millis()`, `sha256()` and `wire`). It is the standard
+crypto a modern Bluetooth device wants (an AES-CBC session over an ECDH key
+exchange, as the EcoFlow Delta 3 Plus does), over ESP-IDF's mbedTLS 4.1.
+`addon_bind_crypto.c` is the binding, `addon_crypto_core.c` the hashes, HMAC,
+HKDF, AES and the argument rules, `addon_crypto_ecdh.c` the key exchange (the
+pure parts; host-tested with known answers). The module is a global like
+`wire`: use `crypto.md5(...)`; `import crypto` is an `import_error`, as for the
+other modules of the engine.
+
+Arguments are bytes or texts, results are bytes. At most 4096 bytes of input
+a call (else `value_error`). An add-on's own wrong argument is a `value_error`
+(or `type_error`) with a sentence naming the field and the range; what a
+**device** sends (padding, a peer key) is never an error, it is `nil` and
+`crypto.error()` says why, so a device's garbage does not stop the add-on.
+
+| Call | What |
+|---|---|
+| `crypto.md5(data)` → bytes(16) | RFC 1321 (for protocols that ask for it, not for security) |
+| `crypto.sha256(data)` → bytes(32) | FIPS 180 |
+| `crypto.hmac_sha256(key, data)` → bytes(32) | RFC 2104 / 4231 |
+| `crypto.hkdf_sha256(ikm, salt, info, len)` → bytes(len) | RFC 5869; `salt` and `info` may be `nil` or empty (an empty salt is 32 zero bytes); `len` 1 to 255, else `value_error: crypto.hkdf_sha256: len is 1 to 255` |
+| `crypto.aes_cbc_encrypt(key, iv, data [, pad])` → bytes | AES-128 or AES-256 (key 16 or 32 bytes, else `value_error: crypto.aes_cbc_encrypt: key is 16 or 32 bytes`), iv 16 bytes (`... iv is 16 bytes`). `pad` is true by default: PKCS7, the output is `(len / 16 + 1) * 16` bytes. With `pad` false `data` must be a multiple of 16 bytes, else `value_error: crypto.aes_cbc_encrypt: data is a multiple of 16 bytes without pad` |
+| `crypto.aes_cbc_decrypt(key, iv, data [, pad])` → bytes or nil | the same; with `pad` the padding is checked and cut. **Bad padding, or data that is not whole blocks (or empty), is `nil`**, error text `bad padding`. Without `pad` the data must be whole blocks (`value_error`) |
+| `crypto.aes_ecb_encrypt(key, block)` / `crypto.aes_ecb_decrypt(key, block)` → bytes(16) | one block, for protocols that build their own modes (`block is 16 bytes`) |
+| `crypto.aes_ctr(key, nonce, data)` → bytes | the 16-byte `nonce` is the whole counter block and counts up as one big-endian number (NIST SP 800-38A F.5); same call both ways (`nonce is 16 bytes`) |
+| `crypto.random(n)` → bytes | `n` 1 to 256 (else `value_error: crypto.random: n is 1 to 256`), from `esp_fill_random` (a CSPRNG while the radio is on) |
+| `crypto.ecdh_keypair(curve)` → `{"priv": bytes, "pub": bytes}` | a new key pair; `curve` is `"secp160r1"`, `"secp256r1"` or `"x25519"` (else `value_error: crypto.ecdh_keypair: curve is secp160r1, secp256r1 or x25519`) |
+| `crypto.ecdh_shared(curve, priv, peer_pub)` → bytes or nil | the shared secret: the **X coordinate**, big endian, a field wide (20 bytes for secp160r1, 32 for secp256r1, and for x25519 the 32-byte `u` of RFC 7748). A `priv` of the wrong size is `value_error: crypto.ecdh_shared: priv is 21 bytes for secp160r1` (32 for the other two); one that is 0 or not below the curve's order is `value_error: crypto.ecdh_shared: priv is not a valid key for <curve>` |
+| `crypto.error()` → text or nil | why the last `aes_cbc_decrypt` or `ecdh_shared` gave `nil`: `bad padding`, `peer key has the wrong length`, `peer key is not on the curve`, `peer key is a low-order point`; `nil` when that call worked (the reason is kept in the add-on's own module, so add-ons never see each other's) |
+
+**Keys on the wire.** A `pub` is the raw `X||Y`, big endian, with no `0x04`
+prefix: 40 bytes for secp160r1, 64 for secp256r1 (what python-ecdsa's
+`to_string()` gives). `peer_pub` takes that, or `0x04||X||Y` (41 and 65
+bytes). A secp160r1 `priv` is 21 bytes (its order has 161 bits; python-ecdsa's
+`to_string()` of a signing key). x25519 keys are the 32-byte strings of RFC
+7748 (little endian); a private key is clamped on use. A peer key that is not
+on the curve, or has a length no form has, is `nil` with its reason. For
+x25519 a point of small order (mbedTLS refuses the known ones, and a secret
+that came out all zero is refused too) is `nil`,
+`peer key is a low-order point`. The shared secret is never hashed: the
+protocol does that (the EcoFlow way: `key = secret[0..15]`, `iv =
+crypto.md5(secret)`, `crypto.aes_cbc_encrypt(key, iv, text)`).
+
+**secp160r1 is not an mbedTLS curve.** Its parameters are loaded into an
+`mbedtls_ecp_group` by hand (`addon_crypto_ecdh.c`), from SEC 2 v1.0 section
+2.2.1: `p = 2^160 - 2^31 - 1` (`ffffffffffffffffffffffffffffffff7fffffff`),
+`a = p - 3` (mbedTLS keeps `a = -3` as "A not set"), `b =
+1c97befc54bd7a8b65acf89f81d4d4adc565fa45`, `G = (4a96b5688ef573284664698968c38bb913cbfc82,
+23a628553168947d59dcc912042351377ac5fb32)`, `n =
+0100000000000000000001f4c8f927aed3ca752257` (161 bits), `h = 1`. The digits
+were checked one by one against two independent copies: python-ecdsa 0.19.2's
+`ecdsa.curves.SECP160r1` and OpenSSL 3.5's explicit parameters
+(`openssl ecparam -name secp160r1 -param_enc explicit`); SEC 2's own text was
+not re-read. The host tests then check the arithmetic with the curve: two
+key pairs and their shared secret from python-ecdsa (both ways), a private
+key of `n - 1` whose public key must be `G` with `Y` negated, `n` and 0 as
+refused private keys, and points off the curve. The group's `id` stays `NONE`,
+and the stock `mbedtls_ecp_mul`, `mbedtls_ecp_check_pubkey` and
+`mbedtls_ecp_gen_privkey` work on it unchanged (they only read the group's
+numbers); there is no fast reduction for this prime, so it is slower than the
+curves mbedTLS knows (below).
+
+**What the build needs.** `MBEDTLS_ECP_C` with the short Weierstrass code and
+the Curve25519 and secp256r1 groups, `MBEDTLS_AES_C` with CBC and CTR, and
+PSA's MD5 and SHA-256. The firmware's `sdkconfig` (checked 2026-12-31):
+`CONFIG_MBEDTLS_ECP_C=y`, `CONFIG_MBEDTLS_ECP_DP_SECP256R1_ENABLED=y`,
+`CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED=y`, `CONFIG_MBEDTLS_ECDH_C=y`,
+`CONFIG_MBEDTLS_AES_C=y`, `CONFIG_MBEDTLS_CIPHER_MODE_CBC=y` and `_CTR=y`,
+`CONFIG_MBEDTLS_MD5_C=y` with `CONFIG_MBEDTLS_ROM_MD5=y`. With the ROM MD5 the
+legacy `mbedtls_md5_*` functions are not built, so MD5 and SHA-256 go
+through PSA (`psa_hash_*`, as `sha256()` does); AES and ECP use mbedTLS 4.1's
+`mbedtls/private/` API (`aes.h`, `ecp.h`, `bignum.h`; the PSA API has no
+secp160r1). No change to the sdkconfig.
+
+**Memory.** mbedTLS allocates inside each call and frees before it returns:
+`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` in `wican-fw/sdkconfig`, so those
+allocations (the key exchange's numbers and tables, about 2 to 6 KB) go to
+PSRAM, not internal RAM; they are not charged to the add-on's cap (they are
+gone when the call ends). An AES call's output is built in a Berry buffer
+(charged to the add-on, wiped before it is dropped), never in a static
+buffer or on the 16 KB task stack; the C-side buffers that held a key, a
+secret or plain text are wiped with `mbedtls_platform_zeroize` before a call
+returns, and every mbedTLS context is freed on every path.
+
+**CPU time: use `cpu: normal`, and expect a key exchange to be close to its
+limit.** An ECDH call cannot be cut short. Measured 2026-12-31 on the build
+box (Xeon E5-2630 v4, x86-64, gcc -O2, no sanitizers, a new group each call,
+mean of 100): secp160r1 3.9 ms for a key pair and 3.2 ms for a shared
+secret; secp256r1 0.53 and 1.5 ms; x25519 1.3 and 1.4 ms (under the host
+suite's sanitizers, 2 to 3 times that). **Estimated, not measured on a
+device**: the ESP32-S3 at 240 MHz runs the same bignum code with 32-bit
+limbs and no assembler, about 7 to 12 times the host's cycles: roughly 110
+to 190 ms for a secp256r1 or x25519 shared secret (secp256r1 key pair 40 to
+65 ms, x25519 key pair about the same as its shared secret), and 230 to 490
+ms for secp160r1 (the generic reduction makes it the slowest of the three).
+**The key exchange's time is credited (2026-12-31, `addon_vm_compute()` in
+`addon_vm.c`, declared in `addon_vm_credit.h`):** `ecdh_keypair` and
+`ecdh_shared` measure themselves and their time is taken out of the call's
+limit, from the same 500 ms a call as the I/O credit, so a stop's 3 s wait
+still holds. A call of the `normal` class (200 ms) may then run up to about
+700 ms when the rest is a key exchange; `low` (50 ms) about 550 ms. The 10 s
+CPU budget is still charged in full: one secp160r1 handshake (about 0.5 s
+for a key pair and a shared secret, estimated) fits `normal`'s 2 s a window,
+a loop of them is stopped there. Use `cpu: normal` for an add-on that does
+key exchanges, and measure on the car before relying on the estimate (the
+hashes, HMAC, HKDF and AES of 4 KB take well under a millisecond on the host,
+a few ms at most on the device). `random()` is a few microseconds.
+
+| Not in the module | Why |
+|---|---|
+| AEAD (GCM, ChaCha20-Poly1305), Ed25519, RSA, ECDSA | no add-on in view needs them; add-ons build GCM-like modes from `aes_ecb_*` or `aes_ctr` if a protocol requires |
+| SHA-1, SHA-512, a streaming hash | add on request |
+| the shared secret's derivation | the protocol's own business (`hkdf_sha256`, `md5`, a cut) |
+
+The PC harness builds the module against mbedTLS 4 from ESP-IDF's tree
+(`IDF_PATH`, or `-DMBEDTLS_DIR=<tf-psa-crypto>`): it compiles the same three
+files with a stand-in only for PSA's hashes. Without mbedTLS the module is
+off there and `harness.has_crypto()` is false.
 
 ### The permissioned bindings
 
@@ -1448,7 +1574,7 @@ rtc_manager security_log mbedtls usb_acm_cli restart_tracker esp_app_format ble_
 the Bluetooth bindings: the scan arbiter and the link state, 2026-12-28, and the central for `ble.connect`, 2026-12-30; the
 the dependency is unconditional: a build without Bluetooth gets ble_manager's `ble_manager_off.c`, whose scan answers `Bluetooth is not in this build`; rtc_manager,
 security_log and mbedtls for the helpers: `clock()`, `audit()`,
-`sha256()`; usb_acm_cli for the serial port's claim; external_storage for
+`sha256()`, and the `crypto` module's AES and ECP (2026-12-31); usb_acm_cli for the serial port's claim; external_storage for
 `external_storage_is_mounted()`, the `sd` permission's card check; esp_app_format for the running version in the `.wca` firmware check, 2026-12-29).
 Its phases come from ext_manager, so it needs every component's init
 before it (event_manager's registries hold the firmware's entries, the
@@ -1505,7 +1631,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (250 tests, under AddressSanitizer and
+`host_test/` (270 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1803,3 +1929,7 @@ The staging, the swap, the folder lock and the audit record are glue and run on 
 Stability fixes (2026-12-30, 3 tests: `test_publish_note_clears_dropped_name` in `test_publish.c`, `test_disable_no_psram_reason` in `test_disable.c`, `test_sd_folder_path` in `test_logsd.c`; 226 to 229): a full list's dropped live name is passed to the clear callback, and only that one (not a name pruned because it is gone already, not when there is room, not for a name already on the list, not with a NULL callback); the reason `no_psram` (its name, the way back from the name, `addon_reason_is_crash()` false for it and true for `oom`, `exception`, `timeout`, `cpu`); the SD folder path of an uninstall (`/sd/addons/<id>`, nothing for an empty, NULL, `..`, `a/b`, `../x` or upper-case id, and nothing for a buffer that is too small, so a delete can never reach `/sd/addons` itself). The glue (the uninstall's SD removal and its `sd` answer, the nested `log()` guard, the retry without a count in `addon_crash.c`) runs on the device; the PC harness (62 of 62 tests) has a stand-in for `filesystem_delete_tree`.
 
 Discovery (2026-12-31, 21 tests: `test_ble_disc.c` 10 and `test_usb.c` 11; 229 to 250): the words of the GATT properties (each bit alone, all eight in the order of the bits, none), the grouping of the flat entries into services with characteristics (a service with none, characteristics before any service skipped, nothing, a full buffer of 128), the size of the buffer (20 bytes an entry, 2,560), the UUID text an add-on is shown and its round trip through `addon_uuid_parse` (16, 32 and 128 bit), the table that allows one discovery at a time (a read is no discovery, the next may begin once the answer is taken, the sweep of a link that ended), the refusal sentences (`a discovery is running already`, `not connected`, `no memory for the discovery`), the event queue's rules for the new event (never replaced, room made by dropping a notification, FULL when there is none); the USB class words (every code and the others), the device's class word (its own, the first interface's when 0, `other` with none), the 4-digit lower case IDs, the BCD text (`2.00`, `1.10`, `12.34`, a short buffer), the speed words (1 to 3, 0, 4, 5, 255), the endpoint direction and type words (the bits above the type ignored), the clamp on the snapshot's arrays; and the permission `usb.info` (parsed, twice granted once, a bit of its own, in the manifest and in the order of GET /api/addons, default deny, ten near misses such as `usb`, `usb.inf`, `USB.INFO` still refused with `permission "<name>" is not known`, the permissions API, an update that adds it names it). The glue (the copy on the host task under the spin lock, the Berry lists, the module's registration) runs on the device and in the PC harness (69 of 69 tests; `harness.ble_services()`, `harness.ble_hold()` and `harness.usb_device()` are its stand-ins; tests/device/blediscover and tests/device/usbinfo).
+
+The `crypto` module (2026-12-31, 20 tests: `test_crypto.c` 11 and `test_crypto_ecdh.c` 9; 250 to 270), against known answers: MD5 (RFC 1321: seven strings, the empty one included), SHA-256 (FIPS 180: empty, `abc`, the 448-bit and the 896-bit messages), HMAC-SHA-256 (RFC 4231 cases 1, 2 and 6, an empty key and empty data), HKDF-SHA-256 (RFC 5869 cases 1 and 3, an empty salt as none, `len` 1 and 255 and the refusals 0 and 256), AES-128 and AES-256 in CBC (NIST SP 800-38A F.2.1, F.2.2, F.2.5, F.2.6, with and without PKCS7), ECB (F.1.1, F.1.5) and CTR (F.5.1 with its carry, F.5.5, a cut length, a nonce left unchanged), PKCS7 for 0, 3, 16, 31 bytes (against python-cryptography) and every length from 0 to 48 with a 32-byte key, the decrypt that finds bad padding (pad byte 0, 17, 255, a wrong inner byte, one byte short: each `BAD_PAD`, the plain text wiped from the output), a length that is not whole blocks or is empty (the same nil), a block of 16 bytes of 0x10 (an empty text), the sizes (no pad and 15 bytes, a key of 24 or 0 bytes, an output too small, nothing without pad); the argument rules with their exact sentences (4096 bytes, key, iv, nonce, block, the multiple of 16 without pad, `random` and `hkdf` ranges, the curve names, the private key sizes) and the four nil texts; ECDH on secp160r1 (two fixed key pairs and a pair with a private key of `n - 1`, python-ecdsa 0.19.2: the public key of each private key, the shared secret both ways, raw and `0x04` forms), secp256r1 (python-ecdsa) and x25519 (RFC 7748 6.1), the key and secret sizes, the curve names (exact, case sensitive), the peer keys refused (a byte of X or Y changed, (0, 0), X = Y = all ones, one short, two long, a `0x05` prefix, x25519 u = 0 and u = 1, 33 bytes, 31 bytes, the top bit of u ignored) with the secret left untouched, the private keys refused (0, `n`, above `n`, all ones; `n - 1` accepted; x25519 clamps anything), fresh key pairs on all three curves (the public key is the private key's, each pair new, the secret the same both ways), the EcoFlow round trip (secp160r1, `key = secret[0..15]`, `iv = md5(secret)`, AES-128-CBC) and a timing report (printed, not asserted). The glue runs on the device and in the PC harness (75 of 75 tests, 70 before and 2 of another add-on; `tests/device/cryptotest`: the vectors through Berry, the nil on bad padding and `crypto.error()`, every refusal with its sentence, the 4096-byte limit of each function, the EcoFlow round trip, the key pairs of the other curves).
+
+The host suite links mbedTLS from ESP-IDF's linux target (`REQUIRES mbedtls`); like `ota_manager`'s it names the three symbols the tf-psa-crypto library calls back into (`-u mbedtls_ms_time -u esp_mbedtls_mem_calloc -u esp_mbedtls_mem_free`). The footprint of the module (flash, internal RAM) is not measured yet.

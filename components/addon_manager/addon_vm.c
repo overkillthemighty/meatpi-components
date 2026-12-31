@@ -85,6 +85,7 @@ static addon_timer_t s_timer EXT_RAM_BSS_ATTR;
 static const addon_act_msg_t *s_act EXT_RAM_BSS_ATTR;
 static int64_t s_io_us EXT_RAM_BSS_ATTR;          /* this call's credit  */
 static int64_t s_waits_us EXT_RAM_BSS_ATTR;       /* all its I/O waits   */
+static int64_t s_comp_us EXT_RAM_BSS_ATTR;        /* credited computing  */
 static bool s_starved EXT_RAM_BSS_ATTR;           /* stopped at the grace */
 static int64_t s_stop_used_us EXT_RAM_BSS_ATTR;   /* its own time then   */
 static int64_t s_stop_wall_us EXT_RAM_BSS_ATTR;   /* its wall time then  */
@@ -170,6 +171,30 @@ void addon_vm_io(int64_t us)
     }
 }
 
+/* 2026-12-31: a long computation in C (a crypto key exchange, 100s of ms) is
+   credited like an I/O wait, from the same credit: the call's limit is not
+   charged with it, and the stop's wait still holds. Its own run time is taken
+   out of the call's used time, but the 10 s CPU budget is charged in full
+   (addon_vm_call), so a loop of them is still stopped there. */
+void addon_vm_compute(int64_t us)
+{
+    int64_t room = ADDON_IO_CREDIT_US - s_io_us;
+
+    if (s_cur == NULL || us <= 0 || room <= 0)
+    {
+        return;
+    }
+
+    us = (us < room) ? us : room;
+    s_io_us += us;
+    s_comp_us += us;
+
+    if (s_deadline_us != 0)
+    {
+        s_deadline_us += us;
+    }
+}
+
 /* ---- the call's own CPU time --------------------------------------------- */
 
 /** The addon_run task's run time so far in us, or -1 without FreeRTOS run
@@ -195,6 +220,11 @@ static int64_t own_run_us(void)
 static int64_t call_used_us(int64_t now_us, int64_t run_us)
 {
     int64_t run = (run_us >= 0 && s_run0_us >= 0) ? run_us - s_run0_us : -1;
+
+    if (run >= 0)
+    {
+        run = (run > s_comp_us) ? run - s_comp_us : 0;   /* credited computing */
+    }
 
     return addon_cpu_busy(now_us - s_t0_us, s_io_us, s_waits_us, run);
 }
@@ -333,6 +363,7 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
     s_body = body;
     s_io_us = 0;
     s_waits_us = 0;
+    s_comp_us = 0;
     s_starved = false;
     addon_bind_log_reset();             /* 2026-12-30: log() nesting */
 
@@ -351,7 +382,8 @@ static addon_reason_t protected_run(addon_slot_t *s, vm_body_t body,
 
     s_deadline_us = 0;
 
-    int64_t busy = (charge) ? call_used_us(t1, own_run_us()) : 0;
+    /* the 10 s budget is charged with credited computing too */
+    int64_t busy = (charge) ? call_used_us(t1, own_run_us()) + s_comp_us : 0;
 
     addon_reason_t why = verdict(s, r, refused, limit_ms);
 
