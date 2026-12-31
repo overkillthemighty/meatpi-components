@@ -253,7 +253,7 @@ void test_addon_class(void)
 
     /* written as the data class is: 5 s for a new record, ten minutes for
        a count that only went up */
-    TEST_ASSERT_EQUAL_UINT32(5000, sl_write_within_ms(SECURITY_LOG_ADDON_AUDIT, SL_ADDED));
+    TEST_ASSERT_EQUAL_UINT32(60000, sl_write_within_ms(SECURITY_LOG_ADDON_AUDIT, SL_ADDED));
     TEST_ASSERT_EQUAL_UINT32(600000, sl_write_within_ms(SECURITY_LOG_ADDON_AUDIT, SL_FOLDED));
 
     /* its ring is merged with the others by sequence number */

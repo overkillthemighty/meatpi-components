@@ -293,6 +293,13 @@ typedef enum
     RT_REPORT_STORE,
 } rt_report_decision_t;
 
+/** Whether the crash this boot filed is the stored report afterwards
+ *  (2026-12-30): it was kept (the same crash again) or stored and the write
+ *  worked. False for a crash that was not stored (the budget is spent, or
+ *  the NVS write failed): the acknowledgement of the stored report must then
+ *  stand. Pure. */
+bool rt_report_is_current(rt_report_decision_t decision, bool store_ok);
+
 uint32_t rt_report_crc(const rt_report_t *report);
 bool     rt_report_valid(const rt_report_t *report);
 
@@ -319,8 +326,10 @@ int rt_report_text(const restart_tracker_report_t *report, const char *device,
 
 /** Target glue (restart_tracker_report.c): load the stored report and, when
  *  this boot filed `note`, store it if the wear guard says so. Called once
- *  by restart_tracker_init(), on the boot task. */
-void rt_report_boot(const rt_crash_note_t *note,
+ *  by restart_tracker_init(), on the boot task. Returns true when the stored
+ *  report is this crash (stored now, or the same one again); false when
+ *  there was no crash or it was NOT stored (2026-12-30). */
+bool rt_report_boot(const rt_crash_note_t *note,
                     const restart_tracker_record_t *record,
                     const restart_tracker_brake_t *brake);
 
@@ -368,8 +377,9 @@ rt_rules_why_t rt_recovery_rules_decide(uint8_t streak, uint8_t latch,
 /** Whether this start must store the AUTO latch. Pure. */
 bool rt_recovery_must_latch(uint8_t streak, uint8_t latch);
 
-/** A crash ended the run before: drop the acknowledgement, so the stored
- *  report holds again even when it is kept unchanged (the same crash). */
+/** A crash ended the run before and its report is the stored one: drop the
+ *  acknowledgement, so the report holds again even when it is kept unchanged
+ *  (the same crash). Not called for a crash that was not stored (2026-12-30). */
 void rt_recovery_note_crash(void);
 
 #ifdef __cplusplus

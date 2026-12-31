@@ -43,6 +43,7 @@
 
 #include "be_debug.h"          /* be_tracestack: the traceback into the run output */
 #include "berry.h"
+#include "berry_port.h"
 #include "filesystem.h"
 #include "flash_jobs.h"
 #include "log_manager.h"
@@ -224,6 +225,9 @@ static void do_run(void)
 static void runner_task(void *arg)
 {
     (void)arg;
+    /* 2026-12-30: deep nesting in a script raises runtime_error instead of
+       overflowing this stack (berry_port.h); 4 KB stay for native code */
+    berry_port_cstack_guard((const uint8_t *)s_runner_stack + 4 * 1024);
 
     while (true)
     {

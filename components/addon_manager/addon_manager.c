@@ -47,6 +47,7 @@
 #include "restart_tracker.h"
 
 #include "addon_manager_private.h"
+#include "berry_port.h"
 #include "addon_ble.h"
 #include "addon_uninstall.h"
 #include "addon_disable.h"
@@ -55,6 +56,7 @@
 #include "addon_wca.h"
 
 #define ADDON_TASK_STACK  (16 * 1024)   /* bytes: Berry's parser recurses */
+#define ADDON_CSTACK_SPARE (4 * 1024)   /* below the Berry guard's floor  */
 #define ADDON_TASK_PRIO   3
 #define ADDON_TASK_CORE   1
 #define ADDON_TASK_NAME   ADDON_MANAGER_TASK_NAME /* recovery mode asks */
@@ -431,6 +433,10 @@ static void addon_task(void *arg)
 {
     (void)arg;
     addon_vm_install_hooks(xTaskGetCurrentTaskHandle());
+    /* 2026-12-30: deep nesting (json.load of "[[[[...", nested lists printed,
+       recursive load()) raises runtime_error instead of overflowing this
+       stack; the last 4 KB stay for native code between the checks */
+    berry_port_cstack_guard((const uint8_t *)s_stack + ADDON_CSTACK_SPARE);
 
     for (size_t i = 0; i < s_n_slots; i++)
     {

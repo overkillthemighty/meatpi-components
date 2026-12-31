@@ -342,12 +342,6 @@ esp_err_t ble_manager_scan_start(const char *owner,
                                           ram != NULL ? ram->scan_cache : 0,
                                           cur, owner, p, &r);
 
-    if (v == BLM_SCAN_OK && !blm_scan_may_run(__atomic_load_n(&g_sc.paused,
-                                                              __ATOMIC_SEQ_CST)))
-    {
-        v = BLM_SCAN_E_HOST_BUSY;       /* a connect is being made (2026-12-30) */
-    }
-
     if (v != BLM_SCAN_OK)
     {
         (void)refuse(v);
@@ -375,6 +369,24 @@ esp_err_t ble_manager_scan_start(const char *owner,
     __atomic_store_n(&g_sc.rs_after_sync, false, __ATOMIC_SEQ_CST);  /* a stale wait */
     __atomic_store_n(&g_sc.cb, cb, __ATOMIC_SEQ_CST);
     __atomic_store_n(&g_sc.word, w, __ATOMIC_RELEASE);
+
+    /* 2026-12-30: a start during the pause for a connect is taken, not refused
+       "busy": the owner holds the scan (word, parameters, callback) and
+       blm_scan_resume() starts it from the restart timer, as it does one the
+       pause cancelled. The pause is read after the word is on: a resume that
+       ran before it sees no pause here and the scan starts now; one that runs
+       after it sees the word on and restarts */
+    if (blm_scan_start_act(__atomic_load_n(&g_sc.paused, __ATOMIC_SEQ_CST)) ==
+        BLM_START_DEFERRED)
+    {
+        s_why = "";
+        __atomic_store_n(&g_sc.started_ms, blm_scan_now_ms(), __ATOMIC_RELEASE);
+        s_quick = 0;
+        ESP_LOGI(TAG, "scan for %s taken: it starts when the connect ends", owner);
+        (void)xSemaphoreGive(s_lock);
+        blm_state_changed();
+        return ESP_OK;
+    }
 
     /* the public address: a passive scan sends none */
     int rc = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &dp, blm_scan_disc_event,

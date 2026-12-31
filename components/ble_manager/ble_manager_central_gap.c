@@ -95,6 +95,13 @@ static int mtu_done(uint16_t conn, const struct ble_gatt_error *err, uint16_t mt
 
     if (l != NULL && l->conn == conn && blm_cen_mtu_result_ok(l->mtu_late))
     {
+        /* 2026-12-30: a lost link fails the exchange before the disconnect event:
+           no UP then; on_disconnect (state still MTU) reports the failed connect */
+        if (err->status != 0 && blm_cen_mtu_err_is_link_loss(err->status))
+        {
+            return 0;
+        }
+
         link_up(l, err->status == 0 ? mtu : ble_att_mtu(conn));
     }
 

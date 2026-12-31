@@ -209,9 +209,13 @@ esp_err_t restart_tracker_init(void)
     /* the stored report: NVS is read, and written when this crash is news
        (restart_tracker_report.c). Before the verdict is obeyed: a device
        that parks now must already have its report on flash. */
-    rt_report_boot(note, &rec, &s_brake);
+    bool report_kept = rt_report_boot(note, &rec, &s_brake);
 
-    if (note != NULL)
+    /* 2026-12-30: the ack goes only when the report was stored or is this
+       crash again; an unrelated crash that was not stored (budget spent, NVS
+       write failed) must not hold the add-ons again for a report the user
+       already acknowledged */
+    if (note != NULL && report_kept)
     {
         rt_recovery_note_crash();
     }
@@ -301,6 +305,12 @@ esp_err_t restart_tracker_mark_planned_restart(restart_tracker_planned_reason_t 
 
 static restart_tracker_hold_fn s_hold_fn; /* set once by the composition root */
 static volatile bool s_hold_bypass;       /* the next restart does not wait */
+static volatile bool s_restarting;        /* restart_tracker_restart() was entered */
+
+bool restart_tracker_restarting(void)
+{
+    return s_restarting;
+}
 
 void restart_tracker_hold_bypass(void)
 {
@@ -360,6 +370,11 @@ static void hold_wait(restart_tracker_planned_reason_t reason,
 void restart_tracker_restart(restart_tracker_planned_reason_t reason,
                              restart_tracker_source_t source, uint32_t flags)
 {
+    /* 2026-12-30: said first, before the hold and the hooks (which take up to
+       a second and a half): a job about to start writing (the add-on install)
+       sees it and does not start. One that already writes is what the hold
+       waits for. This is the only restart path of this component. */
+    s_restarting = true;
     hold_wait(reason, source);
     restart_tracker_mark_planned_restart(reason, source, flags);
     ESP_LOGI(TAG, "restarting: %s/%s",

@@ -307,6 +307,10 @@ static void test_central_scan_pause(void)
     /* no restart and no start reaches the controller while paused */
     TEST_ASSERT_TRUE(blm_scan_may_run(false));
     TEST_ASSERT_FALSE(blm_scan_may_run(true));
+
+    /* 2026-12-30: a start during the pause is held, not refused "busy" */
+    TEST_ASSERT_EQUAL(BLM_START_NOW, blm_scan_start_act(false));
+    TEST_ASSERT_EQUAL(BLM_START_DEFERRED, blm_scan_start_act(true));
 }
 
 static void test_central_mtu_timeout(void)
@@ -324,6 +328,13 @@ static void test_central_mtu_timeout(void)
     /* a late result of the exchange is ignored once the timeout ended the link */
     TEST_ASSERT_TRUE(blm_cen_mtu_result_ok(false));
     TEST_ASSERT_FALSE(blm_cen_mtu_result_ok(true));
+
+    /* 2026-12-30: a lost link is no UP; a refused exchange still is */
+    TEST_ASSERT_TRUE(blm_cen_mtu_err_is_link_loss(7));      /* BLE_HS_ENOTCONN */
+    TEST_ASSERT_TRUE(blm_cen_mtu_err_is_link_loss(13));     /* BLE_HS_ETIMEOUT */
+    TEST_ASSERT_FALSE(blm_cen_mtu_err_is_link_loss(0));
+    TEST_ASSERT_FALSE(blm_cen_mtu_err_is_link_loss(0x100 + 0x06));  /* ATT: not supported */
+    TEST_ASSERT_FALSE(blm_cen_mtu_err_is_link_loss(3));
 }
 
 static void test_central_owner_and_ends(void)

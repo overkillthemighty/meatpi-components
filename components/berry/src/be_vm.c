@@ -5,6 +5,7 @@
 ** See Copyright Notice in the LICENSE file or at
 ** https://github.com/Skiars/berry/blob/master/LICENSE
 ********************************************************************/
+#include "be_cstack.h"
 #include "be_vm.h"
 #include "be_decoder.h"
 #include "be_string.h"
@@ -1393,6 +1394,7 @@ void be_dofunc(bvm *vm, bvalue *v, int argc)
     be_assert(vm->stack <= vm->reg && vm->reg < vm->stacktop);
     int pos = v - vm->reg;
     be_assert(!var_isstatic(v));
+    BE_CSTACK_CHECK(vm);    /* a native call into Berry recurses in C */
     switch (var_type(v)) {
     case BE_CLASS: do_class(vm, pos, argc); break;
     case BE_CLOSURE: do_closure(vm, pos, argc); break;

@@ -160,7 +160,39 @@ esp_err_t addon_send_json(httpd_req_t *req, const char *status,
 esp_err_t addon_send_error(httpd_req_t *req, const char *status,
                            const char *sentence)
 {
-    return addon_send_json(req, status, "{\"error\":\"", sentence, "\"}");
+    /* 2026-12-30: a sentence may quote the package (a manifest value, a tar
+       entry name): escape it, and keep the closing quote when it is long */
+    char body[320];
+    size_t n = (size_t)snprintf(body, sizeof(body), "{\"error\":\"");
+
+    for (const char *c = (sentence != NULL) ? sentence : ""; *c != '\0'; c++)
+    {
+        unsigned char u = (unsigned char)*c;
+
+        if (n + 8 >= sizeof(body))
+        {
+            break;
+        }
+
+        if (u == '"' || u == '\\')
+        {
+            body[n++] = '\\';
+            body[n++] = (char)u;
+        }
+        else if (u < 0x20)
+        {
+            n += (size_t)snprintf(body + n, sizeof(body) - n, "\\u%04x", u);
+        }
+        else
+        {
+            body[n++] = (char)u;
+        }
+    }
+
+    snprintf(body + n, sizeof(body) - n, "\"}");
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
 /* the add-on's slot that is not removed, or -1 */

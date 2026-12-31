@@ -28,6 +28,7 @@ device instead of starting it again (the crash-loop brake).
 | `restart_tracker_mark_planned_restart(reason, source, flags)` | Announce an intentional restart without performing it. |
 | `restart_tracker_restart(reason, source, flags)` | Mark, have the log written (`log_manager_flush()`, 250 ms at the most), `esp_restart()`. `noreturn`. Use this, never raw `esp_restart()`. |
 | `restart_tracker_set_hold(fn)` / `restart_tracker_held()` | (2026-11-21) a reason not to restart right now, in words, or NULL: one function, set by the composition root (the OBD chip's firmware being written). `restart_tracker_restart()` waits while it names a reason, `RESTART_TRACKER_HOLD_MAX_S` (90 s) at most, then restarts all the same; a route that restarts on a click asks first and answers 409 |
+| `restart_tracker_restarting()` | (2026-12-30) true from the moment `restart_tracker_restart()` is entered (before the hold and the pre-restart hooks) until the reset. A job that must not be cut off (the add-on install) asks it under its own lock right before it starts writing and does not start when it is set. Any task. |
 | `restart_tracker_get_state(out)` | Snapshot everything (history ring included). |
 | `restart_tracker_get_latest_record(out)` | This boot's record. |
 | `*_to_str(...)` | Human-readable reset/planned-reason/source names. |
@@ -107,6 +108,16 @@ NULL. Two readers:
   (`restart_tracker_hold_bypass()`, one W line `restart (...) forced
   although: <why>`): the way out when what holds is stuck, and the word the
   bench uses to interrupt a chip write on purpose. The page never sends it.
+
+**The restart flag (2026-12-30).** `restart_tracker_restart()` sets the flag read by
+`restart_tracker_restarting()` as its first act, before the hold wait and the
+pre-restart hooks (txlog waits up to 1.5 s there). The add-on install job reads
+it under its lock right before `installing`, so a restart that is decided while
+the job downloads or verifies ends the job `aborted` instead of landing in the
+folder swap; a restart that arrives once the job is `installing` is held as
+before. The flag is never cleared: the device resets. The decision is covered by
+addon_update's host test (`adu_install_start_decision`); the flag itself is three
+lines of glue.
 
 A reset nobody plans is not held, and neither is `restart_tracker_mark_planned_restart()`
 alone (the sleep path's own marks: the sleep manager has its own wait for an
@@ -250,7 +261,10 @@ asks again and gets the same answer; at level 2 the root holds the rules
 A user clears both levels with `POST /api/recovery/clear` or `restart_tracker
 --recovery-clear`: the stored report is acknowledged (it stays readable),
 the latch is dropped, the card's file removed, and the unit restarts. A new
-crash drops the acknowledgement, so the same crash holds again. The level is
+crash drops the acknowledgement, so the same crash holds again. Only a crash whose report is the stored one does (stored now, or the same
+crash kept): a crash that was not stored (the budget of 4 is spent, or the NVS
+write failed) leaves the acknowledgement alone, so it does not hold the
+add-ons again for a report the user already cleared (2026-12-30). The level is
 in `GET /api/recovery` and in `GET /api/status` (`recovery`), and in the
 console's `--report`.
 
@@ -392,7 +406,7 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
 
 ## Tests
 
-- **Host (`host_test/`, 56 tests):** 15 for the brake
+- **Host (`host_test/`, 57 tests):** 15 for the brake
   (`test_brake_core.c`): which reset reasons are crashes; three quick
   crashes park; a settled run and any other reset end the streak; a park
   that retries keeps it and parks at once on the next crash; a retry that
@@ -405,7 +419,9 @@ legacy `restart_tracker_http.c` was dropped; these routes replace it.
   layout and validity; what makes two crashes the same one; the wear
   guard's decisions; a ten-day crash loop and 10 000 different crashes cost
   4 writes each; the text, byte for byte, its snprintf semantics, the
-  longest report inside 1024 bytes. 16 for the crash note's pure half
+  longest report inside 1024 bytes; (2026-12-30) `rt_report_is_current`: the crash is the stored report when it was
+  kept or stored and written, not when the budget is spent or the write
+  failed. 16 for the crash note's pure half
   (`test_crash_core.c`): random memory is no note; each checksum catches a
   flipped bit; the pending note lands in its record's slot under the
   record's number and the pending slot is empty afterwards; a head-only note

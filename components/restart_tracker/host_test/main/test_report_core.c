@@ -418,3 +418,27 @@ void test_report_text_of_what_was_not_recorded(void)
     TEST_ASSERT_LESS_THAN_INT(RESTART_TRACKER_REPORT_TEXT_MAX, need);
     TEST_ASSERT_EQUAL_INT((int)strlen(text), need);
 }
+
+/* 2026-12-30: the ack is dropped only for a crash whose report is the stored one */
+void test_report_is_current_only_when_stored_or_the_same(void)
+{
+    /* the same crash again: the stored report says it */
+    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_KEEP, false));
+    /* stored, and the write worked */
+    TEST_ASSERT_TRUE(rt_report_is_current(RT_REPORT_STORE, true));
+    /* stored, and the write failed: the stored report is the old one */
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_STORE, false));
+    /* the budget is spent: the crash is not stored, the ack stands */
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, false));
+    TEST_ASSERT_FALSE(rt_report_is_current(RT_REPORT_NO_BUDGET, true));
+
+    /* through the decision: an unrelated crash with the budget spent */
+    report(&s_stored, 0x42209640U, T0, false);
+    report(&s_fresh, 0x42001234U, T0 + 60, false);
+    TEST_ASSERT_FALSE(rt_report_is_current(
+        rt_report_decide(&s_stored, &s_fresh, 0), false));
+    /* and the same crash again, with no budget at all */
+    report(&s_fresh, 0x42209640U, T0 + 60, false);
+    TEST_ASSERT_TRUE(rt_report_is_current(
+        rt_report_decide(&s_stored, &s_fresh, 0), false));
+}

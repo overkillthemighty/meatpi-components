@@ -89,7 +89,7 @@ or the check failed), `not_https`.
 | `addon_update_init()` | Log and settings descriptors, the two routes. No network. Runs in `ext_manager_init_late` (order 1010, after addon_manager's 1000). |
 | `addon_update_start()` | The task; the first check 150 s after the network is up (fw_update asks at 90 s), then every `check_interval_h` +-10 % (30 minutes after a failed one; 5 minutes after one that found a firmware job or upload running). Refuses (`ESP_ERR_INVALID_STATE`) when the settings did not apply. Runs in `ext_manager_start_late`. |
 | `addon_update_stop()` | Parks the task (`ext_manager_stop`, the sleep sequence): an install job still before `installing` ends `aborted`; one already installing is waited for (20 s at the most), never cut off. |
-| `addon_update_check_now(&id, why)` | A check on the task; a running check answers its id (an install job running is `busy`, 2026-12-30). Refusals: `busy`, `busy_firmware`, `no_network`, `no_source`, `not_https`. |
+| `addon_update_check_now(&id, why)` | A check on the task; a running check or one waiting in the queue answers its id (an install job running is `busy`, 2026-12-30; a full queue is `busy` too). Refusals: `busy`, `busy_firmware`, `no_network`, `no_source`, `not_https`. |
 | `addon_update_install(id, version, confirm_csv, flags, &out, why)` | Ask for an update of an INSTALLED add-on (2026-12-30). The synchronous refusals, in order, then the job is queued. `ESP_OK`: queued, the same job already running (its id), or `out.already`. `ESP_ERR_NOT_ALLOWED`: refused, `why` is the code. `flags`: `ADDON_UPDATE_FLAG_RESTART`, `ADDON_UPDATE_FLAG_DOWNGRADE`. |
 | `addon_update_installing()` | An install job is writing the package (state `installing`); main's restart hold waits for it (2026-12-30). Any task. |
 | `addon_update_abort(&job_id, why)` | Stops the install job before `installing`: `ESP_OK` (it ends `aborted`), `ESP_ERR_NOT_FOUND` `no_job`, `ESP_ERR_INVALID_STATE` `too_late`. |
@@ -182,6 +182,17 @@ found, and what was done:
 - A command taken from the queue while the service is stopping ends its
   install job `aborted` (`adu_drop_cmd`), it does not leave the job active.
 - A check request while an install job runs, in any of its steps, is 409 `busy`.
+- A restart that is decided before the job starts writing stops it (2026-12-30):
+  restart_tracker_restart() sets `restart_tracker_restarting()` first (before
+  its hold and hooks), the job reads it under the lock next to the stop/abort
+  look and ends `aborted` with `the WiCAN is restarting: try again after it is
+  back`. Once `installing` the restart waits (the hold above).
+- If the restart task cannot be created, the restart is not run on the job's
+  PSRAM stack: the job stays `installed` with `restart_needed` (the UI says
+  restart the WiCAN to finish) and a W line says so (2026-12-30).
+- Quick checks: a check request while a check waits in the queue answers that
+  check's id, no new queue entry (`check_queued`); a full queue answers 409
+  `busy` for a check and for an install (it was 500). 2026-12-30.
 - Codes: an add-on uninstalled after the request is `unknown_addon` (not
   `up_to_date`); an abort during the 3 s pause between download attempts is
   `aborted`; a download with no Content-Length says that the server did not
@@ -277,7 +288,7 @@ characters) from `addon_update_ha_summary()`; only installed add-ons count.
 
 ## Tests
 
-`host_test/` (50 Unity tests, under AddressSanitizer and
+`host_test/` (52 Unity tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer; its README): the version grammar and order, the
 channels, the https and base-URL rules, the list's address and the notes
 address, the source rule (the firmware updater's or an own one, the channel
@@ -304,8 +315,9 @@ unknown); the digest (a known SHA-256, `size_mismatch` before
 `sha256_mismatch`, upper case refused); which failures are asked again;
 addon_manager's real refusal sentences named `package_mismatch`; every
 sentence of every code and the 400s that name their field; the id, version and
-permission-name rules of the body. The job's decisions (7 tests, `test_job.c`,
-from the review): a check request with no job, a check running and an install
+permission-name rules of the body. The job's decisions (9 tests, `test_job.c`,
+from the review; 2026-12-30: a check joins one waiting in the queue, and the
+order of the start decision: stop, restart decided, firmware job): a check request with no job, a check running and an install
 in each state (joined only for a check); a command taken while stopping (an
 install of its own job ends it, a check, an older or newer job, no job and a
 check job end nothing); the code after resolving again (an uninstalled add-on

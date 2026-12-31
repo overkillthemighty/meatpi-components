@@ -239,6 +239,14 @@ const char *restart_tracker_held(void);
  *  route's `force`). */
 void restart_tracker_hold_bypass(void);
 
+/** True from the moment restart_tracker_restart() is entered (before it waits
+ *  for the hold and runs the pre-restart hooks) until the device resets
+ *  (2026-12-30). A job that must not be cut off (the add-on install) asks it
+ *  right before it starts its writes, under its own lock, and does not start
+ *  when it is set; a job already writing is what the hold waits for. Safe
+ *  from any task. */
+bool restart_tracker_restarting(void);
+
 /** How long a restart waits for the log task at the most (2026-12-10): the
  *  lines logged before it sit in the log manager's queue, and a restart
  *  takes the queue with it. The wait ends when they are written (a few ms);

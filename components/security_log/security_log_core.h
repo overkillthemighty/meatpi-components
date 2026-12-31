@@ -63,6 +63,8 @@
 #define SL_NEW_ACCESS_MS 5000U   /* a new access record, a new data record  */
 #define SL_FOLD_MS       60000U  /* an access count that only went up       */
 #define SL_DATA_FOLD_MS  600000U /* a data count that only went up          */
+#define SL_NEW_ADDON_MS  60000U  /* a new add-on record: audit() may change its
+                                    detail every 10 s (2026-12-30: flash wear) */
 
 /** The ring of one class: the records in RAM, oldest first. */
 typedef struct

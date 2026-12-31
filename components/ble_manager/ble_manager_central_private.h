@@ -279,6 +279,16 @@ blm_resume_act_t blm_scan_resume_act(bool was_paused, bool scan_on);
 /** A restart or a start may reach the controller (not while paused). */
 bool blm_scan_may_run(bool paused);
 
+typedef enum
+{
+    BLM_START_NOW,          /* ble_gap_disc() now                              */
+    BLM_START_DEFERRED,     /* taken, held; blm_scan_resume() starts it (2026-12-30) */
+} blm_start_act_t;
+
+/** A start that passed its checks: made now, or held until the connect's
+ *  pause ends (not refused: its owner keeps its subscribers). */
+blm_start_act_t blm_scan_start_act(bool paused);
+
 /* ---- the MTU exchange's timeout (2026-12-30, pure) ------------------------------- */
 
 #define BLM_CEN_MTU_TIMEOUT_MS  3000u   /* after the connect event                 */
@@ -296,6 +306,11 @@ blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending);
 /** A result of the exchange (the callback, or the host's MTU event) counts:
  *  not after the timeout ended the link (@p timed_out). */
 bool blm_cen_mtu_result_ok(bool timed_out);
+/** An error status in the MTU exchange callback that says the link is lost
+ *  (BLE_HS_ENOTCONN, BLE_HS_ETIMEOUT): no UP then, the disconnect event
+ *  follows and counts a failed connect (2026-12-30). Any other error: the peer
+ *  refused the exchange, the link goes up with the MTU it has. */
+bool blm_cen_mtu_err_is_link_loss(int status);
 
 /* ---- the bond store never keeps anything of a central link (pure) ---------------- */
 
@@ -478,6 +493,8 @@ void blm_cen_mtu_timers_down(void);
 /** Ends one link by force on the host task (its end failed); @p token is the
  *  link's (blm_cen_token): a slot that was reused since is left alone. */
 void blm_cen_force_link(uintptr_t token, uint8_t status);
+void blm_cen_kick(void);                        /* a request was queued: the host task runs it */
+void blm_cen_events_down(void);                 /* deinit kick/RPC events (host parked) */
 void blm_cen_kick_enable(bool on);              /* the host's queue takes kicks (stack up) */
 void blm_cen_set_stopping(bool on);             /* connects are refused: the stack goes down */
 int blm_cen_gap_event(struct ble_gap_event *event, void *arg);  /* the links' GAP callback */

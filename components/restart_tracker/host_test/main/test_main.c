@@ -60,6 +60,7 @@ void test_report_decide_news_about_the_same_crash(void);
 void test_report_a_crash_loop_costs_a_bounded_number_of_writes(void);
 void test_report_text(void);
 void test_report_text_of_what_was_not_recorded(void);
+void test_report_is_current_only_when_stored_or_the_same(void);
 
 /* test_recovery_core.c: recovery mode's pure half */
 void test_recovery_a_streak_holds(void);
@@ -122,6 +123,7 @@ void app_main(void)
     RUN_TEST(test_report_a_crash_loop_costs_a_bounded_number_of_writes);
     RUN_TEST(test_report_text);
     RUN_TEST(test_report_text_of_what_was_not_recorded);
+    RUN_TEST(test_report_is_current_only_when_stored_or_the_same);
     RUN_TEST(test_recovery_a_streak_holds);
     RUN_TEST(test_recovery_the_report_holds_until_acknowledged);
     RUN_TEST(test_recovery_a_new_crash_holds_again);

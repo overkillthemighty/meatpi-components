@@ -82,8 +82,9 @@ themselves (`addon_manager`'s `audit()` binding: who is the add-on's id).
 An add-on is code somebody installed, so it gets a ring of its own: one
 that records all day pushes out its own records and nobody else's. The
 engine lets each add-on file one record per 10 s at most; a repeat folds
-as in every class. Written as the data class is (a new record within
-5 s, a count within ten minutes).
+as in every class. A new record is written within 60 s (2026-12-30: an
+add-on that changes its detail at every audit() would otherwise rewrite the
+file every 10 s), a raised count within ten minutes.
 
 **Why a deletion is a change and not a data record.** The first cut of
 2026-12-05 had `data_deleted` and `card_format` in the data class. Read
@@ -163,8 +164,8 @@ nothing was filed leaves no record, and its number is used again.
 **When a file is written** (`sl_write_within_ms()`, pure): a change at
 once. A new access record within 5 seconds, a raised count within 60
 (somebody trying passwords costs one write a minute, not one per try). A
-new record of the data class within 5 seconds, a raised count of it within
-ten minutes. The ten minutes are on purpose: a reader that comes every few
+new record of the data class within 5 seconds, of the addon class within
+60 seconds, a raised count of either within ten minutes. The ten minutes are on purpose: a reader that comes every few
 seconds for hours is the ordinary case in this class (the dashboard's
 history while the car drives, an app's backfill), it raises one record's
 count the whole time, and a write a minute for that is the pattern the

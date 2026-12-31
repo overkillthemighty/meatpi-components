@@ -5,6 +5,7 @@
 ** See Copyright Notice in the LICENSE file or at
 ** https://github.com/Skiars/berry/blob/master/LICENSE
 ********************************************************************/
+#include "be_cstack.h"
 #include "be_object.h"
 #include "be_mem.h"
 #include "be_lexer.h"
@@ -338,6 +339,7 @@ static const char* parser_number(bvm *vm, const char *json)
 /* parser json value */
 static const char* parser_value(bvm *vm, const char *json)
 {
+    BE_CSTACK_CHECK(vm);    /* nested arrays and objects recurse in C */
     json = skip_space(json);
     /*
       Each value will push at least one thig to the stack, so we must ensure it's big enough.
@@ -477,6 +479,7 @@ static void array_dump(bvm *vm, int *indent, int idx, int fmt)
 
 static void value_dump(bvm *vm, int *indent, int idx, int fmt)
 {
+    BE_CSTACK_CHECK(vm);    /* nested values recurse in C */
     // be_stack_require(vm, 1 + BE_STACK_FREE_MIN);
     if (is_object(vm, "map", idx)) { /* convert to json object */
         object_dump(vm, indent, idx, fmt);

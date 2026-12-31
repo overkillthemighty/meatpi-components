@@ -137,8 +137,10 @@ uint32_t sl_write_within_ms(uint8_t event, sl_add_t how)
             return 0U;
 
         case SECURITY_LOG_DATA:
-        case SECURITY_LOG_ADDON:
             return (how == SL_ADDED) ? SL_NEW_ACCESS_MS : SL_DATA_FOLD_MS;
+
+        case SECURITY_LOG_ADDON:
+            return (how == SL_ADDED) ? SL_NEW_ADDON_MS : SL_DATA_FOLD_MS;
 
         default:
             break;

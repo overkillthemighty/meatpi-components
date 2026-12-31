@@ -372,22 +372,38 @@ static bool stage_and_install(const job_ctx_t *c, uint8_t *buf)
        job that began since the first look cannot slip past (2026-12-30) */
     adu_lock();
 
-    if (stop_wanted())
+    /* 2026-12-30: a restart that was decided (restart_tracker_restart() sets it
+       before its hold and hooks) stops the job here; one that comes after the
+       state below is waited for by the restart hold (addon_update_installing(),
+       which takes this lock) */
+    adu_start_t go = adu_install_start_decision(stop_wanted(), restart_tracker_restarting(),
+                                                adu_firmware_busy());
+
+    if (go == ADU_START_GO)
     {
-        adu_unlock();
-        aborted();
-        return false;
+        ADU->job.state = ADDON_UPDATE_JOB_INSTALLING;
     }
 
-    if (adu_firmware_busy())
-    {
-        adu_unlock();
-        fail("busy_firmware", "a firmware job began while the package was fetched");
-        return false;
-    }
-
-    ADU->job.state = ADDON_UPDATE_JOB_INSTALLING;
     adu_unlock();
+
+    if (go != ADU_START_GO)
+    {
+        if (go == ADU_START_STOP)
+        {
+            aborted();
+        }
+        else if (go == ADU_START_RESTARTING)
+        {
+            end_job(ADDON_UPDATE_JOB_ABORTED, "aborted", ADU_RESTARTING_DETAIL);
+        }
+        else
+        {
+            fail("busy_firmware", "a firmware job began while the package was fetched");
+        }
+
+        return false;
+    }
+
     adu_notify();
 
     if (addon_manager_install_buffer(buf, c->rel.size, &opts, &ir) != ESP_OK)
@@ -488,7 +504,11 @@ void adu_run_install(const adu_cmd_t *cmd)
         if (xTaskCreate(restart_task, "adu_restart", 3072,
                         (void *)(uintptr_t)c.job_id, 5, NULL) != pdPASS)
         {
-            restart_task((void *)(uintptr_t)c.job_id);
+            /* 2026-12-30: never on this task (PSRAM stack). The job is already
+               `installed` with restart_needed set: the UI says "restart the
+               WiCAN to finish", which is what is left to do */
+            ESP_LOGW(TAG, "%s installed, but the restart task did not start: "
+                     "restart the WiCAN to finish", c.id);
         }
     }
 }
@@ -496,6 +516,12 @@ void adu_run_install(const adu_cmd_t *cmd)
 void adu_drop_cmd(const adu_cmd_t *cmd)
 {
     adu_lock();
+
+    if (cmd->type == ADU_CMD_CHECK && ADU->check_queued == cmd->job_id)
+    {
+        ADU->check_queued = 0U;   /* 2026-12-30: a dropped check is not waiting */
+    }
+
     bool ends = adu_stopped_cmd_ends_job(cmd->type == ADU_CMD_INSTALL, cmd->job_id,
                                          ADU->job.active, ADU->job.install, ADU->job.id);
 

@@ -414,6 +414,7 @@ void blm_central_host_stopped(void)
     }
 
     blm_cen_mtu_timers_down();
+    blm_cen_events_down();
 }
 
 /* the host task: the host was reset; its events came first (on_disconnect and

@@ -211,7 +211,8 @@ void test_names(void)
     TEST_ASSERT_FALSE(addon_id_ok("A"));
 
     TEST_ASSERT_TRUE(addon_file_name_ok("main.be"));
-    TEST_ASSERT_TRUE(addon_file_name_ok("Mesh-2.v1.be"));
+    TEST_ASSERT_TRUE(addon_file_name_ok("mesh-2.v1.be"));
+    TEST_ASSERT_FALSE(addon_file_name_ok("Mesh-2.v1.be"));  /* no package carries it */
     TEST_ASSERT_FALSE(addon_file_name_ok(".be"));
     TEST_ASSERT_FALSE(addon_file_name_ok(".hidden.be"));
     TEST_ASSERT_FALSE(addon_file_name_ok("a..be"));

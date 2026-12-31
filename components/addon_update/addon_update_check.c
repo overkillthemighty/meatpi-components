@@ -189,6 +189,11 @@ void adu_run_check(uint32_t job_id)
 
     adu_lock();
 
+    if (ADU->check_queued == job_id)
+    {
+        ADU->check_queued = 0U;   /* 2026-12-30: taken from the queue */
+    }
+
     if (ADU->job.active && ADU->job.install)
     {
         /* an install was asked for while this check waited in the queue: the

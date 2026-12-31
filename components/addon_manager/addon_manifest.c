@@ -348,8 +348,10 @@ bool addon_file_name_ok(const char *name)
     {
         char c = name[i];
 
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+        /* lower case only (2026-12-30): a package can carry no other name
+           (addon_wca_core.c be_name_ok), so main must not ask for one */
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+              c == '-' || c == '.'))
         {
             return false;
         }

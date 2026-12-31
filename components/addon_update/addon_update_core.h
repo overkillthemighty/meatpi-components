@@ -394,10 +394,30 @@ typedef enum
     ADU_CHECK_START = 0,
     ADU_CHECK_JOIN,
     ADU_CHECK_BUSY,
+    ADU_CHECK_JOIN_QUEUED,  /**< 2026-12-30: no job yet; a check waits in the queue */
 } adu_check_request_t;
 
+/** @p check_queued: a check command is in the queue and has not been taken
+ *  (its job is made when the task takes it): a new request joins it, so the
+ *  4-slot queue never fills with checks that an install then cannot enter. */
 adu_check_request_t adu_check_request(bool job_active, bool job_install,
-                                      bool job_checking);
+                                      bool job_checking, bool check_queued);
+
+/** What an install job does right before it starts writing (2026-12-30). */
+typedef enum
+{
+    ADU_START_GO = 0,
+    ADU_START_STOP,         /**< the sleep stop or an abort: ends `aborted`      */
+    ADU_START_RESTARTING,   /**< a restart was decided: ends `aborted`, with
+                                 ADU_RESTARTING_DETAIL                        */
+    ADU_START_FIRMWARE,     /**< a firmware job began: fails `busy_firmware`    */
+} adu_start_t;
+
+#define ADU_RESTARTING_DETAIL \
+    "the WiCAN is restarting: try again after it is back"
+
+adu_start_t adu_install_start_decision(bool stop_wanted, bool restarting,
+                                       bool firmware_busy);
 
 /** A command taken from the queue while the service is stopping (the sleep):
  *  true when it must end the job it belongs to (`aborted`), because the job

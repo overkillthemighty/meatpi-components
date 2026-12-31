@@ -627,6 +627,11 @@ bool blm_scan_may_run(bool paused)
     return !paused;
 }
 
+blm_start_act_t blm_scan_start_act(bool paused)
+{
+    return blm_scan_may_run(paused) ? BLM_START_NOW : BLM_START_DEFERRED;
+}
+
 /* ---- the MTU exchange's timeout ---------------------------------------------------------- */
 
 blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending)
@@ -637,6 +642,11 @@ blm_mtu_act_t blm_cen_mtu_timeout_act(bool waiting, bool ending)
 bool blm_cen_mtu_result_ok(bool timed_out)
 {
     return !timed_out;
+}
+
+bool blm_cen_mtu_err_is_link_loss(int status)
+{
+    return status == BLM_HS_ENOTCONN || status == BLM_HS_ETIMEOUT;
 }
 
 bool blm_cen_owner_matches(const char *link_owner, const char *owner)

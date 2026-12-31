@@ -142,6 +142,11 @@ rt_report_decision_t rt_report_decide(const rt_report_t *stored,
     return (budget > 0U) ? RT_REPORT_STORE : RT_REPORT_NO_BUDGET;
 }
 
+bool rt_report_is_current(rt_report_decision_t decision, bool store_ok)
+{
+    return decision == RT_REPORT_KEEP || (decision == RT_REPORT_STORE && store_ok);
+}
+
 /* ---- the report for its readers ------------------------------------------------ */
 
 void rt_report_export(const rt_report_t *report, restart_tracker_report_t *out)

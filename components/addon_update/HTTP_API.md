@@ -84,7 +84,7 @@ The snapshot. Never mutates, never fetches.
   (a finished check is `null` again); `addon`, `version` (the release being
   installed) and `from` (the version it replaces); `received`, `total` (the
   listed size) and `pct` while downloading; `attempt` (1 to 3: transport
-  failures are asked again); `error` and `detail` on `failed` and `aborted`;
+  failures are asked again); `error` and `detail` on `failed` and `aborted`; (2026-12-30: `aborted` with the detail `the WiCAN is restarting: try again after it is back` when a restart was decided before the package was written)
   `restart` (the request asked for one) and `restart_needed` (installed: the
   new files start after a restart).
 - `last_result` (per installed add-on) is how its last install this boot
@@ -97,7 +97,8 @@ Body: none, or `{}`. Asks for a check of the list now.
 
 - 202 `{"job_id":N,"state":"checking"}`; a check that already runs answers
   its own id. An install job running (even in its own `checking` step) is 409
-  `busy`: a check never answers an install's id (2026-12-30).
+  `busy`: a check never answers an install's id (2026-12-30). A check that waits
+  in the queue is joined the same way, and a full queue is 409 `busy` (2026-12-30).
 - 400 `bad_request` (a body that is not a JSON object);
   409 `busy` (another add-on update job runs), `busy_firmware`, `no_network`,
   `no_source` (no address to read the list from yet: the firmware updater has

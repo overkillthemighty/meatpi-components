@@ -72,6 +72,8 @@ void test_install_failure_words(void);
 void test_install_sentences(void);
 void test_install_arg_rules(void);
 void test_job_check_request(void);          /* test_job.c */
+void test_job_check_request_queued(void);
+void test_job_install_start_decision(void);
 void test_job_stopped_cmd(void);
 void test_job_resolve_failure_code(void);
 void test_job_attempt_next(void);
@@ -525,6 +527,8 @@ void app_main(void)
     RUN_TEST(test_install_sentences);
     RUN_TEST(test_install_arg_rules);
     RUN_TEST(test_job_check_request);
+    RUN_TEST(test_job_check_request_queued);
+    RUN_TEST(test_job_install_start_decision);
     RUN_TEST(test_job_stopped_cmd);
     RUN_TEST(test_job_resolve_failure_code);
     RUN_TEST(test_job_attempt_next);

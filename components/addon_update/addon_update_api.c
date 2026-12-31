@@ -125,7 +125,7 @@ static const addon_info_t *find_installed(const addon_info_t *infos, size_t n,
 /** Create the job (under the lock) and queue it. */
 static esp_err_t start_job(const char *id, const char *from, const adu_release_t *rel,
                            const char *confirm, uint32_t flags,
-                           addon_update_install_t *out)
+                           addon_update_install_t *out, char *why)
 {
     adu_cmd_t cmd = { .type = ADU_CMD_INSTALL };
 
@@ -146,8 +146,9 @@ static esp_err_t start_job(const char *id, const char *from, const adu_release_t
 
     if (xQueueSend(ADU->cmds, &cmd, 0) != pdTRUE)
     {
+        /* 2026-12-30: a full queue is the busy answer (409), not a 500 */
         memset(&ADU->job, 0, sizeof(ADU->job));
-        return ESP_ERR_NO_MEM;
+        return refuse(why, "busy");
     }
 
     return ESP_OK;
@@ -220,7 +221,7 @@ static esp_err_t decide(const char *id, const char *version, const char *confirm
         return refuse(why, code);
     }
 
-    return start_job(id, effective, plan.rel, confirm, flags, out);
+    return start_job(id, effective, plan.rel, confirm, flags, out, why);
 }
 
 esp_err_t addon_update_install(const char *id, const char *version,

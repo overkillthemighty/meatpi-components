@@ -39,18 +39,42 @@
 void test_job_check_request(void)
 {
     /* no job: a check starts */
-    TEST_ASSERT_EQUAL(ADU_CHECK_START, adu_check_request(false, false, false));
-    TEST_ASSERT_EQUAL(ADU_CHECK_START, adu_check_request(false, true, true));
+    TEST_ASSERT_EQUAL(ADU_CHECK_START, adu_check_request(false, false, false, false));
+    TEST_ASSERT_EQUAL(ADU_CHECK_START, adu_check_request(false, true, true, false));
 
     /* a check running is joined */
-    TEST_ASSERT_EQUAL(ADU_CHECK_JOIN, adu_check_request(true, false, true));
+    TEST_ASSERT_EQUAL(ADU_CHECK_JOIN, adu_check_request(true, false, true, false));
 
     /* an install job is busy in every state, its `checking` step included */
-    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, true, true));
-    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, true, false));
+    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, true, true, false));
+    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, true, false, false));
 
     /* a job that is not a check and not checking (cannot be, but) is busy */
-    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, false, false));
+    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, false, false, false));
+}
+
+/* 2026-12-30: a check that waits in the queue is joined, never queued twice */
+void test_job_check_request_queued(void)
+{
+    TEST_ASSERT_EQUAL(ADU_CHECK_JOIN_QUEUED, adu_check_request(false, false, false, true));
+    /* a job that runs wins: an install is busy even with a check queued */
+    TEST_ASSERT_EQUAL(ADU_CHECK_BUSY, adu_check_request(true, true, true, true));
+    TEST_ASSERT_EQUAL(ADU_CHECK_JOIN, adu_check_request(true, false, true, true));
+    TEST_ASSERT_EQUAL(ADU_CHECK_START, adu_check_request(false, false, false, false));
+}
+
+/* 2026-12-30: what the install job does right before it starts writing */
+void test_job_install_start_decision(void)
+{
+    TEST_ASSERT_EQUAL(ADU_START_GO, adu_install_start_decision(false, false, false));
+    TEST_ASSERT_EQUAL(ADU_START_STOP, adu_install_start_decision(true, false, false));
+    TEST_ASSERT_EQUAL(ADU_START_RESTARTING, adu_install_start_decision(false, true, false));
+    TEST_ASSERT_EQUAL(ADU_START_FIRMWARE, adu_install_start_decision(false, false, true));
+    /* the order: stop, then a restart, then a firmware job */
+    TEST_ASSERT_EQUAL(ADU_START_STOP, adu_install_start_decision(true, true, true));
+    TEST_ASSERT_EQUAL(ADU_START_RESTARTING, adu_install_start_decision(false, true, true));
+    TEST_ASSERT_EQUAL_STRING("the WiCAN is restarting: try again after it is back",
+                             ADU_RESTARTING_DETAIL);
 }
 
 void test_job_stopped_cmd(void)

@@ -83,15 +83,6 @@ static blm_cen_link_t s_links[BLE_MANAGER_CENTRAL_MAX] EXT_RAM_BSS_ATTR;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_stopping;             /* the stack goes down (under the lock)   */
 static uint32_t s_op_ctr;           /* op ids (under the lock)                */
-static struct ble_npl_event s_kick_ev;
-static bool s_kick_ready;
-/* the host-task call (blm_cen_on_host): one at a time */
-static struct ble_npl_event s_rpc_ev;
-static SemaphoreHandle_t s_rpc_mtx;
-static StaticSemaphore_t s_rpc_mtx_buf;
-static void (*s_rpc_fn)(void *);
-static uint8_t s_rpc_arg[48];       /* a copy of the caller's argument */
-static blm_rpc_t s_rpc;
 static blm_cbt_t s_cbt;             /* owner callbacks in flight (the lock) */
 
 void blm_cen_lock(void)
@@ -250,140 +241,11 @@ void blm_cen_emit_free(blm_cen_link_t *l, ble_manager_cev_t *ev)
     emit(l, ev, true);
 }
 
-static void kick_fn(struct ble_npl_event *ev)
-{
-    (void)ev;
-    blm_cen_gatt_pump();
-}
-
-static void rpc_fn(struct ble_npl_event *ev)
-{
-    void (*fn)(void *);
-    uint8_t local[sizeof(s_rpc_arg)];
-
-    (void)ev;
-
-    if (!blm_rpc_start(&s_rpc))
-    {
-        return;                         /* its caller took it back */
-    }
-
-    fn = s_rpc_fn;                      /* the caller may go on (and be followed) */
-    memcpy(local, s_rpc_arg, sizeof(local));
-    fn(local);
-    blm_rpc_finish(&s_rpc);
-}
-
-void blm_cen_kick_enable(bool on)
-{
-    if (on)
-    {
-        ble_npl_event_init(&s_kick_ev, kick_fn, NULL);
-        ble_npl_event_init(&s_rpc_ev, rpc_fn, NULL);
-
-        if (s_rpc_mtx == NULL)
-        {
-            s_rpc_mtx = xSemaphoreCreateMutexStatic(&s_rpc_mtx_buf);
-        }
-    }
-
-    s_kick_ready = on;
-}
-
-/* run @p fn on the host task (2026-12-30): the forced end of links must not
-   race the requests the host task is running on them. The mutex is given back
-   on every path. A call that did not start in time is taken back (it never
-   runs); one that started is waited for, 5 s more, and is never run a second
-   time from here. */
-#define RPC_STARTED_WAIT_MS 5000
-
-static bool rpc_wait(uint32_t ms)
-{
-    for (uint32_t t = 0; t < ms; t += 10)
-    {
-        if (blm_rpc_state(&s_rpc) == BLM_RPC_DONE)
-        {
-            return true;
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-
-    return blm_rpc_state(&s_rpc) == BLM_RPC_DONE;
-}
-
-blm_run_t blm_cen_on_host(void (*fn)(void *), const void *arg, size_t n, uint32_t wait_ms)
-{
-    uint8_t local[sizeof(s_rpc_arg)];
-    blm_run_t out = BLM_RUN_DONE;
-
-    if (n > sizeof(s_rpc_arg))
-    {
-        return BLM_RUN_NEVER;
-    }
-
-    if (blm_gatt_on_host_task())
-    {
-        memcpy(local, arg, n);
-        fn(local);
-        return BLM_RUN_DONE;
-    }
-
-    if (!s_kick_ready || s_rpc_mtx == NULL)
-    {
-        return BLM_RUN_NEVER;           /* the host task serves no call */
-    }
-
-    if (xSemaphoreTake(s_rpc_mtx, pdMS_TO_TICKS(wait_ms)) != pdTRUE)
-    {
-        return BLM_RUN_BUSY;            /* the holder may be in the host task (2026-12-30) */
-    }
-
-    if (blm_rpc_state(&s_rpc) == BLM_RPC_RUNNING)
-    {
-        xSemaphoreGive(s_rpc_mtx);      /* an earlier call is still in the host task */
-        return BLM_RUN_WEDGED;
-    }
-
-    s_rpc_fn = fn;
-    memset(s_rpc_arg, 0, sizeof(s_rpc_arg));
-    memcpy(s_rpc_arg, arg, n);
-    blm_rpc_arm(&s_rpc);
-    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_rpc_ev);
-
-    if (!rpc_wait(wait_ms))
-    {
-        if (blm_rpc_take_back(&s_rpc))
-        {
-            ble_npl_eventq_remove(nimble_port_get_dflt_eventq(), &s_rpc_ev);
-            out = BLM_RUN_BUSY;         /* it did not start, and cannot now */
-        }
-        else if (!rpc_wait(RPC_STARTED_WAIT_MS))
-        {
-            ESP_LOGE(TAG, "the host task has not ended a central call in %u s",
-                     (unsigned)((wait_ms + RPC_STARTED_WAIT_MS) / 1000));
-            out = BLM_RUN_WEDGED;
-        }
-    }
-
-    xSemaphoreGive(s_rpc_mtx);
-    return out;
-}
-
 void blm_cen_set_stopping(bool on)
 {
     blm_cen_lock();
     s_stopping = on;
     blm_cen_unlock();
-}
-
-/* a request was queued: the host task runs it */
-static void kick(void)
-{
-    if (s_kick_ready)
-    {
-        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_kick_ev);
-    }
 }
 
 /* ---- the connect ------------------------------------------------------------------- */
@@ -466,6 +328,9 @@ esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_
 
     if (v == BLM_CEN_OK && l != NULL)
     {
+        /* 2026-12-30: reset inside the lock, before the state shows: a stack_down
+           or end_link landing after it keeps the cause it sets */
+        link_reset(l);
         l->state = BLM_CL_CONNECTING;
         l->ending = false;
         l->cb = cb;
@@ -484,8 +349,6 @@ esp_err_t ble_manager_central_connect(const char *owner, const ble_manager_peer_
     {
         return refuse(why, v);
     }
-
-    link_reset(l);
 
     ble_addr_t a = { .type = p->addr_type };
 
@@ -653,7 +516,7 @@ static esp_err_t queue_op(const char *owner, uint8_t link, blm_cen_op_t *h,
         return refuse(why, v);
     }
 
-    kick();
+    blm_cen_kick();
     return ESP_OK;
 }
 

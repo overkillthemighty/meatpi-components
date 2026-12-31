@@ -59,6 +59,18 @@ typedef struct
  */
 void berry_port_set_heap_hook(const berry_port_heap_hook_t *hook);
 
+/** The C-stack guard (2026-12-30, src/be_cstack.c): the calling task's
+ *  stack may not go below @p floor while it runs Berry. Past it a native
+ *  call into Berry, the parser, json.load and json.dump raise
+ *  runtime_error "nesting too deep" instead of overflowing the stack.
+ *  Call it from the task itself, before its first VM; NULL turns it off.
+ *  Four tasks at most. */
+void berry_port_cstack_guard(const void *floor);
+
+/** Non-zero when the calling task is guarded and below its floor. */
+int berry_port_cstack_low(void);
+
 #ifdef __cplusplus
 }
+
 #endif

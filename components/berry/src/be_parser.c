@@ -5,6 +5,7 @@
 ** See Copyright Notice in the LICENSE file or at
 ** https://github.com/Skiars/berry/blob/master/LICENSE
 ********************************************************************/
+#include "be_cstack.h"
 #include "be_parser.h"
 #include "be_lexer.h"
 #include "be_vector.h"
@@ -1077,6 +1078,7 @@ static void cond_expr(bparser *parser, bexpdesc *e)
  */
 static void sub_expr(bparser *parser, bexpdesc *e, int prio)
 {
+    BE_CSTACK_CHECK(parser->vm);    /* nested expressions recurse in C */
     bfuncinfo *finfo = parser->finfo;
     btokentype op = get_unary_op(parser);  /* check if first token in unary op */
     if (op != OP_NOT_UNARY) {  /* unary op found */
@@ -1806,6 +1808,7 @@ static void stmtlist(bparser *parser)
 
 static void block(bparser *parser, int type)
 {
+    BE_CSTACK_CHECK(parser->vm);    /* nested blocks recurse in C */
     bblockinfo binfo;
     begin_block(parser->finfo, &binfo, type);
     stmtlist(parser);

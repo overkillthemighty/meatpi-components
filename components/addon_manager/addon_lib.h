@@ -162,7 +162,8 @@ bool addon_name_in_space(const char *name, const char *id);
 #define ADDON_STORE_KEYS_MAX 64
 #define ADDON_STORE_KEY_LEN  32     /* 31 characters + NUL                */
 #define ADDON_STORE_STR_MAX  255    /* a text value, bytes                */
-#define ADDON_STORE_EVERY_MS 10000  /* a write of kv.json at most         */
+#define ADDON_STORE_EVERY_MS 60000  /* a write of kv.json at most (60 s since
+                                       2026-12-30: flash wear)          */
 
 typedef enum
 {

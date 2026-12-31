@@ -262,9 +262,11 @@ the add-on starts (a file that is not a store of 4 KB at most: it starts
 empty, the file left as it is until the add-on sets something) and kept
 as its canonical text in 4 KB of PSRAM while it runs. A change is
 written (atomically, through `filesystem_write`) by `addon_run` between
-callbacks, at most once per 10 s with the changes in between coalesced,
-and at once when the add-on stops (a crash, sleep). A write that fails
-is tried again 10 s later; one that fails at the stop loses that change.
+callbacks, at most once per 60 s with the changes in between coalesced
+(10 s until 2026-12-30; a set that leaves the text as it was is no
+change), and at once when the add-on stops (a crash, sleep). A write that
+fails is tried again 60 s later; one that fails at the stop loses that
+change.
 
 **`logger` and `sd` (2026-12-18).** Two permissions, and `memory()` above
 (always allowed).

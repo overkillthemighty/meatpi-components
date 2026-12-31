@@ -188,6 +188,12 @@ static int s_get(bvm *vm)
 /* the store's new text, from s_next, made the add-on's */
 static void take_next(addon_slot_t *s, size_t len)
 {
+    /* 2026-12-30: the same text again is no change, and no write */
+    if (len == s->kv_len && memcmp(s->kv, s_next, len) == 0)
+    {
+        return;
+    }
+
     memcpy(s->kv, s_next, len);
     s->kv_len = len;
     s->kv_dirty = true;                 /* written by addon_run, coalesced */
@@ -445,7 +451,7 @@ void addon_kv_flush(addon_slot_t *s, bool force)
     }
     else
     {
-        ESP_LOGW(TAG, "%s: kv.json not written (%s): tried again in 10 s",
+        ESP_LOGW(TAG, "%s: kv.json not written (%s): tried again in 60 s",
                  s->man.id, esp_err_to_name(err));
     }
 }

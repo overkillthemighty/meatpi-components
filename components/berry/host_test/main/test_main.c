@@ -32,11 +32,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "unity.h"
 #include "berry.h"
 #include "be_gc.h"
 #include "be_vm.h"
+#include "berry_port.h"
 
 /* ---- the port: malloc in place of the device's PSRAM heap, with a meter -- */
 
@@ -335,6 +337,99 @@ static void test_forced_collection_leaves_mapped_bytes(void)
     TEST_ASSERT_EQUAL_HEX8(0x5A, area[0]);
 }
 
+/* ---- the C-stack guard (2026-12-30, be_cstack.c) -------------------------- */
+
+/* The device's add-on task has 16 KB of stack; deep nesting overflowed it.
+   Each deep case runs on a thread of its own with an 8 MB stack and the
+   guard's floor 1 MB below the thread's first frame (ASan frames are large;
+   the host's FreeRTOS main task is small and checks its own stack): nesting
+   past the floor must raise, not crash, and the VM must go on. */
+static int s_deep_rc;
+static const char *s_deep_src;
+
+static void *deep_thread(void *arg)
+{
+    (void)arg;
+    berry_port_cstack_guard((const char *)__builtin_frame_address(0) - 1024 * 1024);
+    s_deep_rc = run(s_deep_src);
+    berry_port_cstack_guard(NULL);
+    return NULL;
+}
+
+static int run_deep(const char *src)
+{
+    pthread_attr_t at;
+    pthread_t th;
+
+    s_deep_src = src;
+    s_deep_rc = -12345;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 8 * 1024 * 1024);
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&th, &at, deep_thread, NULL));
+    pthread_join(th, NULL);
+    pthread_attr_destroy(&at);
+    return s_deep_rc;
+}
+
+/* "<head><open * n><tail>" built in C (Berry has no string repeat) */
+static char *nested(const char *head, const char *open, int n, const char *tail)
+{
+    size_t lh = strlen(head), lo = strlen(open), lt = strlen(tail);
+    char *s = malloc(lh + lo * (size_t)n + lt + 1);
+    char *p = s;
+
+    memcpy(p, head, lh);
+    p += lh;
+
+    for (int i = 0; i < n; i++, p += lo)
+    {
+        memcpy(p, open, lo);
+    }
+
+    memcpy(p, tail, lt + 1);
+    return s;
+}
+
+static void test_guard_json_load_deep(void)
+{
+    char *src = nested("import json\nx = json.load('", "[", 200000, "')\n");
+
+    TEST_ASSERT_NOT_EQUAL_INT(-12345, run_deep(src));
+    TEST_ASSERT_NOT_EQUAL_INT(0, s_deep_rc);
+    free(src);
+    TEST_ASSERT_EQUAL_INT(0, run("import json\ny = json.load('[[[1]]]')[0][0][0]\n"));
+    TEST_ASSERT_EQUAL_INT(1, gint("y"));
+}
+
+static void test_guard_source_deep(void)
+{
+    char *src = nested("x = ", "(", 100000, "1");
+
+    TEST_ASSERT_NOT_EQUAL_INT(-12345, run_deep(src));
+    TEST_ASSERT_NOT_EQUAL_INT(0, s_deep_rc);
+    free(src);
+    TEST_ASSERT_EQUAL_INT(0, run("z = ((((2))))\n"));
+    TEST_ASSERT_EQUAL_INT(2, gint("z"));
+}
+
+/* a tostring() that recurses through str(): native into Berry, every level */
+static void test_guard_recursive_tostring(void)
+{
+    TEST_ASSERT_NOT_EQUAL_INT(0, run_deep("class n var c def tostring() return str(self.c) end end\n"
+                                          "var a = 1\n"
+                                          "for i: 1 .. 200000 var b = n() b.c = a a = b end\n"
+                                          "s = str(a)\n"));
+    TEST_ASSERT_EQUAL_INT(0, run("ok = 1\n"));
+}
+
+/* below the floor nothing is refused, and with no guard nothing is checked */
+static void test_guard_shallow_and_off(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, run_deep("import json\nd = size(json.load('[[[[[[[[[[1]]]]]]]]]]'))\n"));
+    TEST_ASSERT_EQUAL_INT(1, gint("d"));
+    TEST_ASSERT_EQUAL_INT(0, berry_port_cstack_low());
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -348,5 +443,9 @@ void app_main(void)
     RUN_TEST(test_forced_collection_frees_dead_bytes_sandboxed);
     RUN_TEST(test_deletion_without_destructors_frees_bytes);
     RUN_TEST(test_forced_collection_leaves_mapped_bytes);
+    RUN_TEST(test_guard_json_load_deep);
+    RUN_TEST(test_guard_source_deep);
+    RUN_TEST(test_guard_recursive_tostring);
+    RUN_TEST(test_guard_shallow_and_off);
     UNITY_END();
 }

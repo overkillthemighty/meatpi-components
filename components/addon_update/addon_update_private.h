@@ -179,6 +179,7 @@ typedef struct
     adu_check_t      check;
     adu_job_t        job;
     uint32_t         job_seq;
+    uint32_t         check_queued;   /**< 2026-12-30: check waiting in the queue, 0 = none */
     addon_update_result_t results[ADDON_MAX];   /**< last install per add-on, RAM */
     bool             inited;
     bool             started;

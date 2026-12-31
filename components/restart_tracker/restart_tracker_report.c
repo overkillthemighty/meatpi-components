@@ -173,7 +173,7 @@ static bool held(rt_report_t *out)
     return have;
 }
 
-void rt_report_boot(const rt_crash_note_t *note,
+bool rt_report_boot(const rt_crash_note_t *note,
                     const restart_tracker_record_t *record,
                     const restart_tracker_brake_t *brake)
 {
@@ -191,7 +191,7 @@ void rt_report_boot(const rt_crash_note_t *note,
 
     if (note == NULL || count == NULL)
     {
-        return; /* no crash before this boot: flash is not touched */
+        return false; /* no crash before this boot: flash is not touched */
     }
 
     /* the version string belongs in the report only when the image that
@@ -209,7 +209,11 @@ void rt_report_boot(const rt_crash_note_t *note,
                     firmware, brake->streak,
                     brake->verdict != RESTART_TRACKER_BOOT_NORMAL);
 
-    switch (rt_report_decide(have ? &stored : NULL, &fresh, count->budget))
+    bool store_ok = false;
+    rt_report_decision_t decision =
+        rt_report_decide(have ? &stored : NULL, &fresh, count->budget);
+
+    switch (decision)
     {
         case RT_REPORT_STORE:
         {
@@ -225,6 +229,7 @@ void rt_report_boot(const rt_crash_note_t *note,
 
             keep(&fresh);
             (void)rt_brake_spend(count);
+            store_ok = true;
             ESP_LOGW(TAG, "crash report stored (%u more until a run settles)",
                      (unsigned)count->budget);
             break;
@@ -239,6 +244,10 @@ void rt_report_boot(const rt_crash_note_t *note,
             ESP_LOGI(TAG, "crash report: the stored one is this crash");
             break;
     }
+
+    /* 2026-12-30: the ack is dropped only for a crash whose report is the stored
+       one (restart_tracker_report_core.c) */
+    return rt_report_is_current(decision, store_ok);
 }
 
 esp_err_t restart_tracker_get_report(restart_tracker_report_t *out)

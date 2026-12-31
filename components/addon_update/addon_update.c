@@ -331,21 +331,24 @@ esp_err_t addon_update_check_now(uint32_t *job_id, char *why)
 
     adu_lock();
 
-    if (ADU->job.active)
-    {
-        /* 2026-12-30: only a running CHECK is joined; an install job (even in
-           its own `checking` step) is busy, and its id is not handed out */
-        adu_check_request_t what = adu_check_request(true, ADU->job.install,
-                                                     ADU->job.state ==
-                                                     ADDON_UPDATE_JOB_CHECKING);
+    /* 2026-12-30: only a running CHECK is joined; an install job (even in its
+       own `checking` step) is busy, and its id is not handed out. A check that
+       waits in the queue is joined too (no second queue entry): quick requests
+       cannot fill the queue an install needs */
+    adu_check_request_t what = adu_check_request(ADU->job.active, ADU->job.install,
+                                                 ADU->job.state ==
+                                                 ADDON_UPDATE_JOB_CHECKING,
+                                                 ADU->check_queued != 0U);
 
-        if (what == ADU_CHECK_JOIN && job_id != NULL)
+    if (what == ADU_CHECK_JOIN || what == ADU_CHECK_JOIN_QUEUED || what == ADU_CHECK_BUSY)
+    {
+        if (what != ADU_CHECK_BUSY && job_id != NULL)
         {
-            *job_id = ADU->job.id;
+            *job_id = (what == ADU_CHECK_JOIN) ? ADU->job.id : ADU->check_queued;
         }
 
         adu_unlock();
-        return (what == ADU_CHECK_JOIN) ? ESP_OK
+        return (what != ADU_CHECK_BUSY) ? ESP_OK
                                         : refuse(why, "busy", ESP_ERR_INVALID_STATE);
     }
 
@@ -373,7 +376,29 @@ esp_err_t addon_update_check_now(uint32_t *job_id, char *why)
     }
 
     adu_lock();
+
+    /* 2026-12-30: another request queued one while the checks above ran */
+    if (ADU->check_queued != 0U)
+    {
+        if (job_id != NULL)
+        {
+            *job_id = ADU->check_queued;
+        }
+
+        adu_unlock();
+        return ESP_OK;
+    }
+
     cmd.job_id = ++ADU->job_seq;
+
+    if (xQueueSend(ADU->cmds, &cmd, 0) != pdTRUE)
+    {
+        /* a full queue is busy (409), not an error of ours (2026-12-30) */
+        adu_unlock();
+        return refuse(why, "busy", ESP_ERR_INVALID_STATE);
+    }
+
+    ADU->check_queued = cmd.job_id;
 
     if (job_id != NULL)
     {
@@ -381,7 +406,7 @@ esp_err_t addon_update_check_now(uint32_t *job_id, char *why)
     }
 
     adu_unlock();
-    return (xQueueSend(ADU->cmds, &cmd, 0) == pdTRUE) ? ESP_OK : ESP_ERR_NO_MEM;
+    return ESP_OK;
 }
 
 esp_err_t addon_update_status(addon_update_status_t *out)

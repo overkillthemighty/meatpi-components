@@ -268,14 +268,30 @@ const char *adu_install_refusal_code(const char *sentence)
 /* ---- the job's decisions --------------------------------------------------------- */
 
 adu_check_request_t adu_check_request(bool job_active, bool job_install,
-                                      bool job_checking)
+                                      bool job_checking, bool check_queued)
 {
     if (!job_active)
     {
-        return ADU_CHECK_START;
+        return check_queued ? ADU_CHECK_JOIN_QUEUED : ADU_CHECK_START;
     }
 
     return (job_checking && !job_install) ? ADU_CHECK_JOIN : ADU_CHECK_BUSY;
+}
+
+adu_start_t adu_install_start_decision(bool stop_wanted, bool restarting,
+                                       bool firmware_busy)
+{
+    if (stop_wanted)
+    {
+        return ADU_START_STOP;
+    }
+
+    if (restarting)
+    {
+        return ADU_START_RESTARTING;
+    }
+
+    return firmware_busy ? ADU_START_FIRMWARE : ADU_START_GO;
 }
 
 bool adu_stopped_cmd_ends_job(bool cmd_is_install, uint32_t cmd_job_id,

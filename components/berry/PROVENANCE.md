@@ -52,5 +52,16 @@ bindings: `components/uds_manager/TASK_uds_manager.md` §5 and
    `src`, `default`, `include`, `generate`. Third-party -Werror
    relaxations.
 
-The REPL main (`default/berry.c`) and the host tools/tests/examples are
+8. **2026-12-30, a C-stack guard (stability review):** Berry bounds its
+   value stack, not the C stack, and recurses in C where source or data
+   nests. On the device's 12 and 16 KB task stacks, `json.load` of deep
+   brackets, a recursive `tostring()` or deeply nested source overflowed
+   the stack and reset the chip. New `src/be_cstack.c` / `src/be_cstack.h`:
+   a task names its floor with `berry_port_cstack_guard()` (in
+   `include/berry_port.h`); `BE_CSTACK_CHECK` in `be_dofunc` (`be_vm.c`),
+   `sub_expr` and `block` (`be_parser.c`), and the JSON parser and dumper
+   (`be_jsonlib.c`) raise `runtime_error: nesting too deep for the stack`
+   below it. Host builds keep one floor per thread. Host suite: four tests.
+
+ and the host tools/tests/examples are
 NOT vendored (only the embeddable VM + our port).
