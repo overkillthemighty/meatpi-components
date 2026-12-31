@@ -2890,16 +2890,17 @@ it. A value that comes back after expiring counts as `changed`.
 | `autopid_set_addon_value(addon_id, name, unit, value, ttl_s)` | the same as `autopid_set_script_value()` for an add-on's `publish()` (2026-12-30); `ESP_ERR_INVALID_ARG` also for an empty id |
 | `autopid_clear_script_value(name)` | `ESP_OK`; `ESP_ERR_NOT_FOUND` with no live script value of the name; `ESP_ERR_INVALID_STATE` for a system name |
 
-Each slot also keeps who set it (2026-12-30). In the detail list an
-external value has `"source":"system"` (`autopid_publish_external`, the GPS),
-`"script"`, or `"addon"` with `"addon":"<id>"`. The dashboard names a value
-that way ("GPS", "Script", "Add-on meshtastic") instead of "External (GPS)"
-for all of them.
+Each slot records where its value came from (2026-12-30). The detail list
+shows it as `"source"`: `"system"` (`autopid_publish_external`, the GPS
+values), `"script"`, or `"addon"` with `"addon":"<id>"`. The dashboard shows
+GPS (system values named `gps_*`), WiCAN (other system values), Script, or
+Add-on <id>; it showed "External (GPS)" for all of them before. With firmware
+before 1933 (no `source`) it shows "Other".
 
 At most `script_values_max` script values are live (0 to 64, default 18; 4
 and a table of 12 until 2026-12-16, 12 until 2026-12-29, when add-ons'
 `publish()` joined the pool and the cap became a setting). The table has
-70 slots (PSRAM, about 100 bytes each), so the 6 GPS names always fit
+70 slots (PSRAM, about 100 bytes each since the source field), so the 6 GPS names always fit
 beside the largest cap. A cap lowered under what is live refuses new names
 until enough expire or are cleared; the live ones are still updated. `autopid_publish_external` keeps its behaviour (no expiry); if a live
 script value holds its name the system call takes it over (system wins).

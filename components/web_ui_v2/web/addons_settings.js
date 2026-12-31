@@ -69,7 +69,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
   const saveBtn=h("button",{class:"btn pri",disabled:true},"Save");
   const discBtn=h("button",{class:"btn",disabled:true},"Discard changes");
   const nm=a.name||id;
-  const p=page(view,null,nm+" settings","Settings of the add-on "+nm+(nm!==id?" ("+id+")":""),
+  const p=page(view,null,nm+" settings",nm!==id?"Add-on id: "+id:"Settings of this add-on",
     [backBtn,discBtn,saveBtn]);
   p.append(msg,body);
 

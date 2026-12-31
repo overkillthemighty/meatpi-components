@@ -5622,8 +5622,8 @@ PAGES.logger=async(view)=>{
    and drags need that). */
 /* 2026-12-30: where a value that is not polled comes from (the detail's source;
    firmware before 1933 sends none) */
-const extSrc=(name,pp)=>pp.source==="addon"?"Add-on "+(pp.addon||""):pp.source==="script"?"Script":
-  pp.source==="system"?(/^gps_/.test(name)?"GPS":"WiCAN"):"External";
+const extSrc=(name,pp)=>pp.source==="addon"?(pp.addon?"Add-on "+pp.addon:"Add-on"):
+  pp.source==="script"?"Script":pp.source==="system"?(/^gps_/.test(name)?"GPS":"WiCAN"):"Other";
 const DASH_CLASS_ICON={temperature:"thermo",battery:"battery",battery_charging:"battery",voltage:"zap",current:"zap",power:"zap",energy:"zap",
   pressure:"gauge",atmospheric_pressure:"gauge",speed:"gauge",distance:"route",frequency:"activity",duration:"clock",plug:"plug",
   gas:"cloud",carbon_dioxide:"cloud",humidity:"droplet",volume_storage:"droplet",volume_flow_rate:"droplet",percentage:"pulse",power_factor:"pulse"};
@@ -6028,7 +6028,7 @@ PAGES.dashboard=async(view)=>{
         const warn=isNum&&((c2.warnLo!=null&&pp.value<c2.warnLo)||(c2.warnHi!=null&&pp.value>c2.warnHi));
         el.classList.toggle("stale",stale);el.classList.toggle("warn",!!warn);
         const u=unitTxt(pp.unit),vtxt=fmtVal(name,pp.value,c2.dec);
-        icoEl.title=m.cls||(ext?extSrc(name,pp)+" value":"");
+        icoEl.title=m.cls||(ext?"Not read from the car":"");
         icoEl.replaceChildren(ic(ext&&(/^gps_/.test(name))?"navigation":(DASH_CLASS_ICON[m.cls]||(/rpm/i.test(pp.unit||"")?"activity":"pulse"))));
         if(valEl)valEl.replaceChildren(vtxt,u?h("small",{}," "+u):null);
         if(sparkEl)sparkPaint(sparkEl,hh.slice(-120).map(x=>x.v));
@@ -7480,8 +7480,9 @@ PAGES.events=async(view,sub)=>{
             if(!dl)document.body.append(dl=h("datalist",{id:"rs-scripts"}));
             dl.replaceChildren(...scripts.map(s=>h("option",{value:s})));
             return h("input",{class:"mono",list:"rs-scripts",value:val||"",
-              placeholder:scripts.length?"choose or type a name":"script name",
-              title:"A script's name, or one built from the event, such as mesh_${cmd}",
+              placeholder:"Script name (pick one or type)",
+              title:"Pick a script or type its name. To run a script picked by the event, type a "+
+                "name like mesh_${cmd}: the rule fills in ${cmd} each time it runs.",
               onchange:e=>onch(e.target.value.trim())});}
           case"enum":return sel(f.opts,val||f.opts[0][0],onch);
           case"bool":return sel([["true","yes"],["false","no"]],val||"false",onch);
