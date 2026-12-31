@@ -140,12 +140,12 @@ Either refusal leaves it `invalid` with that sentence and nothing of it
 registered. The registries are init-time: a script cannot add a status
 or an action at run time, it drives what its manifest declared.
 
-**The engine's totals**, all add-ons together: 8 statuses, 8 actions, 8
+**The engine's totals**, all add-ons together: 8 statuses, 16 actions, 8
 value readers (one an add-on) and 8 declared events. A status reader and
 an action's run take no context argument in event_manager's API, so each
 takes one of a fixed set of trampolines (`addon_tramp.c`: `st0..st7`,
-`act0..act7`; a `void *ctx` upstream would remove them); and the
-registries are shared with the firmware (40 sources, 24 actions, 24
+`act0..act15`; a `void *ctx` upstream would remove them); and the
+registries are shared with the firmware (40 sources, 40 actions, 24
 values, 16 statuses): add-ons register after every component (see the
 start of this README), and the totals keep what is left from going to
 add-ons alone. Measured on this base (2026-12-17, the WiCAN PRO build):

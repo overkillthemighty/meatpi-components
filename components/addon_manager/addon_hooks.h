@@ -49,7 +49,7 @@
    a trampoline each (addon_tramp.c), and the firmware keeps the rest of
    its registries */
 #define ADDON_STATUSES_MAX        8
-#define ADDON_ACTIONS_MAX         8
+#define ADDON_ACTIONS_MAX         16
 #define ADDON_PREFIXES_MAX        8     /* value readers: one an add-on  */
 #define ADDON_SOURCES_MAX         8     /* declared events               */
 #define ADDON_LABEL_LEN           32    /* 31 characters + NUL           */

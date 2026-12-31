@@ -39,7 +39,7 @@ extern "C" {
 #define EM_MATCH_MAX   4
 #define EM_WHEN_MAX    4
 #define EM_SOURCES_MAX 40    /* 32 registered 2026-12-15 (status.changed), 8 spare */
-#define EM_ACTIONS_MAX 24    /* 14 registered                              */
+#define EM_ACTIONS_MAX 40    /* 14 registered + 16 add-on actions, 10 spare */
 #define EM_VALUES_MAX  24    /* 7 registered                               */
 #define EM_WITH_MAX    384   /* serialized `with` object per rule        */
 #define EM_RING        32    /* /api/events/log entries                  */

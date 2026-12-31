@@ -25,7 +25,7 @@
  * @brief The trampolines, all of them here: em_status_read_t, an
  *        action's run and a settings descriptor's on_apply take no
  *        context argument, so each add-on entry gets a fixed function
- *        that knows its number: st0..st7 (statuses), act0..act7
+ *        that knows its number: st0..st7 (statuses), act0..act15
  *        (actions), ap0..ap7 (settings, one an add-on slot).
  *
  * A `void *ctx` on em_status_read_t, em_action_t.run and
@@ -47,6 +47,7 @@
 
 ST(0) ST(1) ST(2) ST(3) ST(4) ST(5) ST(6) ST(7)
 ACT(0) ACT(1) ACT(2) ACT(3) ACT(4) ACT(5) ACT(6) ACT(7)
+ACT(8) ACT(9) ACT(10) ACT(11) ACT(12) ACT(13) ACT(14) ACT(15)
 AP(0) AP(1) AP(2) AP(3) AP(4) AP(5) AP(6) AP(7)
 
 static const em_status_read_t STATUS[] =
@@ -57,6 +58,7 @@ static const em_status_read_t STATUS[] =
 static const addon_action_run_t ACTION[] =
 {
     act0, act1, act2, act3, act4, act5, act6, act7,
+    act8, act9, act10, act11, act12, act13, act14, act15,
 };
 
 static const addon_apply_t APPLY[] =
