@@ -32,6 +32,9 @@ const CSS=`
 .as-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .as-intro{color:var(--text-2);font-size:13.5px;margin:0 0 10px}
 .as-adv{margin:4px 0 14px}
+.as-pick{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;width:100%;
+  text-align:left;margin-top:6px}
+.as-pick .help{font-family:var(--mono)}
 `;
 const once=()=>{
   if(document.getElementById("as-css"))return;
@@ -42,8 +45,9 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 /* the fields of the schema in order, as a settings page of their own */
 const plain=props=>({groups:[{title:"Settings",
   fields:Object.keys(props).map(key=>({key}))}]});
-const kindOf=(fd,t)=>fd.kind||(t==="boolean"?"toggle":
-  (t==="integer"||t==="number")?"number":"text");
+const kindOf=(fd,pr)=>fd.kind||(pr.format==="ble_device"?"ble_device":
+  pr.type==="boolean"?"toggle":
+  (pr.type==="integer"||pr.type==="number")?"number":"text");
 /* {"key":k,"equals":v} or {"key":k,"not":v} against the values */
 const shows=(w,vals)=>{
   if(!w||typeof w!=="object"||!("key" in w))return true;
@@ -78,11 +82,12 @@ PAGES.__addonsettings=async(view,a,o)=>{
   const warn=e=>{if(dirty()){e.preventDefault();e.returnValue="";}};
   const guard=async()=>!dirty()||confirmModal(
     "Leave without saving? Your changes will be lost.","Unsaved changes");
-  const timer={t:0};
+  const timer={t:0},onStop=[];
   function stop(){
     window.removeEventListener("beforeunload",warn);
     if(window.leaveGuard===guard)window.leaveGuard=null;
     clearInterval(timer.t);
+    for(const fn of onStop)fn();       /* 2026-12-31: e.g. a Bluetooth search ends */
   }
   window.addEventListener("beforeunload",warn);
   window.leaveGuard=guard;
@@ -119,7 +124,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
 
   /* ---- the context the field kinds work with ---- */
   let orig=JSON.stringify(vals),ready=false;
-  const cx={vals,props,rows:{},hooks:[],fields:[],
+  const cx={id,vals,props,rows:{},hooks:[],fields:[],onStop,
     set(k,v){vals[k]=v;cx.change(k);},
     change(k){
       if(!ready)return;
@@ -146,7 +151,7 @@ PAGES.__addonsettings=async(view,a,o)=>{
     }
     const pr=props[fd.key];
     if(!pr){console.warn("ui.json of "+id+": no setting named "+fd.key);return null;}
-    const kind=kindOf(fd,pr.type);
+    const kind=kindOf(fd,pr);
     if(!T.kinds[kind]||!T.fits(kind,pr.type)){
       console.warn("ui.json of "+id+": kind "+kind+" does not fit "+fd.key);return null;}
     if(kind==="choice"&&!fd.choices&&!fd.choices_from){

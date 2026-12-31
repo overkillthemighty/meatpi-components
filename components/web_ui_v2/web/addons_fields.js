@@ -41,7 +41,7 @@ const label=fd=>String(fd.label||fd.key||"").slice(0,60);
 /* which setting types a kind can edit */
 const FITS={toggle:["boolean"],number:["integer","number"],text:["string"],
   pattern:["string"],words:["string"],scripts:["string"],value:["string"],
-  choice:["string","integer"],rows:["string"]};
+  choice:["string","integer"],rows:["string"],ble_device:["string"]};
 const fits=(kind,t)=>!!FITS[kind]&&FITS[kind].includes(t);
 const errBox=()=>h("div",{class:"help as-err"});
 /* one form row: label, control, help, the error line */
@@ -253,6 +253,77 @@ kinds.value=(cx,fd,p)=>{
   cx.autopid().then(a=>{list=a;paint();});
   return single(fd,h("div",{style:"display:flex;flex-direction:column;gap:6px"},sel,txt),
     ()=>check(cx.vals[k],p));
+};
+
+/* a Bluetooth device from the unit's own search (2026-12-31): a text box and
+   Find device. POST /api/addons/<id>/find starts the search, GET shows it every
+   second, DELETE ends it (addon_manager README, HTTP API). The text box takes the
+   address by hand too, checked as the server checks it. */
+const BLE_ADDR=/^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}( (random|public))?$/;
+const BLE_ERR="must be a Bluetooth address like aa:bb:cc:dd:ee:ff, optionally followed by random";
+const BLE_NONE="No device found. Make sure it is on and nearby (some devices advertise "+
+  "only after a button press), then try again.";
+kinds.ble_device=(cx,fd,p)=>{
+  const k=fd.key,url="/api/addons/"+encodeURIComponent(cx.id)+"/find";
+  let on=false,tm=0,busy=false;
+  const inp=h("input",{type:"text",value:cx.vals[k]??"",placeholder:fd.placeholder||
+    "aa:bb:cc:dd:ee:ff",autocomplete:"off",spellcheck:"false",
+    oninput:e=>cx.set(k,e.target.value)});
+  const findBtn=h("button",{type:"button",class:"btn sm"},"Find device");
+  const stopBtn=h("button",{type:"button",class:"btn sm",style:"display:none"},"Stop");
+  const state=h("div",{class:"help"}),list=h("div",{}),note=h("div",{class:"help"});
+  const end=()=>{
+    on=false;clearInterval(tm);
+    stopBtn.style.display="none";findBtn.disabled=false;
+  };
+  const del=()=>api(url,{method:"DELETE"}).catch(()=>{});
+  const say=m=>{state.textContent=m;};
+  const pick=d=>{
+    const v=d.addr+(d.random?" random":"");
+    inp.value=v;cx.set(k,v);
+    end();del();say("");list.replaceChildren();note.textContent="";
+  };
+  const draw=ds=>{
+    list.replaceChildren(...ds.map(d=>h("button",{type:"button",class:"btn sm gh as-pick",
+      onclick:()=>pick(d)},h("b",{},d.name||"No name"),
+      h("span",{},d.rssi+" dBm"),h("span",{class:"help"},d.addr))));
+    note.textContent=ds.length?"Only devices that match this add-on are listed.":"";
+  };
+  const poll=async()=>{
+    if(!on||busy)return;
+    busy=true;
+    try{
+      const d=await api(url);
+      if(!on)return;
+      const ds=Array.isArray(d.devices)?d.devices:[];
+      draw(ds);
+      if(d.scanning){say("Looking for devices, "+Math.max(0,d.left_s|0)+" s left");return;}
+      end();
+      say(d.error?String(d.error):(ds.length?"The search is over. Tap a device.":BLE_NONE));
+    }catch(e){end();say(e.message||"The search failed.");}
+    finally{busy=false;}
+  };
+  findBtn.onclick=async()=>{
+    findBtn.disabled=true;say("");draw([]);
+    try{
+      await api(url,{method:"POST",body:{key:k}});
+    }catch(e){findBtn.disabled=false;say(e.message||"The search did not start.");return;}
+    on=true;stopBtn.style.display="";
+    say("Looking for devices");
+    tm=setInterval(poll,1000);poll();
+  };
+  stopBtn.onclick=async()=>{
+    end();say("");
+    await del();
+  };
+  /* leaving the page: the unit ends it after 10 s anyway */
+  cx.onStop.push(()=>{if(on){end();del();}else clearInterval(tm);});
+  return single(fd,h("div",{},h("div",{class:"rowflex"},h("div",{class:"grow"},inp),
+    findBtn,stopBtn),state,list,note),()=>{
+    const v=cx.vals[k];
+    if(typeof v!=="string")return "Enter some text.";
+    return (v===""||BLE_ADDR.test(v))?"":BLE_ERR;
+  });
 };
 
 /* ---- rows: numbered keys edited as one table ---- */
