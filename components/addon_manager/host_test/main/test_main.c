@@ -185,6 +185,8 @@ void test_install_firmware_prerelease_beta(void);
 void test_install_firmware_prerelease_alfa(void);
 void test_install_firmware_plain_form_is_as_before(void);
 void test_install_firmware_prerelease_forms_refused(void);
+void test_install_firmware_ok_bare_version(void);
+void test_install_firmware_ok_edges(void);
 void test_install_want_check_matches(void);
 void test_install_want_check_refusals(void);
 void test_install_want_check_perm_implications(void);
@@ -482,6 +484,8 @@ void app_main(void)
     RUN_TEST(test_install_firmware_prerelease_alfa);
     RUN_TEST(test_install_firmware_plain_form_is_as_before);
     RUN_TEST(test_install_firmware_prerelease_forms_refused);
+    RUN_TEST(test_install_firmware_ok_bare_version);
+    RUN_TEST(test_install_firmware_ok_edges);
     RUN_TEST(test_install_want_check_matches);
     RUN_TEST(test_install_want_check_refusals);
     RUN_TEST(test_install_want_check_perm_implications);

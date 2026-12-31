@@ -408,3 +408,31 @@ void test_install_want_mismatch_stops_at_the_manifest(void)
     TEST_ASSERT_NULL(feed_all(&f));
     TEST_ASSERT_EQUAL_UINT(3, f.begun);
 }
+
+void test_install_firmware_ok_bare_version(void)
+{
+    /* 2026-12-30: the release list's min_fw, a bare version */
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("6.0.0", "6.0.0-beta.1928"));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("6.0.0", "6.0.0"));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("6.0.0", "6.1.0-alfa.1"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0.1", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0.0-beta.1929",
+                                                "6.0.0-beta.1928"));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("6.0.0-beta.1928",
+                                               "6.0.0-beta.1928-3-gabc1234"));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("6.0.0-beta.1928", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0.0-beta.1", "6.0.0-alfa.9"));
+}
+
+void test_install_firmware_ok_edges(void)
+{
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok(NULL, "6.0.0"));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok(">=6.0.0", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0.0-rc.1", "6.0.0"));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok("6.0.0", NULL));
+    TEST_ASSERT_TRUE(addon_manager_firmware_ok("0.0.0", NULL));
+    TEST_ASSERT_FALSE(addon_manager_firmware_ok(
+        "6.0.0-beta.1928xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "9.9.9"));
+}

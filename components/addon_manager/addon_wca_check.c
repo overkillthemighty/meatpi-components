@@ -35,6 +35,8 @@
 
 /* ---- the firmware check ------------------------------------------------ */
 
+#define ADDON_FW_FIELD_MAX 48
+
 typedef struct
 {
     uint32_t num[3];
@@ -157,6 +159,25 @@ addon_wca_err_t addon_wca_firmware_ok(const char *want, const char *running)
     }
 
     return (have.pre_n >= need.pre_n) ? ADDON_WCA_OK : ADDON_WCA_E_FW_NEEDS;
+}
+
+/* 2026-12-30: the release list's min_fw is a bare version; an install reads
+   the same rule from a package's `>=` form, so the device judges both alike */
+bool addon_manager_firmware_ok(const char *min_fw, const char *running)
+{
+    char want[ADDON_FW_FIELD_MAX];
+
+    if (min_fw == NULL || min_fw[0] == '\0')
+    {
+        return true;        /* a release that names no firmware needs none */
+    }
+
+    if (snprintf(want, sizeof(want), ">=%s", min_fw) >= (int)sizeof(want))
+    {
+        return false;
+    }
+
+    return addon_wca_firmware_ok(want, running) == ADDON_WCA_OK;
 }
 
 /* ---- the release list's id, version and permissions -------------------- */

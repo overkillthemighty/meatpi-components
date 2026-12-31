@@ -151,6 +151,8 @@ for a start whose confirm did not get through.
 | `fw_update_set_event_cb(cb)` | A snapshot after every check and job move (one consumer). |
 | `fw_update_set_uplink_provider(fn)` | The uplink word (`wifi`, `espnetlink`, `espnetlink_usb`, `eth`, `none`) and whether it costs mobile data: main's. A mobile uplink refuses every image download (`cellular_blocked`). |
 | `fw_update_set_dongle_ops(ops)` | 2026-10-19: the dongle relay's four operations (endpoint, hold, expect_reboot, identify), wired by main from espnetlink_link. Without it `targets.dongle.verdict` is `not_built`. |
+| `fw_update_get_source(*out)` | 2026-12-30: the boot-applied `base_url`, `cert_set` and `channel` (`fw_update_source_t`), for the add-on update checker through main's glue (`main_glue_wire_addon_update`); `ESP_ERR_INVALID_STATE` before the settings applied. |
+| `fw_update_busy()` | 2026-12-30: true while an image is downloading, verifying, being pushed to the dongle or its restart is due (a manifest check is not); one enum read, any task. The add-on update checker waits on it. |
 | `fw_update_register_http()` / `_register_cli()` | The five routes (HTTP_API.md); the `fwupdate` command, registered by `on_apply` behind `cli`. |
 
 ## A rollback, told once (2026-12-04)

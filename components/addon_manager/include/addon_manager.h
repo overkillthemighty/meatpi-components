@@ -275,6 +275,14 @@ size_t addon_manager_perms_added(const addon_perms_t *old,
                                  const addon_perms_t *neu, char *names_out,
                                  size_t cap);
 
+/** Whether the @p running firmware satisfies a release's @p min_fw, a bare
+ *  version `X.Y.Z[-alfa.N|-beta.N]` (2026-12-30): the rule an install applies
+ *  to a package's `firmware` field `>=<min_fw>`. A bare X.Y.Z accepts any
+ *  build of X.Y.Z, its betas too; a named pre-release uses the strict order.
+ *  NULL or empty @p min_fw: true. A @p min_fw that is not that grammar:
+ *  false. A @p running that does not parse counts as 0.0.0. Pure. */
+bool addon_manager_firmware_ok(const char *min_fw, const char *running);
+
 #ifdef __cplusplus
 }
 #endif

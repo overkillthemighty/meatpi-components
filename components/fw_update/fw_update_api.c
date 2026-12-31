@@ -451,3 +451,47 @@ esp_err_t fw_update_set_dongle_ops(const fw_update_dongle_ops_t *ops)
     FWU->dongle = ops;
     return ESP_OK;
 }
+
+esp_err_t fw_update_get_source(fw_update_source_t *out)
+{
+    const fwu_config_t *cfg = fwu_settings_config();
+
+    if (out == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(out, 0, sizeof(*out));
+
+    if (!fwu_settings_is_configured())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    strlcpy(out->base_url, cfg->base_url, sizeof(out->base_url));
+    strlcpy(out->cert_set, cfg->cert_set, sizeof(out->cert_set));
+    strlcpy(out->channel, fwu_channel_str(cfg->channel), sizeof(out->channel));
+    return ESP_OK;
+}
+
+bool fw_update_busy(void)
+{
+    if (!FWU->inited)
+    {
+        return false;
+    }
+
+    /* one enum read, no lock: a manifest check is not busy, an image on its
+       way (or its restart due) is */
+    switch (FWU->job.state)
+    {
+        case FW_JOB_DOWNLOADING:
+        case FW_JOB_VERIFYING:
+        case FW_JOB_PUSHING:
+        case FW_JOB_REBOOTING:
+            return true;
+
+        default:
+            return false;
+    }
+}

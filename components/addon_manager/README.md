@@ -764,6 +764,7 @@ to PSRAM).
 | `addon_manager_package_max()` | the largest package, 204800 bytes (`ADDON_WCA_MAX`) |
 | `addon_manager_perms_parse(names, n, out, why, cap)` | permission names into an `addon_perms_t`, with the manifest's table and sentences (2026-12-30; pure, `addon_perm_core.c`) |
 | `addon_manager_perms_added(old, neu, names_out, cap)` | how many permissions the new set has that the old one does not cover, and their names, comma separated (2026-12-30; pure) |
+| `addon_manager_firmware_ok(min_fw, running)` | whether the running firmware meets a release list's `min_fw`, a bare `X.Y.Z[-alfa.N|-beta.N]`: the rule an install applies to a package's `firmware` field `>=<min_fw>` (2026-12-30; pure, `addon_wca_check.c`; addon_update asks it) |
 | `DELETE /api/addons/<id>[/settings]` | uninstall, and remove the saved settings (above); registered with `GET /api/addons` by `addon_http_register()` |
 | `GET /api/addons/<id>/ui` | the add-on's `ui.json`, streamed unparsed (2026-12-28; below); `addon_ui.c`, registered by `addon_http_register()` |
 | `POST /api/addons/<id>/disable`, `/enable` | disable (stop now, not started at boot) and enable (starts after a restart), 2026-12-24; `addon_disable.c`, registered by `addon_http_register()` |
@@ -1330,6 +1331,11 @@ size_t addon_manager_package_max(void);          /* 204800 */
   `ble.state` next to `ble.scan` is not named twice); a plain `serial` covers
   every `serial:VID:PID`, a `serial:VID:PID` does not cover `serial`;
   `ble.connect` does not include `ble.scan`.
+- `addon_manager_firmware_ok(min_fw, running)` (2026-12-30) is the install's `firmware` rule for a release list's bare `min_fw`:
+  it puts `>=` in front and asks the same check, so the device judges an offer and an install alike. A bare
+  `X.Y.Z` accepts any build of X.Y.Z (its betas too), a named pre-release uses the strict order (alfa below
+  beta below the release, N by number); NULL or empty is true, a `min_fw` outside the grammar is false, an
+  unparsable `running` counts as 0.0.0.
 ## Dependencies
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
@@ -1395,7 +1401,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (223 tests, under AddressSanitizer and
+`host_test/` (225 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1678,7 +1684,7 @@ implications (`ble.scan` and `ble.connect` cover `ble.state`, not each other; a 
 new id named alone, `serial` alone when the new set has both), a cut or NULL or zero-size output, and
 `addon_perms_same()`.
 
-The install from a buffer (2026-12-30, `test_install_buffer.c`, 8 tests): the manifest `firmware` field with
+The install from a buffer (2026-12-30, `test_install_buffer.c`, 10 tests): the manifest `firmware` field with
 a pre-release (`>=6.0.0-beta.1929` against 6.0.0-beta.1928, 1929, 1930, 6.0.0, 6.0.1, 6.1.0-alfa.1, 5.9.9,
 6.0.0-alfa.99999 and a git-describe tail; the alfa and beta orders; N as a number; `>=6.0.0` and the empty
 field unchanged; an unparsable running version as 0.0.0; 17 forms refused as `FW_FORM` and the two sentences
@@ -1686,4 +1692,5 @@ word for word); the check of the id, version and permissions against a release l
 each mismatch with its exact sentence, the id and version judged before the permissions, fewer or more
 permissions either way, the ble and serial implications); and a package fed to the reader in 1 KB pieces
 with the check at the manifest's end: a mismatch stops it after `manifest.json`, with no other file begun.
+`addon_manager_firmware_ok()` (2 tests): a bare `min_fw` against beta builds, a release, a higher number, the strict pre-release order, a git-describe tail; NULL, empty, a `>=` form, `6.0`, `rc.1`, a NULL or unparsable running version and a `min_fw` over 47 characters.
 The staging, the swap, the folder lock and the audit record are glue and run on the device.
