@@ -63,5 +63,21 @@ bindings: `components/uds_manager/TASK_uds_manager.md` §5 and
    (`be_jsonlib.c`) raise `runtime_error: nesting too deep for the stack`
    below it. Host builds keep one floor per thread. Host suite: four tests.
 
+9. **2026-12-31, memory safety under a full heap (found by the alpicool
+   add-on in the PC harness, near its PSRAM cap):**
+   - `be_string.c` `newshortstr`: the table grew after the new string was
+     linked; a refused growth forces a collection in which the new string,
+     on no stack yet, was freed, and the caller (`string.format`, `str()`)
+     read freed memory. The table now grows before the string is made.
+     Host test `test_new_string_survives_table_growth_gc` (refuses that one
+     realloc).
+   - `be_string.c` `resize` / `be_gcstrtab`: a collection forced inside
+     `resize()`'s realloc could shrink the same table under it; a
+     `resizing` flag in `struct bstringtable` (`be_vm.h`) leaves the size
+     alone then (strings are still freed).
+   - `be_func.c` `init_upvals`: a native closure's upvalue slots are set to
+     NULL before they are allocated (a collection marked garbage pointers);
+     `be_gc.c` `free_ntvclos` skips NULL slots.
+
  and the host tools/tests/examples are
 NOT vendored (only the embeddable VM + our port).

@@ -87,6 +87,10 @@ static void resize(bvm *vm, int size)
 {
     int i;
     struct bstringtable *tab = &vm->strtab;
+    /* 2026-12-31: be_realloc may force a GC, whose be_gcstrtab could shrink this
+       table under the realloc in flight (use after free of the table). It still
+       frees strings; it only leaves the size alone while this runs. */
+    tab->resizing = 1;
     if (size > tab->size) {
         tab->table = be_realloc(vm, tab->table,
             tab->size * sizeof(bstring*), size * sizeof(bstring*));
@@ -113,6 +117,7 @@ static void resize(bvm *vm, int size)
             tab->size * sizeof(bstring*), size * sizeof(bstring*));
     }
     tab->size = size;
+    tab->resizing = 0;
 }
 
 static void free_sstring(bvm *vm, bstring *str)
@@ -204,6 +209,12 @@ static bstring* newshortstr(bvm *vm, const char *str, size_t len)
             return s;
         }
     }
+    /* 2026-12-31: grow the table before the string exists. Growing it after
+       (as upstream did) may force a GC in which the new string, referenced from
+       nowhere yet, is white and freed: the caller got a dangling pointer. */
+    if (vm->strtab.count + 1 > size << 2) {
+        resize(vm, size << 1);
+    }
     s = createstrobj(vm, len, 0);
     if (s) {
         /* recompute size and list that may have changed due to a GC */
@@ -217,9 +228,6 @@ static bstring* newshortstr(bvm *vm, const char *str, size_t len)
 #endif
         *list = s;
         vm->strtab.count++;
-        if (vm->strtab.count > size << 2) {
-            resize(vm, size << 1);
-        }
     }
     return s;
 }
@@ -278,6 +286,9 @@ void be_gcstrtab(bvm *vm)
                 gc_setwhite(node);
             }
         }
+    }
+    if (tab->resizing) {
+        return;     /* inside resize(): see there (2026-12-31) */
     }
     if (BE_USE_DEBUG_GC || comp_is_gc_debug(vm)) {
         resize(vm, tab->count + 4);

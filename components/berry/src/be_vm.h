@@ -69,6 +69,7 @@ struct bstringtable {
     bstring **table;
     int count; /* string count */
     int size;
+    bbyte resizing; /* resize() runs: a GC its realloc forces must not resize too */
 };
 
 struct bmoduledesc {

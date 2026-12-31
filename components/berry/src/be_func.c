@@ -5,6 +5,7 @@
 ** See Copyright Notice in the LICENSE file or at
 ** https://github.com/Skiars/berry/blob/master/LICENSE
 ********************************************************************/
+#include <string.h>
 #include "be_func.h"
 #include "be_gc.h"
 #include "be_mem.h"
@@ -141,6 +142,9 @@ static void init_upvals(bvm *vm, bntvclos *f)
 {
     int count = f->nupvals;
     bupval **upvals = &be_ntvclos_upval(f, 0);
+    /* 2026-12-31: the closure is on the stack while these are allocated, and an
+       allocation may force a GC that marks it: no slot may be garbage then */
+    memset(upvals, 0, sizeof(bupval*) * (size_t)count);
     while (count--) {
         bupval *uv = be_malloc(vm, sizeof(bupval)); /* was closed */
         uv->value = &uv->u.value;

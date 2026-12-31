@@ -363,7 +363,10 @@ static void free_ntvclos(bvm *vm, bgcobject *obj)
         int count = f->nupvals;
         bupval **uv = &be_ntvclos_upval(f, 0);
         while (count--) {
-            be_free(vm, *uv++, sizeof(bupval));
+            if (*uv != NULL) {  /* NULL: init_upvals ran out of memory (2026-12-31) */
+                be_free(vm, *uv, sizeof(bupval));
+            }
+            uv++;
         }
         be_free(vm, f, sizeof(bntvclos) + sizeof(bupval*) * f->nupvals);
     }

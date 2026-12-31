@@ -54,6 +54,7 @@ typedef struct
 static size_t s_used;
 static size_t s_cap;
 static unsigned s_refused;
+static size_t s_refuse_once;            /* refuse the next block of this size, once */
 
 void *berry_port_malloc(size_t size)
 {
@@ -96,6 +97,13 @@ void *berry_port_realloc(void *ptr, size_t size)
     blk_t *b = (blk_t *)ptr - 1;
     size_t old = b->size;
 
+    if (s_refuse_once != 0 && size == s_refuse_once)
+    {
+        s_refuse_once = 0;
+        s_refused++;
+        return NULL;
+    }
+
     if (s_cap != 0 && size > old && s_used + (size - old) > s_cap)
     {
         s_refused++;
@@ -127,6 +135,7 @@ static bvm *s_vm;
 void setUp(void)
 {
     s_cap = 0;
+    s_refuse_once = 0;
     s_refused = 0;
     s_vm = be_vm_new();
 }
@@ -441,6 +450,39 @@ static void test_guard_shallow_and_off(void)
     TEST_ASSERT_EQUAL_INT(0, berry_port_cstack_low());
 }
 
+/* 2026-12-31: a new short string was linked into the table, then the table
+   grew; a growth that is refused forces a collection, in which the new string
+   (on no stack yet) was white and freed, and the caller got freed memory. The
+   table's realloc is refused once exactly when the next string grows it. */
+static void test_new_string_survives_table_growth_gc(void)
+{
+    char text[32];
+    int n = 0;
+
+    for (;;)
+    {
+        int size = s_vm->strtab.size;
+
+        if (s_vm->strtab.count == size << 2)
+        {
+            s_refuse_once = (size_t)(size << 1) * sizeof(bstring *);
+            break;
+        }
+        snprintf(text, sizeof(text), "fill_%d", n++);
+        be_pushstring(s_vm, text);
+        be_pop(s_vm, 1);                /* garbage: a collection frees it */
+    }
+
+    unsigned refused = s_refused;
+
+    be_pushstring(s_vm, "the_new_one");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(refused + 1, s_refused, "the growth was refused once");
+    TEST_ASSERT_EQUAL_STRING("the_new_one", be_tostring(s_vm, -1));
+    be_pushstring(s_vm, "the_new_one");     /* found in the table: the same text */
+    TEST_ASSERT_EQUAL_STRING("the_new_one", be_tostring(s_vm, -1));
+    be_pop(s_vm, 2);
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -458,5 +500,6 @@ void app_main(void)
     RUN_TEST(test_guard_source_deep);
     RUN_TEST(test_guard_recursive_tostring);
     RUN_TEST(test_guard_shallow_and_off);
+    RUN_TEST(test_new_string_survives_table_growth_gc);
     UNITY_END();
 }
