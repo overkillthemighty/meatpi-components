@@ -941,7 +941,7 @@ old limit (below) stops it until the next boot.
 |---|---|
 | `POST /api/addons/<id>/disable` | writes the flag first, then stops it now if it runs (the uninstall's stop path: up to 3 s to queue and 6 s to finish, so 9 s at worst). `200 {"id":"<id>","state":"disabled"}` |
 | `POST /api/addons/<id>/enable` | clears the flag. `200 {"id":"<id>","state":"enabled","restart_needed":true}`: add-ons are read at boot, so it starts after a restart (it is not started live: the registrations are init-time) |
-| `GET /api/addons` | `restartable` (2026-12-29: `POST .../restart` would restart it); state `disabled` plus `"disabled_by":"user"\|"crashes"`; state `enabled` (enabled again, waits for the restart); its `version`, `crashes`, `reason` and `detail` (the last crash) stay |
+| `GET /api/addons` | `name` (2026-12-30: the manifest's `name`, else the id); `restartable` (2026-12-29: `POST .../restart` would restart it); state `disabled` plus `"disabled_by":"user"\|"crashes"`; state `enabled` (enabled again, waits for the restart); its `version`, `crashes`, `reason` and `detail` (the last crash) stay |
 
 Both are idempotent (disabling a disabled add-on, enabling an enabled one:
 `200`). The refusals, word for word (a JSON `{"error": ...}`):

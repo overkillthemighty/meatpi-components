@@ -68,7 +68,8 @@ PAGES.__addonsettings=async(view,a,o)=>{
     stop();o.back();}},"Back to add-ons");
   const saveBtn=h("button",{class:"btn pri",disabled:true},"Save");
   const discBtn=h("button",{class:"btn",disabled:true},"Discard changes");
-  const p=page(view,null,id+" settings","Settings of the add-on "+id,
+  const nm=a.name||id;
+  const p=page(view,null,nm+" settings","Settings of the add-on "+nm+(nm!==id?" ("+id+")":""),
     [backBtn,discBtn,saveBtn]);
   p.append(msg,body);
 
@@ -228,7 +229,6 @@ PAGES.__addonsettings=async(view,a,o)=>{
     if(g&&g.adv)openAdv(true);
     f.el.scrollIntoView({block:"center",behavior:"smooth"});
   };
-  const nm=a.name||id;
   /* 2026-12-29: the engine's answer when the page was opened */
   const restartable=!!a.restartable;
   const wicanBtn=(lbl)=>h("button",{class:"btn sm",style:"margin-left:8px",onclick:async()=>{

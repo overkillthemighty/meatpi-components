@@ -138,6 +138,8 @@ typedef struct
 {
     char              id[ADDON_ID_LEN];
     char              version[ADDON_VERSION_LEN];
+    char              name[32];         /* the manifest's name, else the id
+                                           (2026-12-30)                     */
     addon_state_t     state;
     addon_reason_t    reason;
     char              detail[ADDON_DETAIL_LEN];

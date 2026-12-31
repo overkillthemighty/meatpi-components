@@ -57,6 +57,8 @@ size_t addon_manager_list(addon_info_t *out, size_t max)
         memset(a, 0, sizeof(*a));
         memcpy(a->id, s->man.id, sizeof(a->id));
         memcpy(a->version, s->man.version, sizeof(a->version));
+        snprintf(a->name, sizeof(a->name), "%s",
+                 s->man.name[0] != '\0' ? s->man.name : s->man.id);
         memcpy(a->detail, s->detail, sizeof(a->detail));
         a->state = s->state;
         a->reason = s->reason;

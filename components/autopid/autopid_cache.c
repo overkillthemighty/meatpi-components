@@ -92,7 +92,8 @@ void ap_cache_clear(uint32_t gen)
 }
 
 int ap_ext_put(const char *name, const char *unit, double value,
-               uint8_t owner, int64_t ttl_us, bool *out_changed)
+               uint8_t owner, int64_t ttl_us, const char *from,
+               bool *out_changed)
 {
     if (name == NULL || name[0] == '\0')
     {
@@ -105,6 +106,13 @@ int ap_ext_put(const char *name, const char *unit, double value,
     int slot = ap_ext_table_put(s_ext, AP_MAX_EXTERNAL,
                                 ap_settings_script_values_max(), name, unit,
                                 value, owner, ttl_us, now, out_changed);
+
+    if (slot >= 0)
+    {
+        strlcpy(s_ext[slot].from, from != NULL ? from : "",
+                sizeof(s_ext[slot].from));
+    }
+
     xSemaphoreGive(s_lock);
     return slot;
 }
@@ -303,6 +311,23 @@ cJSON *ap_cache_detail(const ap_config_t *cfg)
         cJSON_AddNumberToObject(p, "value", s_ext[i].value);
         cJSON_AddNumberToObject(p, "ts_us", (double)s_ext[i].ts_us);
         cJSON_AddBoolToObject(p, "external", true);
+        /* 2026-12-30: who set it, for the dashboard's label */
+        const char *from = s_ext[i].from;
+
+        if (s_ext[i].owner != AP_EXT_OWNER_SCRIPT)
+        {
+            cJSON_AddStringToObject(p, "source", "system");
+        }
+        else if (from[0] == '\0' || strcmp(from, "script") == 0)
+        {
+            cJSON_AddStringToObject(p, "source", "script");
+        }
+        else
+        {
+            cJSON_AddStringToObject(p, "source", "addon");
+            cJSON_AddStringToObject(p, "addon", from);
+        }
+
         cJSON_AddItemToArray(arr, p);
     }
 

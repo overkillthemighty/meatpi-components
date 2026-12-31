@@ -60,6 +60,8 @@ typedef struct
     int64_t expires_us; /* 0 = never */
     uint8_t owner;
     bool    valid;
+    char    from[16];   /* who put it: "" the system, "script", or an
+                           add-on's id (2026-12-30, the dashboard label) */
 } ap_ext_slot_t;
 
 /** A slot that holds a value now: valid and not past its expiry. An expired

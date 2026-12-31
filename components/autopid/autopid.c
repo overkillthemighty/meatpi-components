@@ -501,7 +501,7 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
 
     bool changed = false;
 
-    if (ap_ext_put(name, unit, value, AP_EXT_OWNER_SYSTEM, 0, &changed) < 0)
+    if (ap_ext_put(name, unit, value, AP_EXT_OWNER_SYSTEM, 0, NULL, &changed) < 0)
     {
         return ESP_ERR_NO_MEM; /* external table full */
     }
@@ -513,9 +513,10 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
 }
 
 /* 2026-12-16: a script's value; the refusals are the table's (core) plus the
- * two that need the config: a name of a configured parameter. */
-esp_err_t autopid_set_script_value(const char *name, const char *unit,
-                                   double value, uint32_t ttl_s)
+ * two that need the config: a name of a configured parameter. @p from: who
+ * set it, "script" or an add-on's id (2026-12-30). */
+static esp_err_t set_value_from(const char *name, const char *unit,
+                                double value, uint32_t ttl_s, const char *from)
 {
     const char *why = ap_ext_name_check(name);
 
@@ -543,7 +544,7 @@ esp_err_t autopid_set_script_value(const char *name, const char *unit,
 
     bool changed = false;
     int rc = ap_ext_put(name, unit, value, AP_EXT_OWNER_SCRIPT,
-                        ap_ext_ttl_us(ttl_s), &changed);
+                        ap_ext_ttl_us(ttl_s), from, &changed);
 
     if (rc == AP_EXT_ERR_OWNED)
     {
@@ -569,6 +570,23 @@ esp_err_t autopid_set_script_value(const char *name, const char *unit,
 
     ap_events_external(name, unit != NULL ? unit : "", value, changed);
     return ESP_OK;
+}
+
+esp_err_t autopid_set_script_value(const char *name, const char *unit,
+                                   double value, uint32_t ttl_s)
+{
+    return set_value_from(name, unit, value, ttl_s, "script");
+}
+
+esp_err_t autopid_set_addon_value(const char *addon_id, const char *name,
+                                  const char *unit, double value, uint32_t ttl_s)
+{
+    if (addon_id == NULL || addon_id[0] == '\0' || strcmp(addon_id, "script") == 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return set_value_from(name, unit, value, ttl_s, addon_id);
 }
 
 esp_err_t autopid_clear_script_value(const char *name)

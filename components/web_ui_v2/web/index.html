@@ -5620,6 +5620,10 @@ PAGES.logger=async(view)=>{
    PID, group) comes from /api/autopid/config, re-read when the parameter
    set changes. Tiles are persistent DOM nodes updated in place (charts
    and drags need that). */
+/* 2026-12-30: where a value that is not polled comes from (the detail's source;
+   firmware before 1933 sends none) */
+const extSrc=(name,pp)=>pp.source==="addon"?"Add-on "+(pp.addon||""):pp.source==="script"?"Script":
+  pp.source==="system"?(/^gps_/.test(name)?"GPS":"WiCAN"):"External";
 const DASH_CLASS_ICON={temperature:"thermo",battery:"battery",battery_charging:"battery",voltage:"zap",current:"zap",power:"zap",energy:"zap",
   pressure:"gauge",atmospheric_pressure:"gauge",speed:"gauge",distance:"route",frequency:"activity",duration:"clock",plug:"plug",
   gas:"cloud",carbon_dioxide:"cloud",humidity:"droplet",volume_storage:"droplet",volume_flow_rate:"droplet",percentage:"pulse",power_factor:"pulse"};
@@ -6024,15 +6028,15 @@ PAGES.dashboard=async(view)=>{
         const warn=isNum&&((c2.warnLo!=null&&pp.value<c2.warnLo)||(c2.warnHi!=null&&pp.value>c2.warnHi));
         el.classList.toggle("stale",stale);el.classList.toggle("warn",!!warn);
         const u=unitTxt(pp.unit),vtxt=fmtVal(name,pp.value,c2.dec);
-        icoEl.title=m.cls||(ext?"external value":"");
-        icoEl.replaceChildren(ic(ext?"navigation":(DASH_CLASS_ICON[m.cls]||(/rpm/i.test(pp.unit||"")?"activity":"pulse"))));
+        icoEl.title=m.cls||(ext?extSrc(name,pp)+" value":"");
+        icoEl.replaceChildren(ic(ext&&(/^gps_/.test(name))?"navigation":(DASH_CLASS_ICON[m.cls]||(/rpm/i.test(pp.unit||"")?"activity":"pulse"))));
         if(valEl)valEl.replaceChildren(vtxt,u?h("small",{}," "+u):null);
         if(sparkEl)sparkPaint(sparkEl,hh.slice(-120).map(x=>x.v));
         if(meterEl)meterEl.firstChild.style.width=frac==null?"0%":(frac*100).toFixed(1)+"%";
         if(rangeEl){rangeEl.style.display=lo==null?"none":"";if(lo!=null){rangeEl.children[0].textContent=fmtVal("",lo);rangeEl.children[1].textContent=src==="seen"?"seen this session":"";rangeEl.children[2].textContent=fmtVal("",hi);}}
         if(dialEl)dialPaint(dialEl,frac,vtxt,u,lo,hi,c2);
         if(chartEl)chartPaint(hh);
-        srcEl.textContent=ext?"External (GPS)":m.kind==="filter"?"Filter "+m.pid:m.pid?"PID "+m.pid:"-";srcEl.title=m.kind==="pid"&&m.group?"group "+m.group:"";
+        srcEl.textContent=ext?extSrc(name,pp):m.kind==="filter"?"Filter "+m.pid:m.pid?"PID "+m.pid:"-";srcEl.title=m.kind==="pid"&&m.group?"group "+m.group:"";
         ageEl.className=stale?"crit":"";ageEl.textContent=age==null?"":stale?"stale · "+fmtAge(age):fmtAge(age)+" ago";
       },
       destroy(){if(chart){try{chart.destroy();}catch(e){}chart=null;}if(ro){ro.disconnect();ro=null;}}};
@@ -7470,8 +7474,15 @@ PAGES.events=async(view,sub)=>{
           case"param":return sel([["","choose"],...params.map(p=>[p,p]),...(val&&!params.includes(val)?[[val,val]]:[])],val,onch);
           case"group":return sel(groups.map(g=>[g,g]).concat(val&&!groups.includes(val)?[[val,val]]:[]),val||groups[0],onch);
           case"bit":return sel([["","choose"],...bits.map(b=>[b,b]),...(val&&!bits.includes(val)?[[val,val]]:[])],val,onch);
-          case"script":return scripts.length?sel([["","choose"],...scripts.map(s=>[s,s]),...(val&&!scripts.includes(val)?[[val,val]]:[])],val,onch)
-            :h("input",{value:val||"",placeholder:"script name",onchange:e=>onch(e.target.value)});
+          /* 2026-12-30: a list of the scripts that also takes a typed name, so a name
+             built from the event works (mesh_${cmd}: the rule fills it in when it runs) */
+          case"script":{let dl=document.getElementById("rs-scripts");
+            if(!dl)document.body.append(dl=h("datalist",{id:"rs-scripts"}));
+            dl.replaceChildren(...scripts.map(s=>h("option",{value:s})));
+            return h("input",{class:"mono",list:"rs-scripts",value:val||"",
+              placeholder:scripts.length?"choose or type a name":"script name",
+              title:"A script's name, or one built from the event, such as mesh_${cmd}",
+              onchange:e=>onch(e.target.value.trim())});}
           case"enum":return sel(f.opts,val||f.opts[0][0],onch);
           case"bool":return sel([["true","yes"],["false","no"]],val||"false",onch);
           case"number":return h("input",{class:"mono",type:"number",value:val??"",onchange:e=>onch(e.target.value)});

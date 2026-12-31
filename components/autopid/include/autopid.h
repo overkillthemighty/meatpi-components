@@ -144,6 +144,13 @@ esp_err_t autopid_publish_external(const char *name, const char *unit,
 esp_err_t autopid_set_script_value(const char *name, const char *unit,
                                    double value, uint32_t ttl_s);
 
+/** autopid_set_script_value() for add-on @p addon_id (2026-12-30): the same
+ *  table, limits and refusals; the value detail says `source: "addon"` and
+ *  `addon: <id>` so the dashboard can name it. ESP_ERR_INVALID_ARG also for an
+ *  empty id. */
+esp_err_t autopid_set_addon_value(const char *addon_id, const char *name,
+                                  const char *unit, double value, uint32_t ttl_s);
+
 /** Remove a script's value now. ESP_ERR_NOT_FOUND when no live script value
  *  has that name; ESP_ERR_INVALID_STATE for a system name. */
 esp_err_t autopid_clear_script_value(const char *name);

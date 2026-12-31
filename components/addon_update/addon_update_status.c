@@ -121,7 +121,8 @@ static void fill_item(addon_update_item_t *it, const addon_info_t *info,
 
     memset(it, 0, sizeof(*it));
     snprintf(it->id, sizeof(it->id), "%s", info->id);
-    snprintf(it->name, sizeof(it->name), "%s", (a != NULL) ? a->name : info->id);
+    snprintf(it->name, sizeof(it->name), "%s", (a != NULL) ? a->name
+             : (info->name[0] != '\0') ? info->name : info->id);
     snprintf(it->state, sizeof(it->state), "%s", state_word(info->state));
     snprintf(it->installed, sizeof(it->installed), "%s", info->version);
     snprintf(it->pending, sizeof(it->pending), "%s", info->installed_version_pending);

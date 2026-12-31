@@ -85,6 +85,8 @@ static void put_addon(addon_out_t *o, const addon_info_t *a, bool first)
     put_str(o, a->id);
     put(o, ",\"version\":");
     put_str(o, a->version);
+    put(o, ",\"name\":");
+    put_str(o, a->name);
     put(o, ",\"state\":\"%s\",\"reason\":\"%s\",\"detail\":",
         addon_state_name(a->state), addon_reason_name(a->reason));
     put_str(o, a->detail);

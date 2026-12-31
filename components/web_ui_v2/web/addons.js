@@ -114,29 +114,31 @@ PAGES.__addons=async(view,sub)=>{
     try{await api(path,{method:"DELETE"});toast(okMsg,"ok");}catch(e){fail(e);}
     await paint();
   };
+  /* 2026-12-30: the manifest's name (GET /api/addons sends it; the id without one) */
+  const nm=a=>a.name||a.id;
   const toggle=async(a,on)=>{
     try{
       await api("/api/addons/"+enc(a.id)+(on?"/enable":"/disable"),{method:"POST"});
-      toast(on?a.id+" enabled; it starts after a restart":a.id+" disabled","ok");
+      toast(on?nm(a)+" enabled; it starts after a restart":nm(a)+" disabled","ok");
     }catch(e){fail(e);}
     await paint();
   };
   const restartOne=async(a)=>{
     try{
       await api("/api/addons/"+enc(a.id)+"/restart",{method:"POST"});
-      toast((a.name||a.id)+" restarted with its saved settings","ok");
+      toast(nm(a)+" restarted with its saved settings","ok");
     }catch(e){fail(e);}
     await paint();
   };
-  const ask=(a)=>modal({title:"Uninstall "+a.id+"?",
+  const ask=(a)=>modal({title:"Uninstall "+nm(a)+"?",
     body:"Keep its settings if you may install it again later. Delete them to remove every trace. "+
       "Either way the add-on stops now.",
     actions:[{label:"Cancel"},
       {label:"Uninstall, keep settings",
-       fn:()=>act("/api/addons/"+enc(a.id)+"?settings=keep",a.id+" uninstalled")},
+       fn:()=>act("/api/addons/"+enc(a.id)+"?settings=keep",nm(a)+" uninstalled")},
       {label:"Uninstall, delete settings",kind:"danger",
        fn:()=>act("/api/addons/"+enc(a.id)+"?settings=delete",
-         a.id+" uninstalled, settings deleted")}]});
+         nm(a)+" uninstalled, settings deleted")}]});
   const askLeft=async(l)=>{
     const ok=await confirmModal("The saved settings of "+l.id+" ("+size(l.bytes)+
       ") will be deleted for good.","Delete saved settings?");
@@ -188,7 +190,8 @@ PAGES.__addons=async(view,sub)=>{
     const scanners=list.filter(x=>x.ble&&x.ble.scanning).length;
     const bleText=a=>a.ble&&a.ble.scanning?
       "Bluetooth: scanning"+(scanners>1?" (shared with "+(scanners-1)+")":""):"";
-    const rows=list.map(a=>h("tr",{},h("td",{},a.id),h("td",{},a.version||""),
+    const rows=list.map(a=>h("tr",{},h("td",{},nm(a),
+        nm(a)!==a.id?h("div",{class:"help"},a.id):""),h("td",{},a.version||""),
       h("td",{title:a.detail||""},stateText(a),
         bleText(a)?h("div",{class:"help"},bleText(a)):"",
         ...(updItem(a)?U.note(updItem(a),upd,cx):[])),h("td",{},buttons(a))));

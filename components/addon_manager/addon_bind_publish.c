@@ -159,7 +159,7 @@ static int b_publish(bvm *vm)
         be_return(vm);
     }
 
-    esp_err_t err = autopid_set_script_value(name, unit, value, ttl);
+    esp_err_t err = autopid_set_addon_value(s->man.id, name, unit, value, ttl);
 
     if (err != ESP_OK)
     {
