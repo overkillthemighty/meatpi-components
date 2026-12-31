@@ -202,7 +202,7 @@ identical on every product built from the V6 core.
   value names a reduced push carries: autopid_data names and status keys;
   `gps` = the location section; `""` = only what the status section always
   carries: `device_id`, `fw_version`, `hw_version`, `fw_update_available`,
-  `webhook_rev`, `sleep_state`, `short_wake`, the sleep words (`sleep_cause`,
+  `addon_update_available`, `webhook_rev`, `sleep_state`, `short_wake`, the sleep words (`sleep_cause`,
   `sleep_in_s`, `keep_awake_s`, `wake_after_s`) and the battery alerts
   (`battery_low*`, `battery_protect*`: a battery alert waits for a push that
   says it, `ha_webhooks_pushed()`)) and `reduced_interval_s`
@@ -353,7 +353,12 @@ identical on every product built from the V6 core.
 
 ## Testing
 
-- `host_test/` (`.\test.ps1 host ha_webhooks`, 46 tests; the seven of 2026-12-25 in
+- `host_test/` (`.\test.ps1 host ha_webhooks`, 49 tests; the three of 2026-12-30 in
+  `test_filter.c` (the add-on update keys: `addon_update_available`,
+  `addon_updates` and `addon_updates_list` from the provider, false / 0 /
+  `""` when nothing is to install, no keys without a provider or when it has
+  nothing to say, a 97-byte buffer for the list, `addon_update_available`
+  kept by a reduced push and the other two dropped unless listed); the seven of 2026-12-25 in
   `test_mask.c` (the host of an address, with its port, without
   credentials, cut to the buffer; the masked address shows the host and
   the last 4 characters of a long id, never the rest or a password, and

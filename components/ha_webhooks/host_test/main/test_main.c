@@ -38,6 +38,9 @@ void test_filter_keeps_identity_and_battery(void);
 void test_filter_drops_an_empty_autopid_data(void);
 void test_filter_gps_gating(void);
 void test_filter_config_only_when_due(void);
+void test_filter_addon_keys_from_the_provider(void);
+void test_filter_addon_keys_absent_without_a_word(void);
+void test_filter_addon_available_is_always_sent(void);
 void test_filter_config_short_cut_is_reported(void);
 void test_filter_markers_in_the_body(void);
 void test_filter_resync_stays_pending_and_flush_is_whole(void);
@@ -695,6 +698,9 @@ void app_main(void)
     RUN_TEST(test_filter_config_short_cut_is_reported);
     RUN_TEST(test_filter_markers_in_the_body);
     RUN_TEST(test_filter_resync_stays_pending_and_flush_is_whole);
+    RUN_TEST(test_filter_addon_keys_from_the_provider);
+    RUN_TEST(test_filter_addon_keys_absent_without_a_word);
+    RUN_TEST(test_filter_addon_available_is_always_sent);
     run_mask_tests();
     UNITY_END();
 }

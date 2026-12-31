@@ -49,6 +49,14 @@
 
 /* the firmware update keys' provider (the composition root's, 2026-10-18) */
 static ha_webhooks_fw_provider_t s_fw_provider;
+/* the add-on update keys' provider (2026-12-30) */
+static ha_webhooks_addon_provider_t s_addon_provider;
+
+esp_err_t ha_webhooks_set_addon_provider(ha_webhooks_addon_provider_t fn)
+{
+    s_addon_provider = fn;
+    return ESP_OK;
+}
 
 esp_err_t ha_webhooks_set_fw_provider(ha_webhooks_fw_provider_t fn)
 {
@@ -212,6 +220,10 @@ cJSON *hw_status_build(void)
                                     dev_status_manager_app_build());
         }
     }
+
+    /* the add-on updater's word (2026-12-30): installed add-ons with an
+       update to install; RAM only, we are on the poster task */
+    hw_status_addon_keys(s, s_addon_provider);
 
     const char *host = mdns_manager_hostname();
 

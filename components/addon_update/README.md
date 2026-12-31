@@ -97,6 +97,7 @@ or the check failed), `not_https`.
 | `addon_update_set_uplink_provider(fn)` | The uplink word and whether it costs mobile data (shown; the install job refuses a download over mobile data). |
 | `addon_update_set_busy_provider(fn)` | A firmware job or an OTA upload is running: a check refuses `busy_firmware`, a scheduled one waits. |
 | `addon_update_set_event_cb(cb)` | A snapshot after every check (one consumer: the HA glue, a later phase). |
+| `addon_update_ha_summary(&available, &count, names, cap)` | What the HA push says (2026-12-30, phase 5; main wires it with `ha_webhooks_set_addon_provider`): installed add-ons with an installable update, their number, and `meshtastic 0.1.5, ridgid 0.1.1` (`adu_ha_names`, cut with `, +N`). `enabled:false` answers `false`, 0, `""`. RAM only (the status builder), one caller (the poster task). |
 | `addon_update_register_cli()` | The `addonupd` command (`status`, `check`, `install`, `abort`), registered by `on_apply` behind `cli`. |
 
 Without the providers it runs and reports: no source means `list.state`
@@ -187,6 +188,7 @@ The section is `addons_update`, not `addon_update`: addon_manager owns
 | `addon_update_fetch.c` | the list with its ETag into a PSRAM buffer of at most 48 KB through `http_client_manager_stream`: https only, a 5xx asked once more, a refused certificate named (the pattern of `fw_update_fetch.c`) |
 | `addon_update_core.c/.h`, `addon_update_list.c`, `addon_update_install_core.c` | PURE, host-tested: the version grammar and order, channel visibility, the source rule, the list's address, how a check ended (404 = `no_list`, ok), the permission-name sets, the HA summary text; the bounded parse and the selection; and for the install what a request is about (`adu_install_resolve`), the permission confirm (`adu_confirm_check`), the memory rules, the digest check, which failures are asked again, how addon_manager's refusal is named, the sentences and statuses of the codes and of the 400s |
 | `addon_update_status.c` | the snapshot: every installed add-on (from `addon_manager_list()`) against the list |
+| `addon_update_ha.c` | `addon_update_ha_summary()`: the three HA keys' values, from the snapshot (RAM only) |
 | `addon_update_settings.c`, `addon_update_http.c`, `addon_update_cli.c` | the standard's set |
 
 ## Dependencies
@@ -217,6 +219,28 @@ main wires three providers (`main_glue_addon.c`, `main_glue_wire_addon_update()`
 | internal `.bss` | internal | the mutex, the queue and TCB control blocks, a few flags |
 
 Steady state writes nothing to flash.
+
+## Web page and Home Assistant (2026-12-30, phases 4 and 5)
+
+The web page (`web_ui_v2`: `addons.js` and the on-demand chunk `addons_update.js`)
+reads `GET /api/addon_update` (a 404 means a firmware without this component:
+the page shows nothing of it). The Add-ons page has a header line ("Add-on
+updates: checked 2 h ago, 1 update available - Check now"; "The release list
+has no add-ons" for `no_list`; a plain sentence for a failed check), and on a
+row with an update an "Update to X.Y.Z" button, Release notes (the browser
+fetches `notes_url` itself), the reasons nothing is offered (`needs_firmware`,
+a withdrawn installed version, a version the list does not know), the progress
+of the job with Cancel, and after `installed` a banner with "Restart now /
+Later". An update that adds permissions opens a dialog with one plain sentence
+for each, and "Install and allow" sends them back as `confirm_permissions`; a
+409 `needs_confirm_permissions` opens it again with the device's new list. The
+Updates card (System > Firmware update) has one row, "Add-ons: N updates
+available - Open Add-ons" or "up to date", no buttons. The settings of
+`addons_update` have labels, help and the name "Add-on updates" in `index.html`.
+
+The HA push carries `addon_update_available` (always, like
+`fw_update_available`), `addon_updates` and `addon_updates_list` (at most 96
+characters) from `addon_update_ha_summary()`; only installed add-ons count.
 
 ## Tests
 

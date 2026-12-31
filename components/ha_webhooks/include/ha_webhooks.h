@@ -125,6 +125,21 @@ typedef bool (*ha_webhooks_fw_provider_t)(bool *available, char *latest,
                                           size_t cap);
 esp_err_t ha_webhooks_set_fw_provider(ha_webhooks_fw_provider_t fn);
 
+/**
+ * The add-on update keys of the push's status section (2026-12-30, the
+ * twin of the firmware ones): `addon_update_available` (bool, always sent
+ * in diff mode), `addon_updates` (how many installed add-ons have an update
+ * to install) and `addon_updates_list` (their ids and versions, for
+ * example `meshtastic 0.1.5, ridgid 0.1.1`, at most 96 characters). The
+ * provider (addon_update_ha_summary through the composition root) answers
+ * false when it has nothing to say: the keys are then absent. Runs on the
+ * poster task (a PSRAM stack): no flash, RAM only.
+ */
+#define HA_WEBHOOKS_ADDON_NAMES_LEN 97
+typedef bool (*ha_webhooks_addon_provider_t)(bool *available, int *count,
+                                             char *names, size_t cap);
+esp_err_t ha_webhooks_set_addon_provider(ha_webhooks_addon_provider_t fn);
+
 #ifdef __cplusplus
 }
 #endif

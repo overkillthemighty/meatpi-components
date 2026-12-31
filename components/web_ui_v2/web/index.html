@@ -851,7 +851,7 @@ async function api(path,opts={}){
   const res=await fetch(API+path,o);
   const ct=res.headers.get("content-type")||"";
   let data; if(ct.includes("json")){try{data=await res.json();}catch{data=null;}} else data=await res.text();
-  if(!res.ok){const er=new Error((data&&data.error)?data.error:(typeof data==="string"&&data)||("HTTP "+res.status));er.status=res.status;throw er;}
+  if(!res.ok){const er=new Error((data&&data.error)?data.error:(typeof data==="string"&&data)||("HTTP "+res.status));er.status=res.status;er.data=data;throw er;}
   return data;
 }
 async function tryGet(p){try{return await api(p);}catch{return null;}}
@@ -2115,6 +2115,10 @@ const LABELS={
   "fw_update.enabled":"Check for updates automatically","fw_update.channel":"Release channel","fw_update.check_interval_h":"Check every (hours)",
   "fw_update.base_url":"Release list address","fw_update.cert_set":"Certificate set for the release list",
   "fw_update.developer_mode":"Developer mode",
+  /* addons_update (2026-12-30) */
+  "addons_update.enabled":"Check for add-on updates automatically","addons_update.channel":"Release channel for add-ons",
+  "addons_update.check_interval_h":"Check every (hours)","addons_update.base_url":"Add-on list address",
+  "addons_update.cert_set":"Certificate set for the add-on list",
   /* wifi_manager */
   "wifi_manager.mode":"WiFi mode",ap_ssid:"AP network name (SSID)",ap_password:"AP password",ap_auth:"AP security",
   ap_ip:"AP IP address",ap_channel:"AP channel",ap_bandwidth:"AP bandwidth",ap_hidden:"Hide AP network",
@@ -2219,6 +2223,12 @@ const HELP={
   "fw_update.base_url":"Where the release list lives: an https:// address. The default is the MeatPi repository on GitHub; a test server needs a certificate set below. A plain http:// address is kept but not used: WiCAN checks for updates over https only.",
   "fw_update.cert_set":"A certificate set (System > Certificates) that signs a private release server. Empty: the built-in certificate bundle.",
   "fw_update.developer_mode":"Accept a firmware file that no trusted key signed in Manual update below. For a firmware you built yourself. Updates from the release list are always checked, and a factory reset switches this off.",
+  /* addons_update (2026-12-30) */
+  "addons_update.enabled":"The device reads the add-on release list 150 s after it is online and then on the interval, and shows which of your add-ons have an update: on the Add-ons page, on the Updates card and in Home Assistant. Nothing installs by itself. Off: Check now and Update on the Add-ons page still work. Applies after a restart.",
+  "addons_update.channel":"stable, beta or alfa. Empty: the same channel as the firmware updates. A channel never offers a downgrade. Applies after a restart.",
+  "addons_update.check_interval_h":"How often the device reads the add-on release list, 1 to 168 hours. Applies after a restart.",
+  "addons_update.base_url":"Where the add-on release list lives: an https:// address ending in /. Empty: the same address as the firmware updates. A plain http:// address is kept but not used: add-on updates come over https only. Applies after a restart.",
+  "addons_update.cert_set":"Only with your own address above: a certificate set (System > Certificates) that signs your release server. Empty: the built-in certificate bundle. Applies after a restart.",
   /* usb_acm_cli v2 (issue #978, 2026-10-11): a receiver is read by default; the console switch is the dongle's */
   "usb_acm_cli.gps":"Reads a GPS receiver plugged into the USB connector (NMEA, a u-blox for one): position, speed, heading and altitude join the vehicle data, Home Assistant and the dashboard. On by default: a receiver is read the moment it is plugged in. Off: a receiver on the connector is ignored.",
   "usb_acm_cli.gps_sources":"Which GPS WiCAN uses for its position (for Home Assistant, the GPS values and the GPX track): the first source in this list that has a fix right now. Move a source up to prefer it; untick it to never use it. Default order: USB, ESPNetLink, car. Applies after a restart.",
@@ -2372,6 +2382,7 @@ const PLACEHOLDER={
   udp_host:"192.168.1.10",vehicle:"No profile loaded",std_init:"ATSP6;",custom_init:"optional AT chain",specific_init:"optional AT chain",
   dtc_init:"optional AT chain",dtc_rxheader:"7E8",dtc_uds_txid:"7E0",dtc_uds_rxid:"7E8",pub_topic:"~/can/rx",sub_topic:"~/can/tx",
   ca_file:"optional",
+  "addons_update.channel":"same as firmware updates","addons_update.base_url":"same as firmware updates",
 };
 const dictGet=(m,comp,key)=>(comp?m[comp+"."+key]:undefined)??m[key];
 const fieldLabel=(key,comp)=>dictGet(LABELS,comp,key)||flabel(key);
@@ -8267,7 +8278,7 @@ PAGES.allsettings=async(view)=>{
   return null;
 };
 /* ============================================================ BOOT */
-const NICE={addons:"Add-ons",fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
+const NICE={addons:"Add-ons",addons_update:"Add-on updates",fw_update:"Firmware updates",wifi_manager:"Wi-Fi",ble_manager:"Bluetooth",mqtt_manager:"MQTT",autopid:"AutoPID",vpn_manager:"VPN",data_logger:"Logger",sleep_manager:"Power saving",event_manager:"Automation rules",can_manager:"CAN bus",j2534_server:"J2534",usb_host_manager:"USB",led_manager:"LED",socket_manager:"Socket servers",bridge_manager:"Bridges",websocket_manager:"WebSocket channels",script_engine:"Scripts",obd_chip:"OBD chip",battery_monitor:"Battery",imu_manager:"Motion (IMU)",rtc_manager:"Clock",mdns_manager:"mDNS",cert_manager:"Certificates",usb_acm_cli:"USB serial (GPS receiver, ESPNetLink console)",espnetlink:"ESPNetLink",uds_manager:"UDS",interface_manager:"Radio arbitration",dev_status_manager:"Status flags",external_storage:"SD card",filesystem:"Filesystem",restart_tracker:"Restart tracking",log_manager:"Logging",cmdline_manager:"Console",ha_webhooks:"Home Assistant",data_destinations:"Data destinations",mqtt_can:"CAN over MQTT",http_server_manager:"Web server",obd_gate:"OBD gate",iperf_manager:"iPerf (throughput test)",log_sinks:"Log sinks",button_manager:"Button",security_log:"Security log"};
 const HIDE=new Set(["main_bench"]);
 function niceName(n){return NICE[n]||n.replace(/_manager$/,"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());}
 async function boot(){

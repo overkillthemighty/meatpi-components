@@ -268,6 +268,17 @@ esp_err_t addon_update_set_uplink_provider(addon_update_uplink_fn fn);
 typedef bool (*addon_update_busy_fn)(void);
 esp_err_t addon_update_set_busy_provider(addon_update_busy_fn fn);
 
+/**
+ * What the HA push says (2026-12-30; wired by main through
+ * ha_webhooks_set_addon_provider): @p available is true when an installed
+ * add-on has an update to install, @p count how many, @p names their ids and
+ * versions ("meshtastic 0.1.5, ridgid 0.1.1", cut to @p cap with ", +N").
+ * Only installed add-ons count. `enabled:false` answers true with false / 0 /
+ * "". Returns false before the component is initialised. RAM only; one
+ * caller at a time (the HA poster task).
+ */
+bool addon_update_ha_summary(bool *available, int *count, char *names, size_t cap);
+
 /** The `addonupd` command: called by on_apply when `cli` is true. */
 esp_err_t addon_update_register_cli(void);
 

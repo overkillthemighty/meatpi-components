@@ -37,6 +37,7 @@
 #include "esp_err.h"
 
 #include "cJSON.h"
+#include "ha_webhooks.h" /* ha_webhooks_addon_provider_t (2026-12-30) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -424,8 +425,12 @@ bool hw_resync_taken(bool pending, bool reduced);
 
 /* ---- what a reduced push keeps (ha_webhooks_filter.c, pure) --------------- */
 
-#define HW_IDENTITY_N 7
+#define HW_IDENTITY_N 8
 extern const char *const HW_IDENTITY_KEYS[HW_IDENTITY_N];
+
+/** The add-on update keys of the status section (2026-12-30): from
+ *  @p fn when it is set and answers true, else none. Pure besides @p fn. */
+void hw_status_addon_keys(cJSON *status, ha_webhooks_addon_provider_t fn);
 
 /** A status key every reduced push keeps: identity, sleep, battery alerts. */
 bool hw_always_key(const char *name);

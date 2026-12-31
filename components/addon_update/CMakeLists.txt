@@ -15,6 +15,7 @@ idf_component_register(
          "addon_update_list.c"
          "addon_update_fetch.c"
          "addon_update_status.c"
+         "addon_update_ha.c"
          "addon_update_settings.c"
          "addon_update_http.c"
          "addon_update_cli.c"

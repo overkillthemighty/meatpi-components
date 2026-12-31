@@ -17,6 +17,6 @@ idf_component_register(
          "${comp_dir}/ha_webhooks_reduced.c"
          "${comp_dir}/ha_webhooks_filter.c"
          "${comp_dir}/ha_webhooks_mask.c"
-    INCLUDE_DIRS "${comp_dir}"
+    INCLUDE_DIRS "${comp_dir}" "${comp_dir}/include"
     REQUIRES unity
 )
