@@ -60,13 +60,13 @@ void test_perm_api_parse_every_name(void)
 {
     addon_perms_t p = P("serial", "serial:1a2b:00ff", "values.read",
                         "events.read", "store", "secrets", "logger", "sd",
-                        "ble.state", "ble.scan", "ble.connect", "publish");
+                        "ble.state", "ble.scan", "ble.connect", "publish", "usb.info");
 
     TEST_ASSERT_TRUE(p.serial_any);
     TEST_ASSERT_EQUAL_UINT8(1, p.n_serial);
     TEST_ASSERT_EQUAL_HEX16(0x1a2b, p.vid[0]);
     TEST_ASSERT_EQUAL_HEX16(0x00ff, p.pid[0]);
-    TEST_ASSERT_EQUAL_HEX16(0x7ff, p.bits);
+    TEST_ASSERT_EQUAL_HEX16(0xfff, p.bits);
 
     addon_perms_t none = P("store");
 

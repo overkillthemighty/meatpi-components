@@ -46,6 +46,8 @@ typedef struct
     addon_cops_t  ops;      /* addon_run's */
     addon_csubs_t subs;
     bool          overflow; /* the host task: an event did not fit            */
+    addon_disc_buf_t *disc; /* 2026-12-31: PSRAM, made by the first ble.services (set
+                               under ble_mux), freed with the connection        */
 } conn_t;
 
 

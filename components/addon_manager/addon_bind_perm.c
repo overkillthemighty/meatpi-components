@@ -46,6 +46,7 @@
 #include "addon_lib.h"
 #include "addon_publish.h"
 #include "addon_disable.h"
+#include "addon_usb.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -354,6 +355,11 @@ void addon_bind_perm_register(bvm *vm, const addon_perms_t *p)
     if (addon_perm_ble_state_ok(p))
     {
         addon_bind_ble_register(vm);        /* addon_bind_ble.c */
+    }
+
+    if ((p->bits & ADDON_PERM_USB_INFO) != 0)
+    {
+        addon_bind_usb_register(vm);        /* addon_bind_usb.c (2026-12-31) */
     }
 
     if ((p->bits & ADDON_PERM_PUBLISH) != 0)

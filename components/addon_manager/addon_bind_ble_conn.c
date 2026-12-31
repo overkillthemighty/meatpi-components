@@ -36,6 +36,9 @@
  *                       true}; fn(ok, err)
  *   ble.subscribe(svc, chr, fn) -> true | nil     fn(data) per notification
  *   ble.unsubscribe(svc, chr) -> true | nil
+ *   ble.services(fn) -> true | nil               2026-12-31: fn(list, nil, more) or
+ *                       fn(nil, err); list: [{uuid, handle, chars: [{uuid, handle,
+ *                       props: [words]}]}], more: the list was cut. One at a time
  *   ble.disconnect() -> bool                      true when a link was open
  *   ble.on_disconnect(fn)                         fn(reason)
  *   ble.connected() -> bool
@@ -161,7 +164,7 @@ static void body(bvm *vm, void *arg)
 
     /* single use */
     if (c->kind == ADDON_CC_READ || c->kind == ADDON_CC_WRITE ||
-        c->kind == ADDON_CC_CONNECT_OK)
+        c->kind == ADDON_CC_CONNECT_OK || c->kind == ADDON_CC_DISCOVERED)
     {
         map_remove(vm, ADDON_CONN_FNS, key);
     }
@@ -220,6 +223,23 @@ static void body(bvm *vm, void *arg)
             }
 
             argc = 2;
+            break;
+
+        case ADDON_CC_DISCOVERED:       /* 2026-12-31 */
+            if (c->ok)
+            {
+                addon_bind_ble_disc_push(vm, c->disc, c->len);
+                be_pushnil(vm);
+                be_pushbool(vm, c->more);
+                argc = 3;
+            }
+            else
+            {
+                be_pushnil(vm);
+                be_pushstring(vm, c->text);
+                argc = 2;
+            }
+
             break;
 
         default:                        /* NOTIFY */
@@ -543,6 +563,32 @@ static int m_unsubscribe(bvm *vm)
     be_return(vm);
 }
 
+/* 2026-12-31: ble.services(fn): what the device offers, without a UUID to ask for */
+static int m_services(bvm *vm)
+{
+    addon_slot_t *s = cur(vm);
+    uint32_t op = 0;
+
+    if (be_top(vm) < 1 || !be_isfunction(vm, 1))
+    {
+        be_raise(vm, "type_error", "ble.services(function)");
+    }
+
+    const char *why = addon_ble_conn_discover(s, &op);
+
+    if (why != NULL)
+    {
+        return refuse_call(vm, s, "services", why);
+    }
+
+    char key[ADDON_CONN_KEY_MAX];
+
+    addon_conn_op_key(key, sizeof(key), op);
+    map_set(vm, ADDON_CONN_FNS, key, 1);
+    be_pushbool(vm, true);
+    be_return(vm);
+}
+
 static int m_disconnect(bvm *vm)
 {
     be_pushbool(vm, addon_ble_conn_disconnect(cur(vm)));
@@ -578,6 +624,7 @@ void addon_bind_ble_conn_add(bvm *vm)
         { "write", m_write },
         { "subscribe", m_subscribe },
         { "unsubscribe", m_unsubscribe },
+        { "services", m_services },
         { "disconnect", m_disconnect },
         { "connected", m_connected },
         { "on_disconnect", m_on_disconnect },

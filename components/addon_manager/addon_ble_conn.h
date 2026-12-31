@@ -25,7 +25,8 @@
  * @brief Bluetooth connections for add-ons (2026-12-30, round 2): the
  *        permission `ble.connect`, the manifest's `connect` lease or long, and
  *        the Berry calls ble.connect, read, write, subscribe, unsubscribe,
- *        disconnect, connected and on_disconnect. addon_ble_conn.c is the
+ *        disconnect, connected and on_disconnect (and, 2026-12-31, services).
+ *        addon_ble_conn.c is the
  *        device glue (one link per add-on, the lease, the events from
  *        ble_manager's central, delivered on addon_run), addon_bind_ble_conn.c
  *        the Berry calls; addon_ble_conn_core.c is pure and host-tested: the
@@ -44,6 +45,7 @@
 #include <stdint.h>
 
 #include "addon_ble.h"
+#include "addon_ble_disc.h"
 
 /* ---- limits ---------------------------------------------------------------- */
 
@@ -111,6 +113,8 @@ typedef enum
     ADDON_CEV_WRITTEN,
     ADDON_CEV_NOTIFY,
     ADDON_CEV_SUBSCRIBED,
+    ADDON_CEV_DISCOVERED,       /* 2026-12-31: len entries are in the connection's
+                                   buffer; cut: the list was cut               */
 } addon_cev_kind_t;
 
 typedef struct
@@ -160,6 +164,7 @@ typedef enum
     ADDON_COP_WRITE,
     ADDON_COP_SUB,              /* the CCCD write of ble.subscribe           */
     ADDON_COP_UNSUB,            /* ... of ble.unsubscribe (no callback)      */
+    ADDON_COP_DISC,             /* ble.services (2026-12-31)                 */
 } addon_cop_kind_t;
 
 typedef struct
@@ -185,6 +190,8 @@ bool addon_cops_take(addon_cops_t *t, uint32_t op, addon_cop_t *out);
 /** The oldest waiting request, taken out (a link that ended); false: none. */
 bool addon_cops_take_any(addon_cops_t *t, addon_cop_t *out);
 size_t addon_cops_count(const addon_cops_t *t);
+/** A request of @p kind waits (2026-12-31: one discovery at a time). */
+bool addon_cops_has_kind(const addon_cops_t *t, uint8_t kind);
 
 /* ---- the characteristics an add-on subscribed (pure) ---------------------------------- */
 
@@ -281,7 +288,13 @@ const char *addon_ble_conn_write(addon_slot_t *s, const addon_uuid_t *svc,
 const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
                                      const addon_uuid_t *chr, bool on, uint32_t *op);
 
+/** ble.services (2026-12-31): queues a discovery of everything the device offers
+ *  (one DISCOVERED event answers). NULL: queued (@p op is its id), else the
+ *  sentence: ADDON_CONN_DISC_BUSY when one runs already. */
+const char *addon_ble_conn_discover(addon_slot_t *s, uint32_t *op);
+
 #define ADDON_CONN_NOT_CONNECTED "not connected"
+#define ADDON_CONN_DISC_BUSY     "a discovery is running already"
 
 /** ble.disconnect(): true when a link was open or being made. */
 bool addon_ble_conn_disconnect(addon_slot_t *s);
@@ -320,6 +333,7 @@ typedef enum
     ADDON_CC_READ,              /* fn(data, nil) or fn(nil, err); single use */
     ADDON_CC_WRITE,             /* fn(ok, err); single use                  */
     ADDON_CC_NOTIFY,            /* fn(data)                                 */
+    ADDON_CC_DISCOVERED,        /* fn(list, nil, more) or fn(nil, err); single use (2026-12-31) */
     ADDON_CC_FORGET,            /* only the key is taken out of the map     */
 } addon_cc_kind_t;
 
@@ -332,6 +346,8 @@ typedef struct
     size_t          len;
     uint16_t        mtu;
     bool            ok;
+    const addon_disc_entry_t *disc;     /* DISCOVERED: @c len entries           */
+    bool            more;               /* DISCOVERED: the list was cut         */
 } addon_conn_call_t;
 
 /** Runs the Berry callback of @p c on addon_run under the add-on's deadline

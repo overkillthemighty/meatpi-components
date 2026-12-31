@@ -76,6 +76,15 @@ static void op_fail_all(addon_slot_t *s)
                 return;
             }
         }
+        else if (op.kind == ADDON_COP_DISC)
+        {
+            c.kind = ADDON_CC_DISCOVERED;       /* 2026-12-31: fn(nil, "disconnected") */
+
+            if (!call(s, &c))
+            {
+                return;
+            }
+        }
     }
 }
 
@@ -197,6 +206,30 @@ static void on_value(addon_slot_t *s, const addon_cev_t *ev)
     (void)call(s, &c);
 }
 
+/* 2026-12-31: the answer of ble.services: fn(list, nil, more) or fn(nil, err). The entries
+   are in the connection's buffer, which no new discovery touches before the op is out
+   of the table (taken here), and the list is built before the callback runs. */
+static void on_discovered(addon_slot_t *s, const addon_cev_t *ev)
+{
+    uint8_t i = addon_slot_index(s);
+    addon_cop_t op;
+    char key[ADDON_CONN_KEY_MAX];
+    conn_t *cn = cn_conn[i];
+
+    if (!addon_cops_take(&cn->ops, ev->op, &op) || op.kind != ADDON_COP_DISC)
+    {
+        return;
+    }
+
+    addon_conn_call_t c = { .kind = ADDON_CC_DISCOVERED, .key = key,
+                            .text = ble_manager_central_error_text(ev->status),
+                            .ok = ev->status == 0, .len = ev->len, .more = ev->cut,
+                            .disc = (cn->disc != NULL) ? cn->disc->e : NULL };
+
+    addon_conn_op_key(key, sizeof(key), ev->op);
+    (void)call(s, &c);
+}
+
 static void on_notify(addon_slot_t *s, const addon_cev_t *ev)
 {
     uint8_t i = addon_slot_index(s);
@@ -227,6 +260,7 @@ static void handle(addon_slot_t *s, const addon_cev_t *ev)
         case ADDON_CEV_FAILED: on_failed(s, ev); break;
         case ADDON_CEV_DOWN:   on_down(s, ev); break;
         case ADDON_CEV_NOTIFY: on_notify(s, ev); break;
+        case ADDON_CEV_DISCOVERED: on_discovered(s, ev); break;
         default:               on_value(s, ev); break;
     }
 }

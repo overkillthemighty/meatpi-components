@@ -22,6 +22,8 @@ idf_component_register(
          "addon_ble_conn.c"
          "addon_ble_conn_run.c"
          "addon_ble_conn_core.c"
+         "addon_ble_disc_core.c"
+         "addon_bind_ble_disc.c"
          "addon_bind_ble_conn.c"
          "addon_bind_ble.c"
          "addon_http.c"
@@ -67,6 +69,8 @@ idf_component_register(
          "addon_hooks.c"
          "addon_publish_core.c"
          "addon_bind_publish.c"
+         "addon_usb_core.c"
+         "addon_bind_usb.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
     # berry: the VMs and the heap hook; event_manager: emit, the
@@ -79,12 +83,13 @@ idf_component_register(
     # ble_manager: the scan arbiter and the link state (`ble.*`, 2026-12-28);
     # the helpers: rtc_manager (clock), security_log (audit), mbedtls
     # (PSA: sha256, hmac_sha256); usb_acm_cli: the serial port's claim;
-    # esp_app_format: the running version (the .wca firmware check)
+    # esp_app_format: the running version (the .wca firmware check);
+    # usb_eth_host: the attached USB device's snapshot (`usb.devices()`, 2026-12-31)
     PRIV_REQUIRES berry event_manager settings_manager ext_manager filesystem
                   external_storage
                   http_server_manager log_manager esp_timer esp_http_server
                   ble_manager interface_manager
                   rtc_manager security_log mbedtls usb_acm_cli restart_tracker
-                  esp_app_format autopid
+                  esp_app_format autopid usb_eth_host
 )
 ext_manager_register_extension(addon_manager)

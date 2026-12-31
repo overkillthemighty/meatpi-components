@@ -89,8 +89,9 @@ calls `nil`). There is no prompt at run time.
 | `sd` | `sd`: files in its own folder `/sd/addons/<id>/` on the SD card |
 | `ble.state` | the `ble` module: `ble.state()` and `ble.on_state(fn)`, the Bluetooth link state (2026-12-28, "Bluetooth" below) |
 | `ble.scan` | the `ble` module with `ble.scan()` and `ble.scan_stop()`: one passive scan; includes `ble.state` |
-| `ble.connect` | the `ble` module with `ble.connect()`, `ble.read()`, `ble.write()`, `ble.subscribe()`, `ble.unsubscribe()`, `ble.disconnect()`, `ble.connected()` and `ble.on_disconnect()`: one Bluetooth LE link to a device, no pairing; includes `ble.state` (2026-12-30, "Connecting" below) |
+| `ble.connect` | the `ble` module with `ble.connect()`, `ble.read()`, `ble.write()`, `ble.subscribe()`, `ble.unsubscribe()`, `ble.services()` (2026-12-31), `ble.disconnect()`, `ble.connected()` and `ble.on_disconnect()`: one Bluetooth LE link to a device, no pairing; includes `ble.state` (2026-12-30, "Connecting" below) |
 | `publish` | `publish(name, value[, unit[, ttl_s]])` and `unpublish(name)`: a number into the car-value table (the HA push, MQTT, the logger, the dashboard, rules), shared with scripts' `setvalue()` (0 to 64 names together, default 18, the autopid setting `script_values_max`); it expires after `ttl_s` (300 by default) and is removed when the add-on stops |
+| `usb.info` | the `usb` module with `usb.devices()`: what is attached to the USB port (IDs, classes, names, interfaces, endpoints, the WiCAN driver of each); read only, opens nothing (2026-12-31, "Discovery" below) |
 | `events.read` | reserved: accepted, no binding yet |
 | `secrets` | reserved: accepted, no binding yet |
 
@@ -610,6 +611,7 @@ encryption ends the link, and `on_disconnect` says `pairing_refused`.
 | `ble.write(svc, chr, data[, opts][, fn])` → true or nil | `data` bytes or string; `opts` `{response: true}`; `fn(ok, err)` |
 | `ble.subscribe(svc, chr, fn)` → true or nil | `fn(data)` for each notification or indication; 8 characteristics at most |
 | `ble.unsubscribe(svc, chr)` → true or nil | |
+| `ble.services(fn)` → true or nil | what the device offers, without a UUID to ask for (2026-12-31, "Discovery" below): `fn(list, nil, more)` or `fn(nil, err)`; one at a time |
 | `ble.disconnect()` → bool | true when a link was open or being made |
 | `ble.connected()` → bool | the link is up |
 | `ble.on_disconnect(fn)` | `fn(reason)` once per link that was up: `lease_over` (the lease ended), `closed` (the add-on's own `ble.disconnect()`), `peer` (the device or the radio ended it), `timeout` (supervision timeout, HCI 0x08), `pairing_refused`, `bluetooth_off`. `nil` takes it away |
@@ -663,6 +665,72 @@ are open` (warn), `<names> lose their Bluetooth connection while someone is
 connected to the WiCAN's own Wi-Fi` (info); the "off" row names scanners and
 connectors together. The findings list holds 8 rows now (`ADDON_BC_MAX`), a
 row 400 characters.
+
+#### Discovery (2026-12-31): `ble.services` and `usb.devices`
+
+An add-on that helps with a device nobody has a manual for needs to list what
+the device offers. Two bindings, both read only.
+
+**`ble.services(fn)`** (permission `ble.connect`; `addon_bind_ble_conn.c`,
+`addon_bind_ble_disc.c`, the pure rules in `addon_ble_disc_core.c`). While the
+add-on's link is up it asks the device for every primary service and its
+characteristics (`ble_manager_central_discover()`, one answer event). Without a
+link it answers nil with the W line `ble.services: not connected`, like the other
+calls. The answer comes later on `addon_run`:
+
+- `fn(list, nil, more)`: `list` is a list of services, `[{uuid, handle,
+  chars: [{uuid, handle, props}]}]`; `props` is a list of words for the bits set, in
+  the order of the bits: `broadcast` (0x01), `read` (0x02), `write_no_response`
+  (0x04), `write` (0x08), `notify` (0x10), `indicate` (0x20), `signed_write`
+  (0x40), `extended` (0x80). `handle` is the service's start handle and the
+  characteristic's value handle. `more` is true when the list was cut (24 services
+  or 128 entries, service and characteristic entries together, whichever comes first).
+- `fn(nil, err)`: `err` is ble_manager's word, as `ble.read` gives (`timeout`,
+  `disconnected`, ...). A link that ends or Bluetooth that goes off before the answer
+  gives it once, like a read that waits.
+
+`uuid` is the text `ble.read`, `ble.write` and `ble.subscribe` accept and the `ble`
+module prints elsewhere: 4 hex digits (upper case) for a UUID on the Bluetooth base,
+8 for a 32-bit one, else the 36 characters lower case, so it goes straight back into
+those calls. One discovery runs at a time per add-on: a second call while one waits
+answers nil with `ble.services refused: a discovery is running already`; asking again
+in the callback is fine. The result holds nothing that names a person: no address, no
+device name.
+
+*Memory.* The host task copies the entries into a buffer of the connection (128
+entries of 20 bytes, 2,560 bytes, PSRAM, counted against the add-on, made at the first
+`ble.services` and freed with the connection); one event in the 8-entry queue says
+the list is ready. The Berry list is built on `addon_run` under the add-on's own
+memory cap and CPU share: estimated at about 0.25 KB an entry on the device, so
+about 32 KB for a full 128 (the PC harness, 64-bit, peaked near 0.45 KB an entry);
+an add-on that discovers a large device needs `psram_kb` of 64 or more, and one that
+runs out of memory while it is built is stopped like any other (`oom`).
+
+**`usb.devices()`** (permission `usb.info`, new; `addon_bind_usb.c`, the words in
+`addon_usb_core.c`). The `usb` module exists only with the permission. It returns a
+list with 0 or 1 map (the one port): nothing attached is `[]`.
+
+```
+{vid:"239a", pid:"4405", class, subclass, protocol,            numbers: the device's own
+ class_name, usb:"2.00", version:"1.00", speed, configs,       words and text, see below
+ manufacturer, product,                                        text, "" when it has none
+ interfaces:[{number, alt, class, subclass, protocol, class_name,
+              endpoints, ep:[{addr, dir, type, max_packet}], driver}],
+ more_interfaces}
+```
+
+`vid` and `pid` are 4 lower case hex digits. `class_name` is one of `cdc` (0x02 and 0x0A),
+`hid`, `msc`, `hub`, `vendor`, `audio`, `video`, `printer`, `wireless`, `misc`, `app`,
+else `other`; for the device it is its own class's word, or when the device class is
+0 the first interface's. `usb` and `version` are the BCD numbers as text (0x0200 is
+`"2.00"`). `speed` is `low`, `full` or `high`, else `unknown`. `ep` holds the first 4
+endpoints of an interface (`endpoints` is the device's own count); `addr` is the
+endpoint address as a number, `dir` is `in` or `out`, `type` is `control`, `iso`,
+`bulk` or `interrupt`. `interfaces` holds the first 8 of the active configuration and
+`more_interfaces` says more were cut. `driver` is the WiCAN class driver bound to the
+interface (`""`: none). A copy of what `usb_eth_host` read when the device was
+mounted: no USB traffic, nothing opened, and no serial number (the snapshot has
+none). `manufacturer` is `""` today.
 
 ### How the hooks reach the add-on
 
@@ -1365,7 +1433,7 @@ size_t addon_manager_package_max(void);          /* 204800 */
 
 `PRIV_REQUIRES berry event_manager settings_manager ext_manager
 filesystem external_storage http_server_manager log_manager esp_timer esp_http_server
-rtc_manager security_log mbedtls usb_acm_cli restart_tracker esp_app_format ble_manager` (ble_manager for
+rtc_manager security_log mbedtls usb_acm_cli restart_tracker esp_app_format ble_manager usb_eth_host` (usb_eth_host for the attached device's snapshot behind `usb.devices()`, 2026-12-31; ble_manager for
 the Bluetooth bindings: the scan arbiter and the link state, 2026-12-28, and the central for `ble.connect`, 2026-12-30; the
 the dependency is unconditional: a build without Bluetooth gets ble_manager's `ble_manager_off.c`, whose scan answers `Bluetooth is not in this build`; rtc_manager,
 security_log and mbedtls for the helpers: `clock()`, `audit()`,
@@ -1426,7 +1494,7 @@ through `filesystem_*`, which hands the work to the `flash_jobs` worker.
 
 ## Tests
 
-`host_test/` (229 tests, under AddressSanitizer and
+`host_test/` (250 tests, under AddressSanitizer and
 UndefinedBehaviorSanitizer since 2026-12-18): the manifest (every key, the defaults, unknown
 keys skipped at any depth, escapes, each refusal with its sentence,
 malformed JSON, the 4 KB and depth limits), the permissions (every
@@ -1722,3 +1790,5 @@ with the check at the manifest's end: a mismatch stops it after `manifest.json`,
 The staging, the swap, the folder lock and the audit record are glue and run on the device.
 
 Stability fixes (2026-12-30, 3 tests: `test_publish_note_clears_dropped_name` in `test_publish.c`, `test_disable_no_psram_reason` in `test_disable.c`, `test_sd_folder_path` in `test_logsd.c`; 226 to 229): a full list's dropped live name is passed to the clear callback, and only that one (not a name pruned because it is gone already, not when there is room, not for a name already on the list, not with a NULL callback); the reason `no_psram` (its name, the way back from the name, `addon_reason_is_crash()` false for it and true for `oom`, `exception`, `timeout`, `cpu`); the SD folder path of an uninstall (`/sd/addons/<id>`, nothing for an empty, NULL, `..`, `a/b`, `../x` or upper-case id, and nothing for a buffer that is too small, so a delete can never reach `/sd/addons` itself). The glue (the uninstall's SD removal and its `sd` answer, the nested `log()` guard, the retry without a count in `addon_crash.c`) runs on the device; the PC harness (62 of 62 tests) has a stand-in for `filesystem_delete_tree`.
+
+Discovery (2026-12-31, 21 tests: `test_ble_disc.c` 10 and `test_usb.c` 11; 229 to 250): the words of the GATT properties (each bit alone, all eight in the order of the bits, none), the grouping of the flat entries into services with characteristics (a service with none, characteristics before any service skipped, nothing, a full buffer of 128), the size of the buffer (20 bytes an entry, 2,560), the UUID text an add-on is shown and its round trip through `addon_uuid_parse` (16, 32 and 128 bit), the table that allows one discovery at a time (a read is no discovery, the next may begin once the answer is taken, the sweep of a link that ended), the refusal sentences (`a discovery is running already`, `not connected`, `no memory for the discovery`), the event queue's rules for the new event (never replaced, room made by dropping a notification, FULL when there is none); the USB class words (every code and the others), the device's class word (its own, the first interface's when 0, `other` with none), the 4-digit lower case IDs, the BCD text (`2.00`, `1.10`, `12.34`, a short buffer), the speed words (1 to 3, 0, 4, 5, 255), the endpoint direction and type words (the bits above the type ignored), the clamp on the snapshot's arrays; and the permission `usb.info` (parsed, twice granted once, a bit of its own, in the manifest and in the order of GET /api/addons, default deny, ten near misses such as `usb`, `usb.inf`, `USB.INFO` still refused with `permission "<name>" is not known`, the permissions API, an update that adds it names it). The glue (the copy on the host task under the spin lock, the Berry lists, the module's registration) runs on the device and in the PC harness (69 of 69 tests; `harness.ble_services()`, `harness.ble_hold()` and `harness.usb_device()` are its stand-ins; tests/device/blediscover and tests/device/usbinfo).

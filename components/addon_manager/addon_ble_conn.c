@@ -93,6 +93,45 @@ void cn_owner_of(const addon_slot_t *s, char *out, size_t n)
 
 /* ---- the host task's side: copy, wake -------------------------------------------------- */
 
+_Static_assert(ADDON_DISC_MAX == BLE_MANAGER_DISC_MAX_ENTRIES,
+               "the buffer holds what ble_manager's discovery can give");
+_Static_assert(ADDON_DISC_SVC == BLE_MANAGER_DISC_SVC && ADDON_DISC_CHR == BLE_MANAGER_DISC_CHR,
+               "the entry kinds are ble_manager's");
+
+/* 2026-12-31, under ble_mux: a DISCOVERED event's entries into the buffer of the
+   connection (made by ble.services before it asked, so it is there), the count and
+   the cut flag into the event. Field by field: no layout of ble_manager's is relied on. */
+static void copy_discovered(conn_t *c, const ble_manager_cev_t *e, addon_cev_t *ev)
+{
+    size_t n = e->len;
+
+    ev->cut = e->more != 0;
+
+    if (n > ADDON_DISC_MAX)
+    {
+        n = ADDON_DISC_MAX;
+        ev->cut = true;
+    }
+
+    if (c->disc == NULL || e->data == NULL || e->status != 0)
+    {
+        return;                         /* len 0: the status says why, or nothing is shown */
+    }
+
+    for (size_t i = 0; i < n; i++)
+    {
+        ble_manager_disc_entry_t d;
+
+        memcpy(&d, e->data + i * sizeof(d), sizeof(d));
+        c->disc->e[i].kind = (d.kind == BLE_MANAGER_DISC_SVC) ? ADDON_DISC_SVC : ADDON_DISC_CHR;
+        c->disc->e[i].props = d.props;
+        memcpy(c->disc->e[i].uuid, d.uuid, 16);
+        c->disc->e[i].handle = d.handle;
+    }
+
+    ev->len = (uint16_t)n;
+}
+
 static void on_cev(const ble_manager_cev_t *e, void *ctx)
 {
     conn_t *c = ctx;
@@ -114,7 +153,10 @@ static void on_cev(const ble_manager_cev_t *e, void *ctx)
         case BLE_MANAGER_CEV_READ:       ev.kind = ADDON_CEV_READ; break;
         case BLE_MANAGER_CEV_WRITTEN:    ev.kind = ADDON_CEV_WRITTEN; break;
         case BLE_MANAGER_CEV_NOTIFY:     ev.kind = ADDON_CEV_NOTIFY; break;
-        default:                         ev.kind = ADDON_CEV_SUBSCRIBED; break;
+        case BLE_MANAGER_CEV_SUBSCRIBED: ev.kind = ADDON_CEV_SUBSCRIBED; break;
+        case BLE_MANAGER_CEV_DISCOVERED: ev.kind = ADDON_CEV_DISCOVERED; break;
+        default:                         return;    /* 2026-12-31: a kind we do not know is no
+                                                       subscription: dropped, nobody woken */
     }
 
     if (e->kind == BLE_MANAGER_CEV_READ || e->kind == BLE_MANAGER_CEV_NOTIFY)
@@ -123,6 +165,11 @@ static void on_cev(const ble_manager_cev_t *e, void *ctx)
     }
 
     portENTER_CRITICAL(&ble_mux);
+
+    if (e->kind == BLE_MANAGER_CEV_DISCOVERED)
+    {
+        copy_discovered(c, e, &ev);     /* the entries into the connection's buffer */
+    }
 
     addon_cq_put_t r = addon_cq_put(&c->q, &ev);
 
@@ -352,6 +399,68 @@ const char *addon_ble_conn_subscribe(addon_slot_t *s, const addon_uuid_t *svc,
     return NULL;
 }
 
+/* 2026-12-31: the buffer of a discovery, made the first time it is asked for (PSRAM,
+   counted against the add-on); the host task sees it under ble_mux */
+static bool disc_buf(addon_slot_t *s, conn_t *c)
+{
+    if (c->disc != NULL)
+    {
+        return true;
+    }
+
+    if (!addon_mem_admit(&s->mem, sizeof(addon_disc_buf_t)))
+    {
+        return false;
+    }
+
+    addon_disc_buf_t *b = heap_caps_calloc(1, sizeof(*b), MALLOC_CAP_SPIRAM);
+
+    if (b == NULL)
+    {
+        return false;
+    }
+
+    addon_mem_account(&s->mem, 0, sizeof(*b));
+    portENTER_CRITICAL(&ble_mux);
+    c->disc = b;
+    portEXIT_CRITICAL(&ble_mux);
+    return true;
+}
+
+const char *addon_ble_conn_discover(addon_slot_t *s, uint32_t *op)
+{
+    char owner[BLE_MANAGER_SCAN_OWNER_LEN];
+    char w[BLE_MANAGER_CENTRAL_WHY];
+    conn_t *c;
+    uint8_t link;
+    const char *no = ready(s, &c, &link, owner, sizeof(owner));
+
+    if (no != NULL)
+    {
+        return no;
+    }
+
+    if (addon_cops_has_kind(&c->ops, ADDON_COP_DISC))
+    {
+        return ADDON_CONN_DISC_BUSY;
+    }
+
+    if (!disc_buf(s, c))
+    {
+        return "no memory for the discovery";
+    }
+
+    if (ble_manager_central_discover(owner, link, op, w) != ESP_OK)
+    {
+        return refused(w);
+    }
+
+    static const uint8_t NONE[16];
+
+    (void)addon_cops_add(&c->ops, ADDON_COP_DISC, *op, true, NONE, NONE);
+    return NULL;
+}
+
 bool addon_ble_conn_disconnect(addon_slot_t *s)
 {
     uint8_t i = addon_slot_index(s);
@@ -434,6 +543,13 @@ void addon_ble_conn_stopped(addon_slot_t *s)
     if (c != NULL)
     {
         cn_ndrop[i] = c->q.dropped;
+
+        if (c->disc != NULL)            /* 2026-12-31: after the barrier, nothing writes it */
+        {
+            heap_caps_free(c->disc);
+            addon_mem_account(&s->mem, sizeof(addon_disc_buf_t), 0);
+        }
+
         heap_caps_free(c);
         addon_mem_account(&s->mem, sizeof(conn_t), 0);
     }

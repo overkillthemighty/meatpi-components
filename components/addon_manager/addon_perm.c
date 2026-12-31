@@ -40,7 +40,7 @@ typedef struct
 } perm_word_t;
 
 /* every name but `serial`, in the order GET /api/addons lists them (the
-   ble names last, 2026-12-28) */
+   ble names last, 2026-12-28; usb.info after them, 2026-12-31) */
 static const perm_word_t WORDS[] =
 {
     { "values.read", ADDON_PERM_VALUES_READ },
@@ -53,6 +53,7 @@ static const perm_word_t WORDS[] =
     { "ble.scan",    ADDON_PERM_BLE_SCAN },
     { "ble.connect", ADDON_PERM_BLE_CONNECT },
     { "publish",     ADDON_PERM_PUBLISH },
+    { "usb.info",    ADDON_PERM_USB_INFO },
 };
 
 #define N_WORDS (sizeof(WORDS) / sizeof(WORDS[0]))

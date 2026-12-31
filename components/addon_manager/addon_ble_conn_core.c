@@ -310,6 +310,19 @@ size_t addon_cops_count(const addon_cops_t *t)
     return n;
 }
 
+bool addon_cops_has_kind(const addon_cops_t *t, uint8_t kind)
+{
+    for (size_t i = 0; i < ADDON_CONN_OPS; i++)
+    {
+        if (t->e[i].used && t->e[i].kind == kind)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /* ---- the subscriptions --------------------------------------------------------------------- */
 
 void addon_csubs_clear(addon_csubs_t *t)

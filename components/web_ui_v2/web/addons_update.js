@@ -30,6 +30,7 @@ const PERM={
   "ble.state":"See whether Bluetooth is on and connected.",
   "ble.scan":"Listen for nearby Bluetooth devices, and see whether Bluetooth is on.",
   "ble.connect":"Connect to a Bluetooth device and read and write it, and see whether Bluetooth is on.",
+  "usb.info":"See what is plugged into the USB port: its IDs, type, name and connections. It cannot open or use the device.",
   "publish":"Put its own numbers among the car's values, where the dashboard, Home Assistant, MQTT, the logger and rules see them."
 };
 const permText=n=>{
