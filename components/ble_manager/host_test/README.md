@@ -3,7 +3,7 @@
 Compiles ONLY the pure layer (`ble_manager_pack.c`, `ble_manager_diag.c`,
 `ble_manager_pairguard.c`, `ble_manager_scan_core.c`: no BT stack) on the IDF **linux** target. Runs on the bench Pi via `.\test.ps1 host ble_manager`.
 
-## What is covered (74 tests)
+## What is covered (80 tests)
 
 - The central's pure rules (`test_central.c`, `test_central_data.c`,
   2026-12-30, 24 tests): see the Tests paragraph of `../README.md`.
