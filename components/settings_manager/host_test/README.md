@@ -4,7 +4,7 @@ Pure-logic suite (IDF `linux` target, no hardware). Run via
 `.\test.ps1 host settings_manager` (or `.\test.ps1 host` for all suites, on
 rpi001) or manually per `components/TESTBENCH.md` §4.
 
-## What is covered (75 tests)
+## What is covered (77 tests)
 
 | Area | Cases | What they prove |
 |---|---|---|
@@ -19,7 +19,7 @@ rpi001) or manually per `components/TESTBENCH.md` §4.
 ## Expected result
 
 ```
-75 Tests 0 Failures 0 Ignored
+77 Tests 0 Failures 0 Ignored
 OK
 ```
 
