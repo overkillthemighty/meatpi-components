@@ -700,7 +700,9 @@ number from 1 to 60`, `ble.every_s must be a whole number from 1 to 86400`,
 `addon_ble_check()` (pure, `addon_ble_check.c`) judges the installed and
 enabled add-ons (not invalid, disabled or removed) against the Bluetooth
 settings and answers findings of a level (`block`, `warn`, `info`) and one
-plain sentence. The scan rows: `block` `<names> need Bluetooth, which is off
+plain sentence. `<names>` reads "a, b and c" (after "Disable one of", "a, b or
+c"), and the verb follows the count ("fridge needs", "fridge and meat need").
+The scan rows: `block` `<names> need Bluetooth, which is off
 (Bluetooth settings)`; `block` `<names> need the full Bluetooth RAM profile
 (Bluetooth settings), then a restart` (the lean profile); `block` `5 add-ons
 want to scan; 4 can share it. Disable one of: <names>` (4 is
@@ -813,8 +815,8 @@ subscribed first. The queue rules and the gap marks are in `addon_ble_conn_q.c`
 `notifies_dropped`. `ble.state()` has `connected_devices` (this add-on's links,
 0 or 1). The combination check (above) has the connection rows: `<names> need
 Bluetooth connections, which need the full Bluetooth RAM profile (Bluetooth
-settings), then a restart` (block), `<names> want long Bluetooth connections; 2
-can be held. Disable one of: <names>` (block, more than 2 long), `<names> share
+settings), then a restart` (block), `3 add-ons want a long Bluetooth
+connection; 2 can be held. Disable one of: <names>` (block, more than 2 long), `<names> share
 2 Bluetooth connections with leases; a connect may be refused while the others
 are open` (warn), `<names> lose their Bluetooth connection while someone is
 connected to the WiCAN's own Wi-Fi` (info); the "off" row names scanners and

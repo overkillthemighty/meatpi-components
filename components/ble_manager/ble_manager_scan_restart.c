@@ -182,9 +182,9 @@ void blm_scan_restart_cb(void *arg)
 
         if (!ok || blm_scan_log_kind(2))
         {
-            ESP_LOGI(TAG, "scan for %s %s (%u restarts since boot)", g_sc.owner,
+            ESP_LOGI(TAG, "scan for %s %s (%u %s since boot)", g_sc.owner,
                      ok ? "started again" : "could not be started again",
-                     (unsigned)g_sc.restarts);
+                     (unsigned)g_sc.restarts, g_sc.restarts == 1 ? "restart" : "restarts");
         }
     }
 

@@ -322,7 +322,7 @@ void test_publish_over_rate_line(void)
     /* the first drop gives a line at once */
     TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, "publish", line, sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(
-        "publish: 1 calls over the rate (10 a second) dropped", line);
+        "publish: 1 call over the rate (10 a second) dropped", line);
 
     /* then none for a minute, the count goes on */
     for (int i = 0; i < 36; i++)
@@ -353,7 +353,7 @@ void test_publish_over_rate_what(void)
     TEST_ASSERT_TRUE(addon_pub_over_rate(&p, 1000, "unpublish", line,
                                          sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(
-        "unpublish: 1 calls over the rate (10 a second) dropped", line);
+        "unpublish: 1 call over the rate (10 a second) dropped", line);
     TEST_ASSERT_EQUAL_UINT32(0, p.unreported);
 }
 

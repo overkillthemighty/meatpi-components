@@ -168,7 +168,7 @@ void test_conn_check_clean_and_off(void)
 
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("bsln"), &off, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL_STRING(
-        "ridgid, hrm, scale need Bluetooth, which is off (Bluetooth settings)", f[0].text);
+        "ridgid, hrm and scale need Bluetooth, which is off (Bluetooth settings)", f[0].text);
 }
 
 void test_conn_check_lean_and_ap(void)
@@ -177,26 +177,26 @@ void test_conn_check_lean_and_ap(void)
 
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("nl"), &lean, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_BLOCK, f[0].level);
-    TEST_ASSERT_EQUAL_STRING("hrm need Bluetooth connections, which need the full Bluetooth "
+    TEST_ASSERT_EQUAL_STRING("hrm needs Bluetooth connections, which need the full Bluetooth "
                              "RAM profile (Bluetooth settings), then a restart", f[0].text);
 
     /* a scanner and a connector: both rows, scan first */
     TEST_ASSERT_EQUAL(2, addon_ble_check(a, make("sL"), &lean, f, ADDON_BC_MAX));
-    TEST_ASSERT_EQUAL_STRING("ridgid need the full Bluetooth RAM profile (Bluetooth "
+    TEST_ASSERT_EQUAL_STRING("ridgid needs the full Bluetooth RAM profile (Bluetooth "
                              "settings), then a restart", f[0].text);
-    TEST_ASSERT_EQUAL_STRING("hrm need Bluetooth connections, which need the full Bluetooth "
+    TEST_ASSERT_EQUAL_STRING("hrm needs Bluetooth connections, which need the full Bluetooth "
                              "RAM profile (Bluetooth settings), then a restart", f[1].text);
 
     addon_bc_env_t ap = { true, false, true };
 
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("nlL"), &ap, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_INFO, f[0].level);
-    TEST_ASSERT_EQUAL_STRING("hrm, scale lose their Bluetooth connection while someone is "
+    TEST_ASSERT_EQUAL_STRING("hrm and scale lose their Bluetooth connection while someone is "
                              "connected to the WiCAN's own Wi-Fi", f[0].text);
     TEST_ASSERT_EQUAL(2, addon_ble_check(a, make("slL"), &ap, f, ADDON_BC_MAX));
-    TEST_ASSERT_EQUAL_STRING("ridgid stop hearing Bluetooth while someone is connected to "
+    TEST_ASSERT_EQUAL_STRING("ridgid stops hearing Bluetooth while someone is connected to "
                              "the WiCAN's own Wi-Fi", f[0].text);
-    TEST_ASSERT_EQUAL_STRING("hrm, scale lose their Bluetooth connection while someone is "
+    TEST_ASSERT_EQUAL_STRING("hrm and scale lose their Bluetooth connection while someone is "
                              "connected to the WiCAN's own Wi-Fi", f[1].text);
 }
 
@@ -205,17 +205,17 @@ void test_conn_check_long_rows(void)
     /* three long ones: 2 can be held */
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("LLL"), &GOOD, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_BLOCK, f[0].level);
-    TEST_ASSERT_EQUAL_STRING("ridgid, hrm, scale want long Bluetooth connections; 2 can be "
-                             "held. Disable one of: ridgid, hrm, scale", f[0].text);
+    TEST_ASSERT_EQUAL_STRING("3 add-ons want a long Bluetooth connection; 2 can be held. "
+                             "Disable one of: ridgid, hrm or scale", f[0].text);
     /* leases are not counted in it, and add no warning to the block */
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("LLLl"), &GOOD, f, ADDON_BC_MAX));
-    TEST_ASSERT_EQUAL_STRING("ridgid, hrm, scale want long Bluetooth connections; 2 can be "
-                             "held. Disable one of: ridgid, hrm, scale", f[0].text);
+    TEST_ASSERT_EQUAL_STRING("3 add-ons want a long Bluetooth connection; 2 can be held. "
+                             "Disable one of: ridgid, hrm or scale", f[0].text);
 
     /* a long and two leases: the leases may be refused while it is open */
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("Lll"), &GOOD, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_WARN, f[0].level);
-    TEST_ASSERT_EQUAL_STRING("ridgid, hrm, scale share 2 Bluetooth connections with leases; a "
+    TEST_ASSERT_EQUAL_STRING("ridgid, hrm and scale share 2 Bluetooth connections with leases; a "
                              "connect may be refused while the others are open", f[0].text);
     /* two long and a lease: the same */
     TEST_ASSERT_EQUAL(1, addon_ble_check(a, make("LLl"), &GOOD, f, ADDON_BC_MAX));
@@ -273,7 +273,7 @@ void test_conn_check_all_rows_fit(void)
     addon_bc_env_t lean = { true, true, false };
 
     TEST_ASSERT_EQUAL(1, addon_ble_check_infos(list, 2, &lean, f, ADDON_BC_MAX));
-    TEST_ASSERT_EQUAL_STRING("ridgid need Bluetooth connections, which need the full "
+    TEST_ASSERT_EQUAL_STRING("ridgid needs Bluetooth connections, which need the full "
                              "Bluetooth RAM profile (Bluetooth settings), then a restart",
                              f[0].text);
 }

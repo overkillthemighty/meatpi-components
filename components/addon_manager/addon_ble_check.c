@@ -96,19 +96,29 @@ static size_t count(const addon_bc_addon_t *a, size_t n, who_t w)
     return k;
 }
 
-/* the ids of the add-ons of kind @p w, "a, b, c" */
-static void names(sbuf_t *b, const addon_bc_addon_t *a, size_t n, who_t w)
+/* the ids of the add-ons of kind @p w, "a, b and c" (@p last " and " or " or ") */
+static void names(sbuf_t *b, const addon_bc_addon_t *a, size_t n, who_t w,
+                  const char *last)
 {
-    bool first = true;
+    size_t total = count(a, n, w);
+    size_t k = 0;
 
     for (size_t i = 0; i < n; i++)
     {
         if (is_who(&a[i], w))
         {
-            put(b, "%s%s", first ? "" : ", ", a[i].id);
-            first = false;
+            const char *sep = k == 0 ? "" : (k + 1 == total ? last : ", ");
+
+            put(b, "%s%s", sep, a[i].id);
+            k++;
         }
     }
+}
+
+/* the verb for @p k add-ons: @p one for one ("needs"), @p more for more */
+static const char *verb(size_t k, const char *one, const char *more)
+{
+    return k == 1 ? one : more;
 }
 
 static addon_bc_finding_t *add(addon_bc_finding_t *out, size_t max, size_t *n,
@@ -145,8 +155,9 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_NEED);
-        put(&b, " need Bluetooth, which is off (Bluetooth settings)");
+        names(&b, a, n, W_NEED, " and ");
+        put(&b, " %s Bluetooth, which is off (Bluetooth settings)",
+            verb(count(a, n, W_NEED), "needs", "need"));
     }
 
     if (env->lean_profile && scanners != 0 &&
@@ -154,9 +165,9 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_SCAN);
-        put(&b, " need the full Bluetooth RAM profile (Bluetooth settings), "
-            "then a restart");
+        names(&b, a, n, W_SCAN, " and ");
+        put(&b, " %s the full Bluetooth RAM profile (Bluetooth settings), "
+            "then a restart", verb(scanners, "needs", "need"));
     }
 
     if (env->lean_profile && conns != 0 &&
@@ -164,9 +175,10 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_CONN);
-        put(&b, " need Bluetooth connections, which need the full Bluetooth RAM "
-            "profile (Bluetooth settings), then a restart");
+        names(&b, a, n, W_CONN, " and ");
+        put(&b, " %s Bluetooth connections, which need the full Bluetooth RAM "
+            "profile (Bluetooth settings), then a restart",
+            verb(conns, "needs", "need"));
     }
 
     if (scanners > ADDON_BLE_SUBS_MAX &&
@@ -176,7 +188,7 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
 
         put(&b, "%u add-ons want to scan; %u can share it. Disable one of: ",
             (unsigned)scanners, (unsigned)ADDON_BLE_SUBS_MAX);
-        names(&b, a, n, W_SCAN);
+        names(&b, a, n, W_SCAN, " or ");
     }
 
     if (longs > ADDON_BLE_LINKS_MAX &&
@@ -184,10 +196,9 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_LONG);
-        put(&b, " want long Bluetooth connections; %u can be held. Disable one of: ",
-            (unsigned)ADDON_BLE_LINKS_MAX);
-        names(&b, a, n, W_LONG);
+        put(&b, "%u add-ons want a long Bluetooth connection; %u can be held. "
+            "Disable one of: ", (unsigned)longs, (unsigned)ADDON_BLE_LINKS_MAX);
+        names(&b, a, n, W_LONG, " or ");
     }
 
     /* a long connection holds one of the links for good; leases need one now
@@ -197,7 +208,7 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_CONN);
+        names(&b, a, n, W_CONN, " and ");
         put(&b, " share %u Bluetooth connections with leases; a connect may be "
             "refused while the others are open", (unsigned)ADDON_BLE_LINKS_MAX);
     }
@@ -207,9 +218,9 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_SCAN);
-        put(&b, " stop hearing Bluetooth while someone is connected to the "
-            "WiCAN's own Wi-Fi");
+        names(&b, a, n, W_SCAN, " and ");
+        put(&b, " %s Bluetooth while someone is connected to the WiCAN's own "
+            "Wi-Fi", verb(scanners, "stops hearing", "stop hearing"));
     }
 
     if (env->ap_ble_exclusive && conns != 0 &&
@@ -217,9 +228,9 @@ size_t addon_ble_check(const addon_bc_addon_t *a, size_t n,
     {
         sbuf_t b = { f->text, sizeof(f->text), 0 };
 
-        names(&b, a, n, W_CONN);
-        put(&b, " lose their Bluetooth connection while someone is connected to "
-            "the WiCAN's own Wi-Fi");
+        names(&b, a, n, W_CONN, " and ");
+        put(&b, " %s Bluetooth connection while someone is connected to "
+            "the WiCAN's own Wi-Fi", verb(conns, "loses its", "lose their"));
     }
 
     return found;

@@ -191,7 +191,7 @@ void test_check_row_bluetooth_off(void)
     TEST_ASSERT_EQUAL(1, addon_ble_check(add_on, make(3, 2), &env, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_BLOCK, f[0].level);
     TEST_ASSERT_EQUAL_STRING(
-        "fridge, battery need Bluetooth, which is off (Bluetooth settings)",
+        "fridge and battery need Bluetooth, which is off (Bluetooth settings)",
         f[0].text);
 }
 
@@ -202,7 +202,7 @@ void test_check_row_lean_profile(void)
     TEST_ASSERT_EQUAL(1, addon_ble_check(add_on, make(3, 1), &env, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_BLOCK, f[0].level);
     TEST_ASSERT_EQUAL_STRING(
-        "fridge need the full Bluetooth RAM profile (Bluetooth settings), "
+        "fridge needs the full Bluetooth RAM profile (Bluetooth settings), "
         "then a restart", f[0].text);
 }
 
@@ -213,13 +213,13 @@ void test_check_row_too_many_scanners(void)
     TEST_ASSERT_EQUAL(ADDON_BC_BLOCK, f[0].level);
     TEST_ASSERT_EQUAL_STRING(
         "5 add-ons want to scan; 4 can share it. Disable one of: "
-        "fridge, battery, meat, temp, a5", f[0].text);
+        "fridge, battery, meat, temp or a5", f[0].text);
 
     /* add-ons that do not scan are not named, and not counted */
     TEST_ASSERT_EQUAL(1, addon_ble_check(add_on, make(8, 5), &GOOD, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL_STRING(
         "5 add-ons want to scan; 4 can share it. Disable one of: "
-        "fridge, battery, meat, temp, a5", f[0].text);
+        "fridge, battery, meat, temp or a5", f[0].text);
 }
 
 void test_check_row_ap_exclusive(void)
@@ -229,7 +229,7 @@ void test_check_row_ap_exclusive(void)
     TEST_ASSERT_EQUAL(1, addon_ble_check(add_on, make(2, 2), &env, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL(ADDON_BC_INFO, f[0].level);
     TEST_ASSERT_EQUAL_STRING(
-        "fridge, battery stop hearing Bluetooth while someone is connected to "
+        "fridge and battery stop hearing Bluetooth while someone is connected to "
         "the WiCAN's own Wi-Fi", f[0].text);
 }
 
@@ -279,7 +279,7 @@ void test_check_worst_case_text_whole(void)
     TEST_ASSERT_EQUAL_STRING("8 add-ons want to scan; 4 can share it. Disable one of: "
                              "abcdefghijklmn0, abcdefghijklmn1, abcdefghijklmn2, "
                              "abcdefghijklmn3, abcdefghijklmn4, abcdefghijklmn5, "
-                             "abcdefghijklmn6, abcdefghijklmn7", f[2].text);
+                             "abcdefghijklmn6 or abcdefghijklmn7", f[2].text);
 }
 
 void test_check_levels_and_states(void)
@@ -312,7 +312,7 @@ void test_check_levels_and_states(void)
     TEST_ASSERT_EQUAL(1, addon_ble_check_infos(list, 8, &env, f, ADDON_BC_MAX));
     TEST_ASSERT_EQUAL_STRING(
         "5 add-ons want to scan; 4 can share it. Disable one of: "
-        "x0, x1, x2, x3, x4", f[0].text);
+        "x0, x1, x2, x3 or x4", f[0].text);
 
     list[4].state = ADDON_STATE_DISABLED;      /* now four */
     TEST_ASSERT_EQUAL(0, addon_ble_check_infos(list, 8, &env, f, ADDON_BC_MAX));
@@ -339,8 +339,8 @@ void test_check_json(void)
     addon_json_ble_check(&o, f, n);
     buf[o.len] = '\0';
     TEST_ASSERT_EQUAL_STRING(
-        ",\"ble_check\":[{\"level\":\"block\",\"text\":\"fridge need Bluetooth, "
+        ",\"ble_check\":[{\"level\":\"block\",\"text\":\"fridge needs Bluetooth, "
         "which is off (Bluetooth settings)\"},{\"level\":\"info\",\"text\":"
-        "\"fridge stop hearing Bluetooth while someone is connected to the "
+        "\"fridge stops hearing Bluetooth while someone is connected to the "
         "WiCAN's own Wi-Fi\"}]", buf);
 }

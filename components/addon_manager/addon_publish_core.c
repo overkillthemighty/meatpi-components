@@ -178,8 +178,8 @@ bool addon_pub_over_rate(addon_pub_t *p, int64_t now_ms, const char *what,
         return false;
     }
 
-    snprintf(out, len, "%s: %u calls over the rate (10 a second) dropped",
-             what, (unsigned)p->unreported);
+    snprintf(out, len, "%s: %u %s over the rate (10 a second) dropped",
+             what, (unsigned)p->unreported, p->unreported == 1 ? "call" : "calls");
     p->unreported = 0;
     p->reported = true;
     p->reported_ms = now_ms;

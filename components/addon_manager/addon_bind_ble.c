@@ -323,8 +323,8 @@ static int m_scan(bvm *vm)
 
     addon_ble_handler(vm, s, "adv", fn);
     addon_ble_note(s, ADDON_NOTE_RUN,
-                   "ble scan started (%u reports a second at most)",
-                   (unsigned)c.max_rate);
+                   "ble scan started (%u %s a second at most)",
+                   (unsigned)c.max_rate, c.max_rate == 1 ? "report" : "reports");
     be_pushbool(vm, true);
     be_return(vm);
 }

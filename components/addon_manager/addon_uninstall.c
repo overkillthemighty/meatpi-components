@@ -400,8 +400,8 @@ static esp_err_t uninstall(httpd_req_t *req, const char *id,
     }
 
     addon_off_audit(id, ADDON_AUDIT_UNINSTALLED, req);     /* 2026-12-24 */
-    ESP_LOGI(TAG, "%s uninstalled (%u files removed, settings %s)", id,
-             (unsigned)files,
+    ESP_LOGI(TAG, "%s uninstalled (%u %s removed, settings %s)", id,
+             (unsigned)files, files == 1 ? "file" : "files",
              (mode == ADDON_SETTINGS_DELETE) ? "deleted" : "kept");
     return addon_send_json(req, "200 OK", "{\"removed\":\"", id,
                      (mode != ADDON_SETTINGS_DELETE)
