@@ -185,7 +185,9 @@ PAGES.__addons=async(view,sub)=>{
     try{d=await api("/api/addons");}
     catch(e){box.replaceChildren(banner("crit","alert",
       "The add-on list could not be read: "+e.message+". Reload the page to try again."));return;}
-    const list=d.addons||[];
+    if(!d||!Array.isArray(d.addons)){box.replaceChildren(banner("crit","alert",
+      "The add-on list could not be read. Reload the page to try again."));return;}
+    const list=d.addons;
     /* 2026-12-28: the add-ons share one Bluetooth scan; say who hears it */
     const scanners=list.filter(x=>x.ble&&x.ble.scanning).length;
     const bleText=a=>a.ble&&a.ble.scanning?

@@ -122,7 +122,10 @@ static esp_err_t list_handler(httpd_req_t *req)
         }
 
         /* the saved settings no folder explains (2026-12-18) */
-        int w = snprintf(o.buf, o.cap, "],");
+        /* after the head when no add-on took it with its chunk (none installed) */
+        int w = (int)o.len;
+
+        w += snprintf(o.buf + w, o.cap - (size_t)w, "],");
 
         w += (int)addon_leftovers_json(o.buf + w, o.cap - (size_t)w);
         w += snprintf(o.buf + w, o.cap - (size_t)w,
